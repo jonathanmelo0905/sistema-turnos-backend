@@ -46,12 +46,15 @@ namespace AgendaApp.Services
             var port = int.TryParse(smtp["Port"], out var p) ? p : 587;
             var ssl = !bool.TryParse(smtp["EnableSsl"], out var s) || s;
 
-            using var client = new SmtpClient();
-            await client.ConnectAsync(smtp["Host"], port, ssl ? SecureSocketOptions.StartTls : SecureSocketOptions.None);
+            // Límite de 15 s para todo el envío: si el servidor de correo no responde (p. ej. el puerto
+            // bloqueado), falla rápido en vez de dejar colgada la petición hasta que el proxy dé 504
+            using var limite = new CancellationTokenSource(TimeSpan.FromSeconds(15));
+            using var client = new SmtpClient { Timeout = 15000 };
+            await client.ConnectAsync(smtp["Host"], port, ssl ? SecureSocketOptions.StartTls : SecureSocketOptions.None, limite.Token);
             if (!string.IsNullOrWhiteSpace(smtp["User"]))
-                await client.AuthenticateAsync(smtp["User"], smtp["Password"]);
-            await client.SendAsync(msg);
-            await client.DisconnectAsync(true);
+                await client.AuthenticateAsync(smtp["User"], smtp["Password"], limite.Token);
+            await client.SendAsync(msg, limite.Token);
+            await client.DisconnectAsync(true, limite.Token);
         }
     }
 }

@@ -9,6 +9,7 @@ dotnet build
 dotnet run --launch-profile https          # https://localhost:7122, Swagger en Development
 dotnet ef migrations add <Nombre>
 dotnet ef database update
+dotnet run -- probar-correo <destino>     # envía un correo de prueba con la config SMTP actual y termina
 dotnet run -- seed-historial               # solo Development: ~60 días de turnos y reseñas en "Barbería Demo"
 node scripts/seed-demo.mjs                 # empresas, usuarios y servicios demo
 ```

@@ -181,7 +181,7 @@ if (string.IsNullOrWhiteSpace(app.Configuration["Turnstile:SecretKey"]))
 
 // Producción (Railway): con Db:MigrarAlIniciar=true aplica las migraciones pendientes al arrancar,
 // antes que cualquier otra cosa que lea la base
-if (app.Configuration.GetValue<bool>("Db:MigrarAlIniciar") && !args.Contains("crear-operador"))
+if (app.Configuration.GetValue<bool>("Db:MigrarAlIniciar") && !args.Contains("crear-operador") && !args.Contains("probar-correo"))
 {
     using var scope = app.Services.CreateScope();
     var db = scope.ServiceProvider.GetRequiredService<AgendaProDbContext>();
@@ -214,6 +214,27 @@ if (args.Contains("crear-operador"))
     using var scope = app.Services.CreateScope();
     Environment.ExitCode = await OperadorSeeder.RunAsync(scope.ServiceProvider.GetRequiredService<AgendaProDbContext>(),
         scope.ServiceProvider.GetRequiredService<ILoggerFactory>().CreateLogger("Operador"), args);
+    return;
+}
+
+// "dotnet AgendaApp.dll probar-correo <destino>" envía un correo de prueba con la configuración SMTP actual y termina
+var iProbar = Array.IndexOf(args, "probar-correo");
+if (iProbar >= 0)
+{
+    if (iProbar + 1 >= args.Length) { Console.Error.WriteLine("Uso: probar-correo <destino>"); Environment.ExitCode = 1; return; }
+    var destino = args[iProbar + 1];
+    using var scope = app.Services.CreateScope();
+    try
+    {
+        await scope.ServiceProvider.GetRequiredService<IEmailService>().SendAsync(destino, "Prueba de correo · SistemaTurnos",
+            $"<p>Si lees esto, el envío de correos de SistemaTurnos funciona ({app.Environment.EnvironmentName}, {DateTime.Now:yyyy-MM-dd HH:mm}).</p>");
+        Console.WriteLine($"Correo de prueba enviado a {destino} desde {app.Configuration["Smtp:From"]}");
+    }
+    catch (Exception ex)
+    {
+        Console.Error.WriteLine($"No se pudo enviar: {ex.GetType().Name}: {ex.Message}");
+        Environment.ExitCode = 1;
+    }
     return;
 }
 
