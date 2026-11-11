@@ -9,6 +9,13 @@ namespace AgendaApp.Dtos
         public int MaxWorkers { get; set; }
         public int Staff { get; set; }
         public int MaxStaff { get; set; }
+        // Suscripción (tarjeta "Tu plan" de Mi empresa)
+        public string BillingCycle { get; set; } = null!;
+        public decimal? ContractPrice { get; set; }
+        public DateTime? PriceLockedUntil { get; set; }
+        public DateTime? PlanStartedAt { get; set; }
+        public DateTime? NextPaymentDue { get; set; }
+        public string? PaymentStatus { get; set; }
     }
 
     public class PlatformPlanDto

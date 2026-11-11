@@ -33,6 +33,9 @@ namespace AgendaApp.Services
             if (!await _context.Plans.AnyAsync(p => p.PlanId == dto.PlanId && p.Active && p.IsPublic))
                 return ServiceResult<RegisterBusinessResultDto>.BadRequest("Elige uno de los planes disponibles.");
 
+            if (!BillingCycles.EsValido(dto.BillingCycle))
+                return ServiceResult<RegisterBusinessResultDto>.BadRequest("Elige pago mensual o anual.");
+
             var correoEmpresa = dto.BusinessEmail.Trim().ToLowerInvariant();
             var correoDueno = dto.AdminEmail.Trim().ToLowerInvariant();
 
@@ -50,6 +53,7 @@ namespace AgendaApp.Services
                 Phone = string.IsNullOrWhiteSpace(dto.Phone) ? null : dto.Phone.Trim(),
                 Address = string.IsNullOrWhiteSpace(dto.Address) ? null : dto.Address.Trim(),
                 PlanId = dto.PlanId,
+                BillingCycle = dto.BillingCycle,
                 Slug = await SlugHelper.UniqueAsync(_context, dto.BusinessName),
                 Status = BusinessStatus.Pending,
                 TermsAcceptedAt = DateTime.UtcNow,

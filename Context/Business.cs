@@ -1,4 +1,5 @@
 using System.ComponentModel.DataAnnotations;
+using System.ComponentModel.DataAnnotations.Schema;
 
 namespace AgendaApp.Context
 {
@@ -94,6 +95,22 @@ namespace AgendaApp.Context
         public string? PauseNote { get; set; }
 
         public bool EstaPausada(DateTime ahoraUtc) => PausedFrom.HasValue && PausedFrom.Value <= ahoraUtc;
+
+        // Suscripción (SuscripcionService): ciclo elegido al registrarse; al aprobarla empieza el plan y se congela
+        // el precio por ciclo (ContractPrice) hasta PriceLockedUntil (12 meses); en cada aniversario pasa al precio
+        // publicado. PaidUntil = hasta cuándo está pagado (null = nunca ha pagado: el próximo pago es PlanStartedAt).
+        [MaxLength(10)]
+        public string BillingCycle { get; set; } = BillingCycles.Monthly;
+        public DateTime? PlanStartedAt { get; set; }
+        [Column(TypeName = "decimal(12,2)")]
+        public decimal? ContractPrice { get; set; }
+        public DateTime? PriceLockedUntil { get; set; }
+        public DateTime? PaidUntil { get; set; }
+        // Aviso al dueño (30 días antes del aniversario) de que su precio va a cambiar
+        public DateTime? PriceNoticeSentAt { get; set; }
+
+        [NotMapped]
+        public DateTime? ProximoPago => Status == BusinessStatus.Approved ? PaidUntil ?? PlanStartedAt : null;
 
         // Aceptación de los términos al registrarse desde /registro
         public DateTime? TermsAcceptedAt { get; set; }

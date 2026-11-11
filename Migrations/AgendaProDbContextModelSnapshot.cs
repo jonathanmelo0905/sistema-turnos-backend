@@ -201,6 +201,13 @@ namespace AgendaApp.Migrations
                     b.Property<bool>("AutoReminder2h")
                         .HasColumnType("tinyint(1)");
 
+                    b.Property<string>("BillingCycle")
+                        .IsRequired()
+                        .ValueGeneratedOnAdd()
+                        .HasMaxLength(10)
+                        .HasColumnType("varchar(10)")
+                        .HasDefaultValue("Monthly");
+
                     b.Property<int>("BufferMinutes")
                         .HasColumnType("int");
 
@@ -214,6 +221,9 @@ namespace AgendaApp.Migrations
 
                     b.Property<bool>("CollaboratorApprovesOutOfHours")
                         .HasColumnType("tinyint(1)");
+
+                    b.Property<decimal?>("ContractPrice")
+                        .HasColumnType("decimal(12,2)");
 
                     b.Property<string>("CoverUrl")
                         .HasMaxLength(300)
@@ -263,6 +273,9 @@ namespace AgendaApp.Migrations
 
                     MySqlPropertyBuilderExtensions.HasCharSet(b.Property<Guid?>("OwnerUserId"), "utf8mb4");
 
+                    b.Property<DateTime?>("PaidUntil")
+                        .HasColumnType("datetime(6)");
+
                     b.Property<string>("PauseNote")
                         .HasMaxLength(300)
                         .HasColumnType("varchar(300)");
@@ -276,6 +289,15 @@ namespace AgendaApp.Migrations
 
                     b.Property<int>("PlanId")
                         .HasColumnType("int");
+
+                    b.Property<DateTime?>("PlanStartedAt")
+                        .HasColumnType("datetime(6)");
+
+                    b.Property<DateTime?>("PriceLockedUntil")
+                        .HasColumnType("datetime(6)");
+
+                    b.Property<DateTime?>("PriceNoticeSentAt")
+                        .HasColumnType("datetime(6)");
 
                     b.Property<string>("RejectionReason")
                         .HasMaxLength(500)
@@ -1166,6 +1188,83 @@ namespace AgendaApp.Migrations
                     b.ToTable("StaffNotifications");
                 });
 
+            modelBuilder.Entity("AgendaApp.Context.SubscriptionPayment", b =>
+                {
+                    b.Property<Guid>("PaymentId")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("char(36)")
+                        .UseCollation("utf8mb4_0900_ai_ci");
+
+                    MySqlPropertyBuilderExtensions.HasCharSet(b.Property<Guid>("PaymentId"), "utf8mb4");
+
+                    b.Property<decimal>("Amount")
+                        .HasColumnType("decimal(12,2)");
+
+                    b.Property<Guid>("BusinessId")
+                        .HasColumnType("char(36)")
+                        .UseCollation("utf8mb4_0900_ai_ci");
+
+                    MySqlPropertyBuilderExtensions.HasCharSet(b.Property<Guid>("BusinessId"), "utf8mb4");
+
+                    b.Property<DateTime>("CreatedAt")
+                        .HasColumnType("datetime(6)");
+
+                    b.Property<string>("Cycle")
+                        .IsRequired()
+                        .HasMaxLength(10)
+                        .HasColumnType("varchar(10)");
+
+                    b.Property<string>("Method")
+                        .IsRequired()
+                        .HasMaxLength(20)
+                        .HasColumnType("varchar(20)");
+
+                    b.Property<string>("Note")
+                        .HasMaxLength(300)
+                        .HasColumnType("varchar(300)");
+
+                    b.Property<DateTime>("PaidAt")
+                        .HasColumnType("datetime(6)");
+
+                    b.Property<DateTime>("PeriodFrom")
+                        .HasColumnType("datetime(6)");
+
+                    b.Property<DateTime>("PeriodTo")
+                        .HasColumnType("datetime(6)");
+
+                    b.Property<string>("PlanName")
+                        .IsRequired()
+                        .HasMaxLength(50)
+                        .HasColumnType("varchar(50)");
+
+                    b.Property<Guid?>("RecordedByUserId")
+                        .HasColumnType("char(36)")
+                        .UseCollation("utf8mb4_0900_ai_ci");
+
+                    MySqlPropertyBuilderExtensions.HasCharSet(b.Property<Guid?>("RecordedByUserId"), "utf8mb4");
+
+                    b.Property<string>("Reference")
+                        .HasMaxLength(80)
+                        .HasColumnType("varchar(80)");
+
+                    b.Property<string>("VoidReason")
+                        .HasMaxLength(300)
+                        .HasColumnType("varchar(300)");
+
+                    b.Property<DateTime?>("VoidedAt")
+                        .HasColumnType("datetime(6)");
+
+                    b.HasKey("PaymentId");
+
+                    b.HasIndex("PaidAt")
+                        .HasDatabaseName("IX_SubscriptionPayments_PaidAt");
+
+                    b.HasIndex("BusinessId", "PaidAt")
+                        .HasDatabaseName("IX_SubscriptionPayments_Business_PaidAt");
+
+                    b.ToTable("SubscriptionPayments");
+                });
+
             modelBuilder.Entity("AgendaApp.Context.TimeOffRequest", b =>
                 {
                     b.Property<Guid>("TimeOffId")
@@ -1628,6 +1727,17 @@ namespace AgendaApp.Migrations
                     b.Navigation("Business");
 
                     b.Navigation("Category");
+                });
+
+            modelBuilder.Entity("AgendaApp.Context.SubscriptionPayment", b =>
+                {
+                    b.HasOne("AgendaApp.Context.Business", "Business")
+                        .WithMany()
+                        .HasForeignKey("BusinessId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+
+                    b.Navigation("Business");
                 });
 
             modelBuilder.Entity("AgendaApp.Context.TimeOffRequest", b =>

@@ -30,6 +30,23 @@ namespace AgendaApp.Dtos
         // Pausa del servicio: fecha en que empieza (UTC; si ya pasó, está pausada) y nota interna del operador
         public DateTime? PausedFrom { get; set; }
         public string? PauseNote { get; set; }
+        // Suscripción: ciclo, inicio, precio contratado (fijo hasta PriceLockedUntil), precio publicado hoy y cobro
+        public string BillingCycle { get; set; } = null!;
+        public DateTime? PlanStartedAt { get; set; }
+        public decimal? ContractPrice { get; set; }
+        public DateTime? PriceLockedUntil { get; set; }
+        public decimal CurrentPlanPrice { get; set; }
+        public DateTime? PaidUntil { get; set; }
+        public DateTime? NextPaymentDue { get; set; }
+        public string? PaymentStatus { get; set; }      // AlDia, PorVencer, Vencido (null sin plan activo)
+        public int? DaysToDue { get; set; }             // negativo = vencido hace N días
+        public decimal TotalPaid { get; set; }
+        // Actividad
+        public int TeamTotal { get; set; }              // cuentas del equipo, activas e inactivas
+        public int TeamInactive { get; set; }
+        public int ClientsCount { get; set; }
+        public int AppointmentsThisMonth { get; set; }
+        public DateTime? LastAppointmentAt { get; set; }
         public bool IsPublished { get; set; }
         public bool ShowOnLanding { get; set; }
         public bool HasLogo { get; set; }

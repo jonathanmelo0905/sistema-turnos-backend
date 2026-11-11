@@ -1,3 +1,4 @@
+using AgendaApp.Context;
 using AgendaApp.Dtos;
 using AgendaApp.Services;
 using Microsoft.AspNetCore.Authorization;
@@ -14,9 +15,16 @@ namespace AgendaApp.Controllers
         private readonly IPlatformService _platform;
         private readonly IPasswordResetService _reset;
         private readonly IColaCorreosService _correos;
+        private readonly ISuscripcionService _suscripcion;
+        private readonly AgendaApp.Authorization.ITenantGuard _tenant;
+        private readonly IWebHostEnvironment _env;
 
-        public PlatformController(IPlatformService platform, IPasswordResetService reset, IColaCorreosService correos)
+        public PlatformController(IPlatformService platform, IPasswordResetService reset, IColaCorreosService correos,
+            ISuscripcionService suscripcion, AgendaApp.Authorization.ITenantGuard tenant, IWebHostEnvironment env)
         {
+            _suscripcion = suscripcion;
+            _tenant = tenant;
+            _env = env;
             _platform = platform;
             _reset = reset;
             _correos = correos;
@@ -65,6 +73,67 @@ namespace AgendaApp.Controllers
         [HttpPost("businesses/{businessId:guid}/resume")]
         public async Task<ActionResult<PlatformBusinessDto>> Reanudar(Guid businessId) =>
             Responder(await _platform.ReanudarAsync(businessId));
+
+        // ---- Suscripciones y pagos ----
+
+        // GET: api/platform/billing/summary?year= — tablero de cobros
+        [HttpGet("billing/summary")]
+        public async Task<ActionResult<ResumenCobrosDto>> Resumen([FromQuery] int? year) => Ok(await _suscripcion.ResumenAsync(year));
+
+        // GET: api/platform/payments?from=&to=&businessId= — contabilidad (incluye anulados)
+        [HttpGet("payments")]
+        public async Task<ActionResult<List<PagoDto>>> Pagos([FromQuery] DateTime? from, [FromQuery] DateTime? to, [FromQuery] Guid? businessId) =>
+            Ok(await _suscripcion.PagosAsync(businessId, from, to));
+
+        [HttpGet("businesses/{businessId:guid}/payments")]
+        public async Task<ActionResult<List<PagoDto>>> PagosDe(Guid businessId) => Ok(await _suscripcion.PagosAsync(businessId, null, null));
+
+        // Confirma un pago: cubre los periodos indicados y corre el próximo pago
+        [HttpPost("businesses/{businessId:guid}/payments")]
+        public async Task<ActionResult<PagoDto>> RegistrarPago(Guid businessId, [FromBody] PagoCrearDto dto)
+        {
+            if (!ModelState.IsValid) return BadRequest(ModelState);
+            var r = await _suscripcion.RegistrarPagoAsync(businessId, dto, _tenant.UserId);
+            return r.ErrorType switch
+            {
+                ServiceErrorType.NotFound => NotFound(r.Error),
+                ServiceErrorType.BadRequest => BadRequest(r.Error),
+                _ => Ok(r.Data)
+            };
+        }
+
+        // Anula (no borra) el último pago vigente de la empresa
+        [HttpPost("payments/{paymentId:guid}/void")]
+        public async Task<ActionResult<PagoDto>> AnularPago(Guid paymentId, [FromBody] PagoAnularDto dto)
+        {
+            if (!ModelState.IsValid) return BadRequest(ModelState);
+            var r = await _suscripcion.AnularPagoAsync(paymentId, dto.Reason);
+            return r.ErrorType switch
+            {
+                ServiceErrorType.NotFound => NotFound(r.Error),
+                ServiceErrorType.Conflict => Conflict(r.Error),
+                _ => Ok(r.Data)
+            };
+        }
+
+        // Corrige la suscripción (ciclo, inicio, pagado hasta, precio y hasta cuándo es fijo)
+        [HttpPut("businesses/{businessId:guid}/subscription")]
+        public async Task<ActionResult<PlatformBusinessDto>> Ajustar(Guid businessId, [FromBody] SuscripcionAjusteDto dto)
+        {
+            if (!ModelState.IsValid) return BadRequest(ModelState);
+            var r = await _suscripcion.AjustarAsync(businessId, dto);
+            if (r.ErrorType == ServiceErrorType.NotFound) return NotFound(r.Error);
+            if (r.ErrorType == ServiceErrorType.BadRequest) return BadRequest(r.Error);
+            return Ok((await _platform.ListAsync(null)).First(b => b.BusinessId == businessId));
+        }
+
+        // POST: api/platform/billing/run?today=AAAA-MM-DD — solo Development: corre los aniversarios con otra fecha (pruebas)
+        [HttpPost("billing/run")]
+        public async Task<ActionResult<object>> CorrerAniversarios([FromQuery] DateTime? today)
+        {
+            if (!_env.IsDevelopment()) return NotFound();
+            return Ok(new { updated = await _suscripcion.RenovarTarifasAsync(today ?? FechaColombia.Hoy) });
+        }
 
         // Soporte: envía al dueño el enlace para restablecer su contraseña (24 h, un solo uso)
         [HttpPost("businesses/{businessId:guid}/owner-password-reset")]

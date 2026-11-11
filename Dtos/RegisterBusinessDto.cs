@@ -31,6 +31,9 @@ namespace AgendaApp.Dtos
         [Range(1, int.MaxValue, ErrorMessage = "Elige un plan.")]
         public int PlanId { get; set; }
 
+        // Monthly o Yearly (el selector Mensual/Anual del paso "Tu plan")
+        public string BillingCycle { get; set; } = AgendaApp.Context.BillingCycles.Monthly;
+
         public bool AcceptTerms { get; set; }
 
         // Cloudflare Turnstile (T13): hoy no se valida

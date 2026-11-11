@@ -24,6 +24,7 @@ namespace AgendaApp.Services
         public async Task<CuposDto> CuposAsync(Guid businessId)
         {
             var plan = await PlanDeAsync(businessId);
+            var b = await _context.Businesses.AsNoTracking().FirstAsync(x => x.BusinessId == businessId);
             var activos = await _context.Users.AsNoTracking()
                 .Where(u => u.BusinessId == businessId && u.Active)
                 .GroupBy(u => u.IsWorker).Select(g => new { g.Key, N = g.Count() })
@@ -35,7 +36,13 @@ namespace AgendaApp.Services
                 Workers = activos.FirstOrDefault(a => a.Key)?.N ?? 0,
                 MaxWorkers = plan.MaxUsers,
                 Staff = activos.FirstOrDefault(a => !a.Key)?.N ?? 0,
-                MaxStaff = plan.MaxStaff
+                MaxStaff = plan.MaxStaff,
+                BillingCycle = b.BillingCycle,
+                ContractPrice = b.ContractPrice,
+                PriceLockedUntil = b.PriceLockedUntil,
+                PlanStartedAt = b.PlanStartedAt,
+                NextPaymentDue = b.ProximoPago,
+                PaymentStatus = PaymentStatus.De(b.ProximoPago, FechaColombia.Hoy)
             };
         }
 

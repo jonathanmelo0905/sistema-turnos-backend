@@ -35,6 +35,7 @@ namespace AgendaApp.Context
         public DbSet<SiteFaq> SiteFaqs { get; set; }
         public DbSet<ContactRequest> ContactRequests { get; set; }
         public DbSet<SiteAddon> SiteAddons { get; set; }
+        public DbSet<SubscriptionPayment> SubscriptionPayments { get; set; }
 
         protected override void OnModelCreating(ModelBuilder modelBuilder)
         {
@@ -194,6 +195,13 @@ namespace AgendaApp.Context
             modelBuilder.Entity<TimeOffRequest>()
                 .HasIndex(t => new { t.BusinessId, t.Status })
                 .HasDatabaseName("IX_TimeOff_Business_Status");
+
+            modelBuilder.Entity<SubscriptionPayment>().Property(p => p.PaymentId).HasCharSet("utf8mb4").UseCollation("utf8mb4_0900_ai_ci");
+            modelBuilder.Entity<SubscriptionPayment>().Property(p => p.BusinessId).HasCharSet("utf8mb4").UseCollation("utf8mb4_0900_ai_ci");
+            modelBuilder.Entity<SubscriptionPayment>().Property(p => p.RecordedByUserId).HasCharSet("utf8mb4").UseCollation("utf8mb4_0900_ai_ci");
+            modelBuilder.Entity<SubscriptionPayment>().HasIndex(p => new { p.BusinessId, p.PaidAt }).HasDatabaseName("IX_SubscriptionPayments_Business_PaidAt");
+            modelBuilder.Entity<SubscriptionPayment>().HasIndex(p => p.PaidAt).HasDatabaseName("IX_SubscriptionPayments_PaidAt");
+            modelBuilder.Entity<Business>().Property(b => b.BillingCycle).HasDefaultValue(BillingCycles.Monthly);
 
             modelBuilder.Entity<ValleyConfig>().Property(v => v.BusinessId).HasCharSet("utf8mb4").UseCollation("utf8mb4_0900_ai_ci");
             modelBuilder.Entity<ValleyConfig>().Property(v => v.Mode).HasDefaultValue(ValleyModes.Percent);

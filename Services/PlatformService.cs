@@ -23,9 +23,11 @@ namespace AgendaApp.Services
         private readonly ILogger<PlatformService> _logger;
         private readonly IPermissionCache _permissionCache;
         private readonly ICuposService _cupos;
+        private readonly ISuscripcionService _suscripcion;
 
-        public PlatformService(AgendaProDbContext context, IEmailService email, IConfiguration config, ILogger<PlatformService> logger, IPermissionCache permissionCache, ICuposService cupos)
+        public PlatformService(AgendaProDbContext context, IEmailService email, IConfiguration config, ILogger<PlatformService> logger, IPermissionCache permissionCache, ICuposService cupos, ISuscripcionService suscripcion)
         {
+            _suscripcion = suscripcion;
             _cupos = cupos;
             _permissionCache = permissionCache;
             _context = context;
@@ -41,9 +43,11 @@ namespace AgendaApp.Services
             if (BusinessStatus.EsRevisable(status))
                 q = q.Where(b => b.Status == status);
 
-            return await Proyectar(q)
+            var lista = await Proyectar(q)
                 .OrderByDescending(b => b.CreatedAt)
                 .ToListAsync();
+            lista.ForEach(Completar);
+            return lista;
         }
 
         public async Task<ServiceResult<PlatformBusinessDto>> ApproveAsync(Guid businessId)
@@ -57,6 +61,8 @@ namespace AgendaApp.Services
             b.Status = BusinessStatus.Approved;
             b.ReviewedAt = DateTime.UtcNow;
             b.RejectionReason = null;
+            // Empieza el plan: precio congelado 12 meses y primer pago (por adelantado) hoy
+            await _suscripcion.ActivarAsync(b);
             await _context.SaveChangesAsync();
             _permissionCache.InvalidateBusiness(businessId);
             _logger.LogInformation("Empresa {BusinessId} aprobada.", businessId);
@@ -106,6 +112,7 @@ namespace AgendaApp.Services
                     return ServiceResult<PlatformBusinessDto>.Conflict(noCaben);
                 var anterior = b.PlanId;
                 b.PlanId = planId;
+                await _suscripcion.CambioDePlanAsync(b, plan);
                 await _context.SaveChangesAsync();
                 _logger.LogInformation("Empresa {BusinessId}: plan {Anterior} → {PlanId}.", businessId, anterior, planId);
             }
@@ -154,10 +161,26 @@ namespace AgendaApp.Services
             return ServiceResult<PlatformBusinessDto>.Ok(dto);
         }
 
-        private Task<PlatformBusinessDto> UnaAsync(Guid businessId) =>
-            Proyectar(_context.Businesses.AsNoTracking().Where(b => b.BusinessId == businessId)).FirstAsync();
+        private async Task<PlatformBusinessDto> UnaAsync(Guid businessId)
+        {
+            var dto = await Proyectar(_context.Businesses.AsNoTracking().Where(b => b.BusinessId == businessId)).FirstAsync();
+            Completar(dto);
+            return dto;
+        }
 
-        private IQueryable<PlatformBusinessDto> Proyectar(IQueryable<Business> q) => q.Select(b => new PlatformBusinessDto
+        // Estado del cobro (día de Colombia)
+        private static void Completar(PlatformBusinessDto d)
+        {
+            var hoy = FechaColombia.Hoy;
+            d.PaymentStatus = PaymentStatus.De(d.NextPaymentDue, hoy);
+            d.DaysToDue = d.NextPaymentDue == null ? null : (d.NextPaymentDue.Value.Date - hoy).Days;
+        }
+
+        private IQueryable<PlatformBusinessDto> Proyectar(IQueryable<Business> q)
+        {
+            var inicioMes = new DateTime(FechaColombia.Hoy.Year, FechaColombia.Hoy.Month, 1);
+            var finMes = inicioMes.AddMonths(1);
+            return q.Select(b => new PlatformBusinessDto
         {
             BusinessId = b.BusinessId,
             Name = b.Name,
@@ -183,9 +206,24 @@ namespace AgendaApp.Services
             IsPublished = b.IsPublished,
             PausedFrom = b.PausedFrom,
             PauseNote = b.PauseNote,
+            BillingCycle = b.BillingCycle,
+            PlanStartedAt = b.PlanStartedAt,
+            ContractPrice = b.ContractPrice,
+            PriceLockedUntil = b.PriceLockedUntil,
+            CurrentPlanPrice = _context.Plans.Where(p => p.PlanId == b.PlanId)
+                .Select(p => b.BillingCycle == BillingCycles.Yearly ? (p.PriceYearly ?? p.Price * 12) : p.Price).FirstOrDefault(),
+            PaidUntil = b.PaidUntil,
+            NextPaymentDue = b.Status == BusinessStatus.Approved ? (b.PaidUntil ?? b.PlanStartedAt) : null,
+            TotalPaid = _context.SubscriptionPayments.Where(p => p.BusinessId == b.BusinessId && p.VoidedAt == null).Sum(p => (decimal?)p.Amount) ?? 0,
+            TeamTotal = b.Users.Count(),
+            TeamInactive = b.Users.Count(u => !u.Active),
+            ClientsCount = b.Clients.Count(),
+            AppointmentsThisMonth = b.Appointments.Count(a => a.DateTimeStart >= inicioMes && a.DateTimeStart < finMes && a.Status != AppointmentStatus.Cancelled),
+            LastAppointmentAt = b.Appointments.Max(a => (DateTime?)a.CreatedAt),
             ShowOnLanding = b.ShowOnLanding,
             HasLogo = b.LogoUrl != null
         });
+        }
 
         // Correo al dueño sobre la pausa: tono cordial, con la fecha y cómo resolverlo; nunca interrumpe la operación
         private async Task AvisarPausaAsync(PlatformBusinessDto b, bool reanudada, bool estabaPausada = false)
