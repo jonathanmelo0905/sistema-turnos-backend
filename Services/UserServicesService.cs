@@ -31,7 +31,10 @@ namespace AgendaApp.Services
                           Description = s.Description,
                           Price = s.Price,
                           DurationMin = s.DurationMin,
-                          Active = s.Active
+                          Active = s.Active,
+                          // Igual que la lista general de servicios: sin esto el panel mostraba "Sin categoría"
+                          CategoryId = s.CategoryId,
+                          CategoryName = s.Category != null ? s.Category.Name : null
                       })
                 .ToListAsync();
         }

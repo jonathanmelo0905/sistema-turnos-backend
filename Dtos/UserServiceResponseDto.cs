@@ -1,4 +1,4 @@
-﻿namespace AgendaApp.Dtos
+namespace AgendaApp.Dtos
 {
     // DTO para mostrar los servicios asignados a un usuario
     public class UserServiceResponseDto
@@ -10,5 +10,7 @@
         public decimal Price { get; set; }
         public int DurationMin { get; set; }
         public bool Active { get; set; }
+        public Guid? CategoryId { get; set; }
+        public string? CategoryName { get; set; }
     }
 }
