@@ -273,29 +273,24 @@ namespace AgendaApp.Services
                 .AsNoTracking()
                 .FirstOrDefaultAsync(s => s.UserId == userId && s.DayOfWeek == dayOfWeek && s.IsAvailable);
 
-            if (userSchedule == null)
-                return new List<(TimeSpan, TimeSpan)>();
-
-            if (!TimeSpan.TryParse(userSchedule.StartTime, out var userStart) ||
-                !TimeSpan.TryParse(userSchedule.EndTime, out var userEnd) ||
-                userStart >= userEnd)
-                return new List<(TimeSpan, TimeSpan)>();
-
-            // Intersección empresa ∩ colaborador
-            var baseStart = businessOpen > userStart ? businessOpen : userStart;
-            var baseEnd = businessClose < userEnd ? businessClose : userEnd;
-
-            if (baseStart >= baseEnd)
-                return new List<(TimeSpan, TimeSpan)>();
-
-            var intervals = new List<(TimeSpan Start, TimeSpan End)> { (baseStart, baseEnd) };
-
-            // Restar almuerzo del colaborador
-            if (TimeSpan.TryParse(userSchedule.BreakStart, out var breakStart) &&
-                TimeSpan.TryParse(userSchedule.BreakEnd, out var breakEnd) &&
-                breakStart < breakEnd)
+            // Jornada regular: empresa ∩ colaborador, menos el almuerzo. Si ese día está libre (o su horario no
+            // es válido) queda vacía, pero se siguen sumando las horas extra: "este domingo viene a cubrir".
+            var intervals = new List<(TimeSpan Start, TimeSpan End)>();
+            if (userSchedule != null &&
+                TimeSpan.TryParse(userSchedule.StartTime, out var userStart) &&
+                TimeSpan.TryParse(userSchedule.EndTime, out var userEnd) &&
+                userStart < userEnd)
             {
-                intervals = SubtractInterval(intervals, breakStart, breakEnd);
+                var baseStart = businessOpen > userStart ? businessOpen : userStart;
+                var baseEnd = businessClose < userEnd ? businessClose : userEnd;
+                if (baseStart < baseEnd)
+                {
+                    intervals.Add((baseStart, baseEnd));
+                    if (TimeSpan.TryParse(userSchedule.BreakStart, out var breakStart) &&
+                        TimeSpan.TryParse(userSchedule.BreakEnd, out var breakEnd) &&
+                        breakStart < breakEnd)
+                        intervals = SubtractInterval(intervals, breakStart, breakEnd);
+                }
             }
 
             // Excepciones puntuales de ese día

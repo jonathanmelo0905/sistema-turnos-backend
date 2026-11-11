@@ -179,6 +179,17 @@ namespace AgendaApp.Services
                     return ServiceResult<UserScheduleExceptionResponseDto>.BadRequest("Ese día la empresa no atiende.");
                 if (ini < abre || fin > cierra)
                     return ServiceResult<UserScheduleExceptionResponseDto>.BadRequest($"Las horas extra deben estar dentro del horario de la empresa ({Fmt(abre)}–{Fmt(cierra)}).");
+
+                // Solo donde no trabaja ya: jornada regular de ese día (sin el almuerzo) y horas extra abiertas antes
+                var ocupado = await JornadaDelDiaAsync(userId, date, dow, abre, cierra);
+                if (ocupado.Any(o => ini < o.Fin && fin > o.Inicio))
+                {
+                    var libres = Restar(new() { (abre, cierra) }, ocupado);
+                    var jornada = string.Join(" y ", ocupado.Select(o => $"{Fmt(o.Inicio)}–{Fmt(o.Fin)}"));
+                    return ServiceResult<UserScheduleExceptionResponseDto>.BadRequest(libres.Count == 0
+                        ? $"Ese día ya trabajas todo el horario de la empresa ({Fmt(abre)}–{Fmt(cierra)}): no hay horas extra que abrir."
+                        : $"Ese día ya trabajas {jornada}. Puedes abrir horas extra en: {string.Join(", ", libres.Select(l => $"{Fmt(l.Inicio)}–{Fmt(l.Fin)}"))}.");
+                }
             }
 
             var exception = new UserScheduleException
@@ -206,6 +217,58 @@ namespace AgendaApp.Services
                 EndTime = exception.EndTime,
                 Reason = exception.Reason
             });
+        }
+
+        // Horas en que la persona ya trabaja ese día, acotadas al horario de la empresa: su jornada semanal menos
+        // el almuerzo (vacía si ese día está libre) más las horas extra ya abiertas para esa fecha.
+        private async Task<List<(TimeSpan Inicio, TimeSpan Fin)>> JornadaDelDiaAsync(Guid userId, DateTime date, byte dow, TimeSpan abre, TimeSpan cierra)
+        {
+            var ocupado = new List<(TimeSpan Inicio, TimeSpan Fin)>();
+            var u = await _context.UserSchedules.AsNoTracking()
+                .FirstOrDefaultAsync(x => x.UserId == userId && x.DayOfWeek == dow && x.IsAvailable);
+            if (u != null && TryTime(u.StartTime, out var e) && TryTime(u.EndTime, out var sa) && e < sa)
+            {
+                var jornada = new List<(TimeSpan, TimeSpan)> { (e > abre ? e : abre, sa < cierra ? sa : cierra) };
+                if (TryTime(u.BreakStart, out var p1) && TryTime(u.BreakEnd, out var p2) && p1 < p2)
+                    jornada = Restar(jornada, new() { (p1, p2) });
+                ocupado.AddRange(jornada.Where(j => j.Item1 < j.Item2));
+            }
+
+            var extras = await _context.UserScheduleExceptions.AsNoTracking()
+                .Where(x => x.UserId == userId && x.Date == date && x.IsAvailable)
+                .ToListAsync();
+            foreach (var x in extras)
+                if (TryTime(x.StartTime, out var xi) && TryTime(x.EndTime, out var xf) && xi < xf)
+                    ocupado.Add((xi, xf));
+
+            // Ordenado y unido, para mostrarlo claro en el mensaje
+            var unido = new List<(TimeSpan Inicio, TimeSpan Fin)>();
+            foreach (var o in ocupado.OrderBy(o => o.Inicio))
+            {
+                if (unido.Count > 0 && o.Inicio <= unido[^1].Fin)
+                    unido[^1] = (unido[^1].Inicio, o.Fin > unido[^1].Fin ? o.Fin : unido[^1].Fin);
+                else
+                    unido.Add(o);
+            }
+            return unido;
+        }
+
+        // Intervalos de "base" que no cubre ninguno de "quitar"
+        private static List<(TimeSpan Inicio, TimeSpan Fin)> Restar(List<(TimeSpan Inicio, TimeSpan Fin)> base_, List<(TimeSpan Inicio, TimeSpan Fin)> quitar)
+        {
+            var resultado = base_;
+            foreach (var (qi, qf) in quitar)
+            {
+                var siguiente = new List<(TimeSpan Inicio, TimeSpan Fin)>();
+                foreach (var (bi, bf) in resultado)
+                {
+                    if (qf <= bi || qi >= bf) { siguiente.Add((bi, bf)); continue; }
+                    if (qi > bi) siguiente.Add((bi, qi));
+                    if (qf < bf) siguiente.Add((qf, bf));
+                }
+                resultado = siguiente;
+            }
+            return resultado;
         }
 
         public async Task<ServiceResult<bool>> DeleteExceptionAsync(Guid userId, Guid exceptionId)
