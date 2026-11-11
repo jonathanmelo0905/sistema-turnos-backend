@@ -93,18 +93,31 @@ namespace AgendaApp.Services
             if (existingClient == null)
                 return ServiceResult.NotFound("No se encontró el cliente o no pertenece a este negocio.");
 
-            var duplicate = await _context.Clients.AnyAsync(c =>
-                c.BusinessId == client.BusinessId &&
-                c.Phone == client.Phone &&
-                c.ClientId != clientId);
+            // Igual que la reserva web: celular solo en dígitos, correo en minúsculas; al menos uno de los dos
+            var nombre = client.Name?.Trim();
+            var tel = new string((client.Phone ?? "").Where(char.IsDigit).ToArray());
+            var correo = client.Email?.Trim().ToLowerInvariant();
+            if (string.IsNullOrEmpty(nombre) || nombre.Length < 2)
+                return ServiceResult.BadRequest("Escribe el nombre del cliente.");
+            if (tel.Length == 0 && string.IsNullOrEmpty(correo))
+                return ServiceResult.BadRequest("Deja al menos un celular o un correo.");
+            if (tel.Length > 0 && (tel.Length < 7 || tel.Length > 15))
+                return ServiceResult.BadRequest("El celular debe tener entre 7 y 15 dígitos.");
+            if (!string.IsNullOrEmpty(correo) && !NombreUsuario.CorreoValido(correo))
+                return ServiceResult.BadRequest("El correo no es válido.");
+            var telefono = tel.Length == 0 ? null : tel;
+            var email = string.IsNullOrEmpty(correo) ? null : correo;
 
-            if (duplicate)
-                return ServiceResult.Conflict("Ya existe otro cliente con ese número de teléfono en este negocio.");
+            // Antes comparaba también los teléfonos vacíos (null == null) y chocaba con cualquier cliente sin celular
+            if (telefono != null && await _context.Clients.AnyAsync(c => c.BusinessId == client.BusinessId && c.Phone == telefono && c.ClientId != clientId))
+                return ServiceResult.Conflict("Ya existe otro cliente con ese celular en este negocio.");
+            if (email != null && await _context.Clients.AnyAsync(c => c.BusinessId == client.BusinessId && c.Email == email && c.ClientId != clientId))
+                return ServiceResult.Conflict("Ya existe otro cliente con ese correo en este negocio.");
 
-            existingClient.Name = client.Name;
-            existingClient.Phone = client.Phone;
-            existingClient.Email = client.Email;
-            existingClient.Notes = client.Notes;
+            existingClient.Name = nombre;
+            existingClient.Phone = telefono;
+            existingClient.Email = email;
+            existingClient.Notes = string.IsNullOrWhiteSpace(client.Notes) ? null : client.Notes.Trim();
 
             await _context.SaveChangesAsync();
 
@@ -127,6 +140,203 @@ namespace AgendaApp.Services
             await _context.SaveChangesAsync();
 
             _logger.LogInformation("Cliente {ClientId} eliminado.", clientId);
+            return ServiceResult.Ok();
+        }
+            // ── Pestaña Clientes ──────────────────────────────────────────────────────────────
+        // Empresas pequeñas: se traen clientes y turnos del negocio y se agrega en memoria (como StatsService).
+
+        private static readonly string[] Abiertos =
+            { AppointmentStatus.Pending, AppointmentStatus.Confirmed, AppointmentStatus.PendingOutOfHours, AppointmentStatus.InProgress };
+
+        private const int DiasNuevo = 30, DiasInactivo = 60, VisitasFrecuente = 3, FaltasAviso = 2;
+
+        private record TurnoMin(Guid AppointmentId, Guid ClientId, Guid UserId, Guid ServiceId, string Status, DateTime Start, decimal? Price, string Source, DateTime CreatedAt);
+
+        private async Task<(List<ClienteListaItemDto> Items, Dictionary<Guid, string> Staff)> ResumenesAsync(Guid businessId, Guid? soloCliente = null)
+        {
+            var clientes = await _context.Clients.AsNoTracking()
+                .Where(c => c.BusinessId == businessId && (soloCliente == null || c.ClientId == soloCliente))
+                .Select(c => new { c.ClientId, c.Name, c.Phone, c.Email, c.CreatedAt, Cuenta = c.PasswordHash != null, c.Blocked })
+                .ToListAsync();
+            var turnos = await _context.Appointments.AsNoTracking()
+                .Where(a => a.BusinessId == businessId && (soloCliente == null || a.ClientId == soloCliente))
+                .Select(a => new TurnoMin(a.AppointmentId, a.ClientId, a.UserId, a.serviceId, a.Status, a.DateTimeStart, a.Price, a.Source, a.CreatedAt))
+                .ToListAsync();
+            var staff = await _context.Users.AsNoTracking().Where(u => u.BusinessId == businessId)
+                .ToDictionaryAsync(u => u.UserId, u => u.Name);
+
+            var ahora = DateTime.Now;
+            var porCliente = turnos.GroupBy(t => t.ClientId).ToDictionary(g => g.Key, g => g.ToList());
+            var items = new List<ClienteListaItemDto>();
+            foreach (var c in clientes)
+            {
+                // Solo quien ha reservado al menos una vez
+                if (!porCliente.TryGetValue(c.ClientId, out var ts)) continue;
+                var completados = ts.Where(t => t.Status == AppointmentStatus.Completed).ToList();
+                var desde = c.CreatedAt ?? ts.Min(t => t.CreatedAt);
+                var favorito = ts.Where(t => !AppointmentFreeStatus.All.Contains(t.Status))
+                    .GroupBy(t => t.UserId).OrderByDescending(g => g.Count()).Select(g => (Guid?)g.Key).FirstOrDefault();
+                items.Add(new ClienteListaItemDto
+                {
+                    ClientId = c.ClientId,
+                    Name = c.Name,
+                    Phone = c.Phone,
+                    Email = c.Email,
+                    Since = desde,
+                    HasAccount = c.Cuenta,
+                    Blocked = c.Blocked,
+                    IsNew = desde >= DateTime.UtcNow.AddDays(-DiasNuevo),
+                    Visits = completados.Count,
+                    NoShows = ts.Count(t => t.Status == AppointmentStatus.NoShow),
+                    Cancelled = ts.Count(t => t.Status == AppointmentStatus.Cancelled),
+                    Spent = completados.Sum(t => t.Price ?? 0),
+                    LastVisit = completados.Count > 0 ? completados.Max(t => t.Start) : null,
+                    NextAppointment = ts.Where(t => Abiertos.Contains(t.Status) && t.Start >= ahora).Select(t => (DateTime?)t.Start).Min(),
+                    FavoriteStaff = favorito is Guid f && staff.TryGetValue(f, out var n) ? n : null,
+                    FirstSource = ts.OrderBy(t => t.CreatedAt).First().Source
+                });
+            }
+            return (items, staff);
+        }
+
+        private static bool Inactivo(ClienteListaItemDto c) =>
+            c.LastVisit != null && c.LastVisit < DateTime.Now.AddDays(-DiasInactivo) && c.NextAppointment == null;
+
+        private static bool EnSegmento(ClienteListaItemDto c, string segmento) => segmento switch
+        {
+            "nuevos" => c.IsNew,
+            "frecuentes" => c.Visits >= VisitasFrecuente,
+            "inactivos" => Inactivo(c),
+            "cuenta" => c.HasAccount,
+            "faltas" => c.NoShows >= FaltasAviso,
+            "bloqueados" => c.Blocked,
+            _ => true
+        };
+
+        private static string SinTildes(string? texto) =>
+            new string((texto ?? "").Normalize(System.Text.NormalizationForm.FormD)
+                .Where(ch => System.Globalization.CharUnicodeInfo.GetUnicodeCategory(ch) != System.Globalization.UnicodeCategory.NonSpacingMark)
+                .ToArray()).ToLowerInvariant();
+
+        public async Task<ClientesListaDto> ListarAsync(Guid businessId, ClientesFiltroDto f)
+        {
+            var (todos, _) = await ResumenesAsync(businessId);
+
+            // Indicadores y conteos por segmento: sobre todos, no sobre el filtro
+            var conVisita = todos.Count(c => c.Visits > 0);
+            var recurrentes = todos.Count(c => c.Visits >= 2);
+            var resultado = new ClientesListaDto
+            {
+                Kpis = new ClientesKpisDto
+                {
+                    Total = todos.Count,
+                    NewRecent = todos.Count(c => c.IsNew),
+                    WithAccount = todos.Count(c => c.HasAccount),
+                    Recurring = recurrentes,
+                    RecurringPct = conVisita == 0 ? 0 : (int)Math.Round(100.0 * recurrentes / conVisita),
+                    Inactive = todos.Count(Inactivo)
+                },
+                Segments = new[] { "todos", "nuevos", "frecuentes", "inactivos", "cuenta", "faltas", "bloqueados" }
+                    .ToDictionary(s => s, s => todos.Count(c => EnSegmento(c, s)))
+            };
+
+            IEnumerable<ClienteListaItemDto> q = todos.Where(c => EnSegmento(c, f.Segment ?? "todos"));
+            if (f.StaffId is Guid staffId)
+            {
+                var conEsaPersona = await _context.Appointments.AsNoTracking()
+                    .Where(a => a.BusinessId == businessId && a.UserId == staffId).Select(a => a.ClientId).Distinct().ToListAsync();
+                var set = conEsaPersona.ToHashSet();
+                q = q.Where(c => set.Contains(c.ClientId));
+            }
+            var texto = SinTildes(f.Q?.Trim());
+            if (texto.Length > 0)
+            {
+                var digitos = new string(texto.Where(char.IsDigit).ToArray());
+                q = q.Where(c => SinTildes(c.Name).Contains(texto) || (c.Email ?? "").Contains(texto)
+                    || (digitos.Length >= 3 && (c.Phone ?? "").Contains(digitos)));
+            }
+            q = (f.Sort ?? "ultima") switch
+            {
+                "visitas" => q.OrderByDescending(c => c.Visits).ThenBy(c => c.Name),
+                "gasto" => q.OrderByDescending(c => c.Spent).ThenBy(c => c.Name),
+                "nombre" => q.OrderBy(c => c.Name),
+                "recientes" => q.OrderByDescending(c => c.Since),
+                _ => q.OrderByDescending(c => c.LastVisit ?? c.NextAppointment ?? DateTime.MinValue).ThenBy(c => c.Name)
+            };
+
+            var lista = q.ToList();
+            var size = Math.Clamp(f.Size, 1, 5000);
+            var page = Math.Max(1, f.Page);
+            resultado.Total = lista.Count;
+            resultado.Items = lista.Skip((page - 1) * size).Take(size).ToList();
+            return resultado;
+        }
+
+        public async Task<ClienteDetalleDto?> DetalleAsync(Guid businessId, Guid clientId)
+        {
+            var cliente = await _context.Clients.AsNoTracking()
+                .FirstOrDefaultAsync(c => c.ClientId == clientId && c.BusinessId == businessId);
+            if (cliente == null) return null;
+
+            var (items, staff) = await ResumenesAsync(businessId, clientId);
+            var resumen = items.FirstOrDefault() ?? new ClienteListaItemDto
+            {
+                ClientId = cliente.ClientId, Name = cliente.Name, Phone = cliente.Phone, Email = cliente.Email,
+                Since = cliente.CreatedAt, HasAccount = cliente.PasswordHash != null, Blocked = cliente.Blocked
+            };
+
+            var servicios = await _context.Services.AsNoTracking().Where(s => s.BusinessId == businessId)
+                .ToDictionaryAsync(s => s.ServiceId, s => s.Name);
+            var turnos = await _context.Appointments.AsNoTracking()
+                .Where(a => a.BusinessId == businessId && a.ClientId == clientId)
+                .OrderByDescending(a => a.DateTimeStart)
+                .Select(a => new { a.AppointmentId, a.DateTimeStart, a.serviceId, a.UserId, a.Status, a.Price, a.Source })
+                .Take(300).ToListAsync();
+            var resenas = await _context.Reviews.AsNoTracking()
+                .Where(r => r.BusinessId == businessId && r.ClientId == clientId)
+                .OrderByDescending(r => r.CreatedAt)
+                .Select(r => new { r.Rating, r.Comment, r.Reply, r.CreatedAt, r.UserId, r.ServiceId, r.Hidden })
+                .ToListAsync();
+            var ultimoAcceso = await _context.ClientSessions.AsNoTracking()
+                .Where(s => s.ClientId == clientId).Select(s => (DateTime?)s.LastUsedAt).MaxAsync();
+
+            string Nombre(Dictionary<Guid, string> d, Guid id) => d.TryGetValue(id, out var n) ? n : "—";
+            var favoritoServicio = turnos.Where(t => !AppointmentFreeStatus.All.Contains(t.Status))
+                .GroupBy(t => t.serviceId).OrderByDescending(g => g.Count()).Select(g => (Guid?)g.Key).FirstOrDefault();
+
+            return new ClienteDetalleDto
+            {
+                Resumen = resumen,
+                Notes = cliente.Notes,
+                TermsAcceptedAt = cliente.TermsAcceptedAt,
+                LastAccess = ultimoAcceso,
+                BlockedAt = cliente.BlockedAt,
+                BlockedReason = cliente.BlockedReason,
+                AverageTicket = resumen.Visits == 0 ? 0 : Math.Round(resumen.Spent / resumen.Visits),
+                AverageRating = resenas.Count == 0 ? null : Math.Round(resenas.Average(r => r.Rating), 1),
+                FavoriteService = favoritoServicio is Guid fs ? Nombre(servicios, fs) : null,
+                History = turnos.Select(t => new ClienteTurnoDto
+                {
+                    AppointmentId = t.AppointmentId, Start = t.DateTimeStart, Service = Nombre(servicios, t.serviceId),
+                    Staff = Nombre(staff, t.UserId), Status = t.Status, Price = t.Price, Source = t.Source
+                }).ToList(),
+                Reviews = resenas.Select(r => new ClienteResenaDto
+                {
+                    Rating = r.Rating, Comment = r.Comment, Reply = r.Reply, CreatedAt = r.CreatedAt,
+                    Staff = Nombre(staff, r.UserId), Service = Nombre(servicios, r.ServiceId), Hidden = r.Hidden
+                }).ToList()
+            };
+        }
+
+        public async Task<ServiceResult<bool>> BloquearAsync(Guid businessId, Guid clientId, bool bloquear, string? motivo)
+        {
+            var c = await _context.Clients.FirstOrDefaultAsync(x => x.ClientId == clientId && x.BusinessId == businessId);
+            if (c == null) return ServiceResult.NotFound("No se encontró el cliente.");
+            c.Blocked = bloquear;
+            c.BlockedAt = bloquear ? DateTime.UtcNow : null;
+            c.BlockedReason = bloquear && !string.IsNullOrWhiteSpace(motivo) ? motivo.Trim() : null;
+            await _context.SaveChangesAsync();
+            _logger.LogInformation("Cliente {ClientId} {Accion}.", clientId, bloquear ? "bloqueado" : "desbloqueado");
             return ServiceResult.Ok();
         }
     }

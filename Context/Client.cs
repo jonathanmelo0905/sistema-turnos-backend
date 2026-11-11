@@ -30,6 +30,13 @@ namespace AgendaApp.Context
         // Última vez que aceptó términos y privacidad al reservar por la web
         public DateTime? TermsAcceptedAt { get; set; }
 
+        // Bloqueado por el negocio (p. ej. falta mucho): no puede reservar ni reprogramar por la web;
+        // el personal sí puede agendarle desde el panel. Lo maneja la pestaña Clientes.
+        public bool Blocked { get; set; }
+        public DateTime? BlockedAt { get; set; }
+        [System.ComponentModel.DataAnnotations.MaxLength(250)]
+        public string? BlockedReason { get; set; }
+
 
         // 👇 Relación uno-a-muchos con Appointment
         public ICollection<Appointment> Appointments { get; set; } = new List<Appointment>();

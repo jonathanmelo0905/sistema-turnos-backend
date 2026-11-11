@@ -391,6 +391,16 @@ namespace AgendaApp.Migrations
                         .HasMaxLength(64)
                         .HasColumnType("varchar(64)");
 
+                    b.Property<bool>("Blocked")
+                        .HasColumnType("tinyint(1)");
+
+                    b.Property<DateTime?>("BlockedAt")
+                        .HasColumnType("datetime(6)");
+
+                    b.Property<string>("BlockedReason")
+                        .HasMaxLength(250)
+                        .HasColumnType("varchar(250)");
+
                     b.Property<Guid>("BusinessId")
                         .HasColumnType("char(36)");
 

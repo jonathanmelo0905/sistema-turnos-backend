@@ -1,0 +1,98 @@
+namespace AgendaApp.Dtos
+{
+    // Pestaña Clientes del panel (clients.contacts.view)
+
+    public class ClientesFiltroDto
+    {
+        public string? Q { get; set; }
+        // todos | nuevos | frecuentes | inactivos | cuenta | faltas | bloqueados
+        public string? Segment { get; set; }
+        public Guid? StaffId { get; set; }
+        // ultima | visitas | gasto | nombre | recientes
+        public string? Sort { get; set; }
+        public int Page { get; set; } = 1;
+        public int Size { get; set; } = 15;
+    }
+
+    public class ClienteListaItemDto
+    {
+        public Guid ClientId { get; set; }
+        public string? Name { get; set; }
+        public string? Phone { get; set; }
+        public string? Email { get; set; }
+        public DateTime? Since { get; set; }
+        public bool HasAccount { get; set; }
+        public bool Blocked { get; set; }
+        public bool IsNew { get; set; }
+        public int Visits { get; set; }
+        public int NoShows { get; set; }
+        public int Cancelled { get; set; }
+        public decimal Spent { get; set; }
+        public DateTime? LastVisit { get; set; }
+        public DateTime? NextAppointment { get; set; }
+        public string? FavoriteStaff { get; set; }
+        public string? FirstSource { get; set; }
+    }
+
+    public class ClientesKpisDto
+    {
+        public int Total { get; set; }
+        public int NewRecent { get; set; }   // últimos 30 días (igual que el segmento "nuevos")
+        public int WithAccount { get; set; }
+        public int Recurring { get; set; }
+        public int RecurringPct { get; set; }
+        public int Inactive { get; set; }
+    }
+
+    public class ClientesListaDto
+    {
+        public List<ClienteListaItemDto> Items { get; set; } = new();
+        public int Total { get; set; }
+        public ClientesKpisDto Kpis { get; set; } = new();
+        // Cuántos hay en cada segmento (para los chips)
+        public Dictionary<string, int> Segments { get; set; } = new();
+    }
+
+    public class ClienteTurnoDto
+    {
+        public Guid AppointmentId { get; set; }
+        public DateTime Start { get; set; }
+        public string Service { get; set; } = "";
+        public string Staff { get; set; } = "";
+        public string Status { get; set; } = "";
+        public decimal? Price { get; set; }
+        public string Source { get; set; } = "";
+    }
+
+    public class ClienteResenaDto
+    {
+        public int Rating { get; set; }
+        public string? Comment { get; set; }
+        public string? Reply { get; set; }
+        public DateTime CreatedAt { get; set; }
+        public string Staff { get; set; } = "";
+        public string Service { get; set; } = "";
+        public bool Hidden { get; set; }
+    }
+
+    public class ClienteDetalleDto
+    {
+        public ClienteListaItemDto Resumen { get; set; } = new();
+        public string? Notes { get; set; }
+        public DateTime? TermsAcceptedAt { get; set; }
+        public DateTime? LastAccess { get; set; }
+        public DateTime? BlockedAt { get; set; }
+        public string? BlockedReason { get; set; }
+        public decimal AverageTicket { get; set; }
+        public double? AverageRating { get; set; }
+        public string? FavoriteService { get; set; }
+        public List<ClienteTurnoDto> History { get; set; } = new();
+        public List<ClienteResenaDto> Reviews { get; set; } = new();
+    }
+
+    public class BloquearClienteDto
+    {
+        [System.ComponentModel.DataAnnotations.MaxLength(250)]
+        public string? Reason { get; set; }
+    }
+}

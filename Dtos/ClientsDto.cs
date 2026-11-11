@@ -1,4 +1,4 @@
-﻿namespace AgendaApp.Dtos
+namespace AgendaApp.Dtos
 {
     public class ClientsDto
     {
@@ -20,5 +20,6 @@ namespace AgendaApp.Dtos
         public string? Email { get; set; }
         public int Visits { get; set; }
         public DateTime? LastVisit { get; set; }
+        public bool Blocked { get; set; }
     }
 }

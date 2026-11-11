@@ -169,6 +169,9 @@ namespace AgendaApp.Services
             };
         }
 
+        // Cliente bloqueado por el negocio en la pestaña Clientes: el personal sí puede agendarle desde el panel
+        public const string ClienteBloqueado = "No es posible reservar en línea. Comunícate con el negocio.";
+
         public async Task<ServiceResult<PublicBookResultDto>> BookAsync(string slug, string? accessToken, PublicBookDto dto)
         {
             var b = await FindBusinessAsync(slug);
@@ -197,6 +200,9 @@ namespace AgendaApp.Services
                 .Select(c => c.ClientId).ToListAsync();
             if (conCuenta.Any(id => id != propio?.ClientId))
                 return ServiceResult<PublicBookResultDto>.Ok(new PublicBookResultDto { Requires = "Acceso" });
+
+            if (propio?.Blocked == true)
+                return ServiceResult<PublicBookResultDto>.BadRequest(ClienteBloqueado);
 
             if (propio != null)
             {
@@ -466,6 +472,8 @@ namespace AgendaApp.Services
             if (sesion == null) return ServiceResult<PublicAppointmentDto>.Unauthorized(SesionVencida);
             if (a == null || a.ClientId != sesion.ClientId)
                 return ServiceResult<PublicAppointmentDto>.NotFound("Turno no encontrado.");
+            if (sesion.Blocked)
+                return ServiceResult<PublicAppointmentDto>.BadRequest(ClienteBloqueado);
 
             if (a.Status != AppointmentStatus.Pending && a.Status != AppointmentStatus.Confirmed && a.Status != AppointmentStatus.PendingOutOfHours)
                 return ServiceResult<PublicAppointmentDto>.BadRequest("Este turno ya no se puede reprogramar.");

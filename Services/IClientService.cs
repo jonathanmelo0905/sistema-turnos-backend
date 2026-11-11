@@ -9,5 +9,8 @@ namespace AgendaApp.Services
         Task<ServiceResult<ClientsDto>> CreateClientAsync(CreateClientDto dto);
         Task<ServiceResult<bool>> UpdateClientAsync(Guid clientId, UpdateClientDto dto);
         Task<ServiceResult<bool>> DeleteClientAsync(Guid clientId, Guid businessId);
+        Task<ClientesListaDto> ListarAsync(Guid businessId, ClientesFiltroDto filtro);
+        Task<ClienteDetalleDto?> DetalleAsync(Guid businessId, Guid clientId);
+        Task<ServiceResult<bool>> BloquearAsync(Guid businessId, Guid clientId, bool bloquear, string? motivo);
     }
 }

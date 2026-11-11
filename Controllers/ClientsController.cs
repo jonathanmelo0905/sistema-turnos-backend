@@ -32,6 +32,40 @@ namespace AgendaApp.Controllers
             return Ok(await _clientService.GetClientsAsync(_tenant.BusinessId));
         }
 
+        // ── Pestaña Clientes (clients.contacts.view; el Owner lo tiene implícito) ──
+
+        // GET /api/clients/list?q=&segment=&staffId=&sort=&page=&size=
+        [HttpGet("list")]
+        [Authorize(Policy = "clients.contacts.view")]
+        public async Task<ActionResult<ClientesListaDto>> List([FromQuery] ClientesFiltroDto filtro) =>
+            Ok(await _clientService.ListarAsync(_tenant.BusinessId, filtro));
+
+        // GET /api/clients/{id}/detail — ficha: datos, cifras, historial y reseñas
+        [HttpGet("{clientId:guid}/detail")]
+        [Authorize(Policy = "clients.contacts.view")]
+        public async Task<ActionResult<ClienteDetalleDto>> Detail(Guid clientId)
+        {
+            var d = await _clientService.DetalleAsync(_tenant.BusinessId, clientId);
+            return d == null ? NotFound("No se encontró el cliente.") : Ok(d);
+        }
+
+        // POST /api/clients/{id}/block { reason } — no podrá reservar ni reprogramar por la web
+        [HttpPost("{clientId:guid}/block")]
+        [Authorize(Policy = "clients.contacts.view")]
+        public async Task<ActionResult> Block(Guid clientId, [FromBody] BloquearClienteDto dto)
+        {
+            var r = await _clientService.BloquearAsync(_tenant.BusinessId, clientId, true, dto?.Reason);
+            return r.ErrorType == ServiceErrorType.NotFound ? NotFound(r.Error) : NoContent();
+        }
+
+        [HttpDelete("{clientId:guid}/block")]
+        [Authorize(Policy = "clients.contacts.view")]
+        public async Task<ActionResult> Unblock(Guid clientId)
+        {
+            var r = await _clientService.BloquearAsync(_tenant.BusinessId, clientId, false, null);
+            return r.ErrorType == ServiceErrorType.NotFound ? NotFound(r.Error) : NoContent();
+        }
+
         // GET /api/clients/search?q= — para reservar en mostrador (todo el personal).
         // Sin el permiso de contactos, el teléfono y el correo se muestran enmascarados (y el turno que
         // se reserve con ese ClientId tampoco los revela: ContactoCliente). Por teléfono se busca con
@@ -59,7 +93,8 @@ namespace AgendaApp.Controllers
                     Phone = c.Phone,
                     Email = c.Email,
                     Visits = c.Appointments.Count(a => a.Status == AppointmentStatus.Completed),
-                    LastVisit = c.Appointments.Where(a => a.Status == AppointmentStatus.Completed).Max(a => (DateTime?)a.DateTimeStart)
+                    LastVisit = c.Appointments.Where(a => a.Status == AppointmentStatus.Completed).Max(a => (DateTime?)a.DateTimeStart),
+                    Blocked = c.Blocked
                 })
                 .ToListAsync();
 
@@ -110,6 +145,7 @@ namespace AgendaApp.Controllers
             {
                 ServiceErrorType.NotFound => NotFound(result.Error),
                 ServiceErrorType.Conflict => Conflict(result.Error),
+                ServiceErrorType.BadRequest => BadRequest(result.Error),
                 _ => Ok(new { message = "Cliente actualizado correctamente.", clientId })
             };
         }
