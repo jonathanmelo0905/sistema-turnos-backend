@@ -639,14 +639,15 @@ namespace AgendaApp.Services
                 }
             }
 
-            // Favorito: con quien más visitas atendidas tiene (mínimo 2); no se repite si ya es el del retoque
+            // Favorito: con quien más visitas atendidas tiene (mínimo 2); no se repite si ya es el del retoque.
+            // Sale aunque tenga un turno próximo: puede querer agendar otro con su profesional de confianza.
             var fav = atendidos.Where(a => a.StaffActive).GroupBy(a => a.UserId)
                 .Select(g => new { UserId = g.Key, Visitas = g.Count(), g.First().StaffName, g.First().PhotoUrl,
                     Servicio = g.Where(a => a.ServiceActive && a.Presta).GroupBy(a => a.serviceId)
                         .OrderByDescending(s => s.Count()).Select(s => s.First()).FirstOrDefault() })
                 .Where(f => f.Visitas >= VisitasFavorito && f.Servicio != null)
                 .OrderByDescending(f => f.Visitas).FirstOrDefault();
-            if (fav != null && dto.Retouch?.UserId != fav.UserId && dto.Next == null)
+            if (fav != null && dto.Retouch?.UserId != fav.UserId)
             {
                 var huecos = await _availability.GetAvailableSlotsAsync(fav.UserId, fav.Servicio!.serviceId, DateTime.Today, DateTime.Today.AddDays(6), publico: true);
                 var inicios = huecos.Data?.Days.SelectMany(d => d.Starts).OrderBy(s => s).ToList() ?? new();
