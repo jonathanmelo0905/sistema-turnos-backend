@@ -53,6 +53,19 @@ namespace AgendaApp.Controllers
         public async Task<ActionResult<PlatformBusinessDto>> CambiarPlan(Guid businessId, [FromBody] PlatformPlanDto dto) =>
             Responder(await _platform.CambiarPlanAsync(businessId, dto.PlanId));
 
+        // Pausa el servicio tras un plazo de gracia (por defecto 2 días) y avisa al dueño por correo
+        [HttpPost("businesses/{businessId:guid}/pause")]
+        public async Task<ActionResult<PlatformBusinessDto>> Pausar(Guid businessId, [FromBody] PlatformPauseDto dto)
+        {
+            if (!ModelState.IsValid) return BadRequest(ModelState);
+            return Responder(await _platform.PausarAsync(businessId, dto.GraceDays, dto.Note));
+        }
+
+        // Quita la pausa (programada o vigente)
+        [HttpPost("businesses/{businessId:guid}/resume")]
+        public async Task<ActionResult<PlatformBusinessDto>> Reanudar(Guid businessId) =>
+            Responder(await _platform.ReanudarAsync(businessId));
+
         // Soporte: envía al dueño el enlace para restablecer su contraseña (24 h, un solo uso)
         [HttpPost("businesses/{businessId:guid}/owner-password-reset")]
         public async Task<ActionResult<PasswordResetSentDto>> OwnerPasswordReset(Guid businessId)

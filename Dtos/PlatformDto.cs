@@ -27,9 +27,22 @@ namespace AgendaApp.Dtos
         public int MaxWorkers { get; set; }
         public int Staff { get; set; }
         public int MaxStaff { get; set; }
+        // Pausa del servicio: fecha en que empieza (UTC; si ya pasó, está pausada) y nota interna del operador
+        public DateTime? PausedFrom { get; set; }
+        public string? PauseNote { get; set; }
         public bool IsPublished { get; set; }
         public bool ShowOnLanding { get; set; }
         public bool HasLogo { get; set; }
+    }
+
+    public class PlatformPauseDto
+    {
+        // Días de plazo antes de que la pausa empiece (0 = desde ya)
+        [Range(0, 30, ErrorMessage = "El plazo debe ser de 0 a 30 días.")]
+        public int GraceDays { get; set; } = 2;
+
+        [MaxLength(300)]
+        public string? Note { get; set; }
     }
 
     public class PlatformRejectDto

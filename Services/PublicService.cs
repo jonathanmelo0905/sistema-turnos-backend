@@ -48,6 +48,7 @@ namespace AgendaApp.Services
         {
             var b = await FindBusinessAsync(slug);
             if (b == null) return null;
+            var pausada = b.EstaPausada(DateTime.UtcNow);
 
             var services = await _context.Services.AsNoTracking()
                 .Where(s => s.BusinessId == b.BusinessId && s.Active)
@@ -122,7 +123,6 @@ namespace AgendaApp.Services
 
             return new PublicBusinessDto
             {
-                Valley = valley,
                 RatingAverage = Math.Round(ratingAvg, 1),
                 RatingCount = ratingCount,
                 Reviews = ultimas,
@@ -147,12 +147,18 @@ namespace AgendaApp.Services
                     : new List<HolidayDto>(),
                 MinAdvanceMinutes = b.MinAdvanceMinutes,
                 Schedule = schedule,
-                Categories = categories,
+                // Servicio pausado: se muestra la empresa (contacto, horario, reseñas) pero no lo que se reserva
+                BookingPaused = pausada,
+                Categories = pausada ? new() : categories,
                 // Solo servicios que alguien presta
-                Services = services.Where(s => s.StaffIds.Count > 0).ToList(),
-                Staff = staff
+                Services = pausada ? new() : services.Where(s => s.StaffIds.Count > 0).ToList(),
+                Staff = pausada ? new() : staff,
+                Valley = pausada ? null : valley
             };
         }
+
+        // Servicio de la empresa pausado: sin reservas ni cambios en línea (cancelar sí se puede)
+        public const string ReservasPausadas = "Por ahora este negocio no está recibiendo reservas en línea. Escríbele directamente para agendar.";
 
         // Cliente bloqueado por el negocio en la pestaña Clientes: el personal sí puede agendarle desde el panel
         public const string ClienteBloqueado = "No es posible reservar en línea. Comunícate con el negocio.";
@@ -161,6 +167,7 @@ namespace AgendaApp.Services
         {
             var b = await FindBusinessAsync(slug);
             if (b == null) return ServiceResult<PublicBookResultDto>.NotFound("Empresa no encontrada.");
+            if (b.EstaPausada(DateTime.UtcNow)) return ServiceResult<PublicBookResultDto>.BadRequest(ReservasPausadas);
 
             if (!dto.AcceptTerms)
                 return ServiceResult<PublicBookResultDto>.BadRequest("Acepta los términos y la política de privacidad para reservar.");
@@ -450,6 +457,8 @@ namespace AgendaApp.Services
         {
             var b = await FindBusinessAsync(slug);
             if (b == null) return ServiceResult<PublicAppointmentDto>.NotFound("Empresa no encontrada.");
+            if (b.EstaPausada(DateTime.UtcNow))
+                return ServiceResult<PublicAppointmentDto>.BadRequest("Por ahora este negocio no está recibiendo cambios en línea. Escríbele directamente para mover tu cita.");
 
             var a = await _context.Appointments.AsNoTracking().Include(x => x.Client)
                 .FirstOrDefaultAsync(x => x.AppointmentId == appointmentId && x.BusinessId == b.BusinessId);

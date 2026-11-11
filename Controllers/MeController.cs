@@ -48,7 +48,10 @@ namespace AgendaApp.Controllers
                 Username = user.Username,
                 Email = user.Email,
                 Role = user.Role,
-                Permissions = permissions
+                Permissions = permissions,
+                PausedFrom = user.Business.PausedFrom,
+                SupportWhatsApp = user.Business.PausedFrom == null ? null
+                    : await _context.SiteSettings.AsNoTracking().Select(s => s.WhatsApp).FirstOrDefaultAsync()
             });
         }
     }

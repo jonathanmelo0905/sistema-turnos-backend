@@ -85,6 +85,16 @@ namespace AgendaApp.Context
         [MaxLength(500)]
         public string? RejectionReason { get; set; }
 
+        // Pausa del servicio (p. ej. falta de pago): desde PausedFrom (UTC) no se reciben reservas nuevas, ni en la
+        // web ni en el panel; antes de esa fecha es el plazo de gracia y todo funciona con un aviso en el panel.
+        // El equipo sigue entrando y gestiona los turnos que ya existen. null = sin pausa. La pone el operador.
+        public DateTime? PausedFrom { get; set; }
+
+        [MaxLength(300)]
+        public string? PauseNote { get; set; }
+
+        public bool EstaPausada(DateTime ahoraUtc) => PausedFrom.HasValue && PausedFrom.Value <= ahoraUtc;
+
         // Aceptación de los términos al registrarse desde /registro
         public DateTime? TermsAcceptedAt { get; set; }
 

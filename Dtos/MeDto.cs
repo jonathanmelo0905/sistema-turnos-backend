@@ -11,5 +11,9 @@ namespace AgendaApp.Dtos
         public string? Email { get; set; }
         public string Role { get; set; } = null!;
         public List<string> Permissions { get; set; } = new();
+        // Pausa del servicio de la empresa (UTC; null = sin pausa). Si ya pasó, las reservas nuevas están detenidas.
+        public DateTime? PausedFrom { get; set; }
+        // WhatsApp de la plataforma (SiteSettings) para que el dueño escriba a soporte desde el aviso
+        public string? SupportWhatsApp { get; set; }
     }
 }

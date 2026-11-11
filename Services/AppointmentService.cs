@@ -81,6 +81,8 @@ namespace AgendaApp.Services
         {
             var business = await _context.Businesses.AsNoTracking().FirstOrDefaultAsync(b => b.BusinessId == businessId);
             if (business == null) return ServiceResult<AppointmentDto>.NotFound("Negocio no encontrado.");
+            if (business.EstaPausada(DateTime.UtcNow))
+                return ServiceResult<AppointmentDto>.BadRequest("El servicio de la empresa está en pausa: por ahora no se pueden agendar turnos nuevos. Los turnos que ya tienes siguen igual.");
 
             var service = await _context.Services.AsNoTracking()
                 .FirstOrDefaultAsync(s => s.ServiceId == dto.ServiceId && s.BusinessId == businessId);

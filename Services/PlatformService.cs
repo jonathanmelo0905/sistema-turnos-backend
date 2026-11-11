@@ -10,6 +10,8 @@ namespace AgendaApp.Services
         Task<ServiceResult<PlatformBusinessDto>> ApproveAsync(Guid businessId);
         Task<ServiceResult<PlatformBusinessDto>> RejectAsync(Guid businessId, string reason);
         Task<ServiceResult<PlatformBusinessDto>> CambiarPlanAsync(Guid businessId, int planId);
+        Task<ServiceResult<PlatformBusinessDto>> PausarAsync(Guid businessId, int diasGracia, string? nota);
+        Task<ServiceResult<PlatformBusinessDto>> ReanudarAsync(Guid businessId);
     }
 
     // Panel de plataforma (T9): el operador aprueba o rechaza las empresas registradas desde /registro
@@ -110,6 +112,48 @@ namespace AgendaApp.Services
             return ServiceResult<PlatformBusinessDto>.Ok(await UnaAsync(businessId));
         }
 
+        // Pausa del servicio (p. ej. falta de pago): empieza tras el plazo de gracia; avisa al dueño por correo
+        public async Task<ServiceResult<PlatformBusinessDto>> PausarAsync(Guid businessId, int diasGracia, string? nota)
+        {
+            var b = await _context.Businesses.FirstOrDefaultAsync(x => x.BusinessId == businessId);
+            if (b == null || !BusinessStatus.EsRevisable(b.Status))
+                return ServiceResult<PlatformBusinessDto>.NotFound("No encontramos la empresa.");
+            if (b.Status != BusinessStatus.Approved)
+                return ServiceResult<PlatformBusinessDto>.BadRequest("Solo se pausa una empresa aprobada.");
+            if (b.PausedFrom.HasValue)
+                return ServiceResult<PlatformBusinessDto>.Conflict(b.EstaPausada(DateTime.UtcNow)
+                    ? "La empresa ya está en pausa." : "La empresa ya tiene una pausa programada.");
+
+            b.PausedFrom = DateTime.UtcNow.AddDays(Math.Clamp(diasGracia, 0, 30));
+            b.PauseNote = string.IsNullOrWhiteSpace(nota) ? null : nota.Trim();
+            await _context.SaveChangesAsync();
+            _logger.LogInformation("Empresa {BusinessId}: pausa desde {Desde:u}.", businessId, b.PausedFrom);
+
+            var dto = await UnaAsync(businessId);
+            await AvisarPausaAsync(dto, reanudada: false);
+            return ServiceResult<PlatformBusinessDto>.Ok(dto);
+        }
+
+        // Quita la pausa (programada o vigente): todo vuelve a funcionar al instante
+        public async Task<ServiceResult<PlatformBusinessDto>> ReanudarAsync(Guid businessId)
+        {
+            var b = await _context.Businesses.FirstOrDefaultAsync(x => x.BusinessId == businessId);
+            if (b == null || !BusinessStatus.EsRevisable(b.Status))
+                return ServiceResult<PlatformBusinessDto>.NotFound("No encontramos la empresa.");
+            if (!b.PausedFrom.HasValue)
+                return ServiceResult<PlatformBusinessDto>.Conflict("La empresa no tiene pausa.");
+
+            var estabaPausada = b.EstaPausada(DateTime.UtcNow);
+            b.PausedFrom = null;
+            b.PauseNote = null;
+            await _context.SaveChangesAsync();
+            _logger.LogInformation("Empresa {BusinessId}: pausa quitada.", businessId);
+
+            var dto = await UnaAsync(businessId);
+            await AvisarPausaAsync(dto, reanudada: true, estabaPausada);
+            return ServiceResult<PlatformBusinessDto>.Ok(dto);
+        }
+
         private Task<PlatformBusinessDto> UnaAsync(Guid businessId) =>
             Proyectar(_context.Businesses.AsNoTracking().Where(b => b.BusinessId == businessId)).FirstAsync();
 
@@ -137,9 +181,55 @@ namespace AgendaApp.Services
             Staff = b.Users.Count(u => u.Active && !u.IsWorker),
             MaxStaff = _context.Plans.Where(p => p.PlanId == b.PlanId).Select(p => p.MaxStaff).FirstOrDefault(),
             IsPublished = b.IsPublished,
+            PausedFrom = b.PausedFrom,
+            PauseNote = b.PauseNote,
             ShowOnLanding = b.ShowOnLanding,
             HasLogo = b.LogoUrl != null
         });
+
+        // Correo al dueño sobre la pausa: tono cordial, con la fecha y cómo resolverlo; nunca interrumpe la operación
+        private async Task AvisarPausaAsync(PlatformBusinessDto b, bool reanudada, bool estabaPausada = false)
+        {
+            if (string.IsNullOrWhiteSpace(b.OwnerEmail)) return;
+            static string H(string? s) => System.Net.WebUtility.HtmlEncode(s ?? "");
+            var nombre = (b.OwnerName ?? "").Split(' ', StringSplitOptions.RemoveEmptyEntries).FirstOrDefault() ?? "";
+            var adminUrl = (_config["App:AdminUrl"] ?? "http://localhost:4200").TrimEnd('/');
+            var zona = TimeZoneInfo.FindSystemTimeZoneById(OperatingSystem.IsWindows() ? "SA Pacific Standard Time" : "America/Bogota");
+            var cultura = new System.Globalization.CultureInfo("es-CO");
+            string asunto, titulo, cuerpo;
+            if (reanudada)
+            {
+                asunto = $"{b.Name}: tu servicio está activo";
+                titulo = "¡Todo listo!";
+                cuerpo = estabaPausada
+                    ? $"<p>Hola {H(nombre)}, ya reactivamos el servicio de <strong>{H(b.Name)}</strong>. Tus clientes pueden volver a reservar en línea desde tu página y tu equipo puede agendar desde el panel.</p><p>Gracias por seguir con nosotros.</p>"
+                    : $"<p>Hola {H(nombre)}, quedó resuelto: el servicio de <strong>{H(b.Name)}</strong> sigue activo y sin cambios.</p><p>Gracias por seguir con nosotros.</p>";
+            }
+            else
+            {
+                var desde = TimeZoneInfo.ConvertTimeFromUtc(b.PausedFrom!.Value, zona);
+                var inmediata = b.PausedFrom.Value <= DateTime.UtcNow.AddMinutes(1);
+                asunto = inmediata ? $"{b.Name}: servicio en pausa" : $"{b.Name}: tu servicio se pausará el {desde.ToString("d 'de' MMMM", cultura)}";
+                titulo = inmediata ? "Tu servicio está en pausa" : "Aviso importante sobre tu servicio";
+                cuerpo = (inmediata
+                    ? $"<p>Hola {H(nombre)}, pausamos el servicio de <strong>{H(b.Name)}</strong>.</p>"
+                    : $"<p>Hola {H(nombre)}, tenemos pendiente el pago del servicio de <strong>{H(b.Name)}</strong>. Si no lo resolvemos antes del <strong>{desde.ToString("dddd d 'de' MMMM, h:mm tt", cultura)}</strong>, el servicio quedará en pausa.</p>")
+                    + "<p>Mientras esté en pausa, tus clientes verán tu página, pero no podrán reservar en línea, y en el panel no se podrán agendar turnos nuevos. Tu información, tu equipo y los turnos que ya tienes se conservan.</p>"
+                    + "<p>Para resolverlo, responde a este correo o escríbenos por WhatsApp y lo reactivamos de inmediato.</p>"
+                    + $"<p style=\"margin:22px 0\"><a href=\"{adminUrl}/iniciar-sesion\" style=\"background:#4f46e5;color:#fff;text-decoration:none;padding:12px 22px;border-radius:10px;font-weight:600\">Ir al panel</a></p>";
+            }
+            try
+            {
+                await _email.SendAsync(b.OwnerEmail!, asunto, $"""
+                    <div style="font-family:Segoe UI,Arial,sans-serif;max-width:520px;margin:0 auto;padding:28px;color:#0f172a">
+                      <h2 style="margin:0 0 12px;color:#4f46e5">{titulo}</h2>
+                      {cuerpo}
+                      <p style="margin:24px 0 0;font-size:12px;color:#64748b">Turnos · agenda en línea para negocios de servicios</p>
+                    </div>
+                    """, replyTo: _config["Plataforma:CorreoOperador"]);
+            }
+            catch (Exception ex) { _logger.LogError(ex, "No se pudo avisar la pausa de la empresa {BusinessId}.", b.BusinessId); }
+        }
 
         // Correo al dueño con el resultado; nunca interrumpe la operación
         private async Task AvisarDuenoAsync(PlatformBusinessDto b, bool aprobada)

@@ -33,6 +33,9 @@ namespace AgendaApp.Dtos
 
         // Horas Valle activas (null si la empresa no las usa o no hay datos suficientes)
         public PublicValleyDto? Valley { get; set; }
+
+        // Reservas en línea en pausa (servicio de la empresa pausado): la página se ve, pero sin servicios ni equipo
+        public bool BookingPaused { get; set; }
     }
 
     public class PublicCategoryDto
