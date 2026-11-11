@@ -67,6 +67,14 @@ namespace AgendaApp.Controllers
             return Map(await _public.MyAppointmentsAsync(slug, token));
         }
 
+        // "Para ti": sugerencias para el cliente reconocido en la página de la empresa
+        [HttpGet("businesses/{slug}/me/insights")]
+        public async Task<ActionResult<PublicInsightsDto>> Insights(string slug, [FromHeader(Name = "X-Client-Token")] string? token)
+        {
+            if (string.IsNullOrWhiteSpace(token)) return Unauthorized("Falta el código del cliente.");
+            return Map(await _public.InsightsAsync(slug, token));
+        }
+
         // Mis turnos con correo/teléfono + código de reserva
         [HttpPost("businesses/{slug}/lookup")]
         [EnableRateLimiting(RateLimitPolicies.PublicoEscritura)]

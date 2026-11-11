@@ -186,6 +186,57 @@ namespace AgendaApp.Dtos
         public string Password { get; set; } = null!;
     }
 
+    // "Para ti" en la página de la empresa (cliente reconocido por su sesión)
+    public class PublicInsightsDto
+    {
+        public string FirstName { get; set; } = "";
+        public PublicInsightNextDto? Next { get; set; }
+        public PublicInsightRetouchDto? Retouch { get; set; }
+        public PublicInsightFavoriteDto? Favorite { get; set; }
+        public PublicInsightReviewDto? Review { get; set; }
+    }
+
+    public class PublicInsightNextDto
+    {
+        public Guid AppointmentId { get; set; }
+        public DateTime Start { get; set; }
+        public string ServiceName { get; set; } = "";
+        public string StaffName { get; set; } = "";
+        public string Status { get; set; } = "";
+    }
+
+    public class PublicInsightRetouchDto
+    {
+        public Guid ServiceId { get; set; }
+        public string ServiceName { get; set; } = "";
+        public Guid UserId { get; set; }
+        public string StaffName { get; set; } = "";
+        public DateTime LastVisit { get; set; }
+        public int TypicalDays { get; set; }
+        public int DaysSince { get; set; }
+        public DateTime? NextSlot { get; set; }
+    }
+
+    public class PublicInsightFavoriteDto
+    {
+        public Guid UserId { get; set; }
+        public string StaffName { get; set; } = "";
+        public string? PhotoUrl { get; set; }
+        public int Visits { get; set; }
+        public Guid ServiceId { get; set; }
+        public string ServiceName { get; set; } = "";
+        public DateTime? TodaySlot { get; set; }
+        public DateTime? NextSlot { get; set; }
+    }
+
+    public class PublicInsightReviewDto
+    {
+        public Guid AppointmentId { get; set; }
+        public string ServiceName { get; set; } = "";
+        public string StaffName { get; set; } = "";
+        public DateTime Date { get; set; }
+    }
+
     public class PublicSuggestionDto
     {
         public Guid ServiceId { get; set; }

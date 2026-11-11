@@ -12,6 +12,7 @@ namespace AgendaApp.Services
         Task<PublicBusinessDto?> GetBusinessAsync(string slug);
         Task<ServiceResult<PublicBookResultDto>> BookAsync(string slug, string? accessToken, PublicBookDto dto);
         Task<ServiceResult<PublicMyAppointmentsDto>> MyAppointmentsAsync(string slug, string accessToken);
+        Task<ServiceResult<PublicInsightsDto>> InsightsAsync(string slug, string accessToken);
         Task<ServiceResult<PublicMyAppointmentsDto>> LookupAsync(string slug, PublicLookupDto dto);
         Task RequestAccessCodeAsync(string slug, string email);
         Task<ServiceResult<PublicMyAppointmentsDto>> VerifyAccessCodeAsync(string slug, PublicAccessVerifyDto dto);
@@ -574,6 +575,102 @@ namespace AgendaApp.Services
         };
 
         // "¿Repetir con la misma persona?": último servicio atendido y el próximo hueco libre
+        // ── "Para ti": próximo turno, retoque a tiempo, profesional favorito y calificación pendiente ──
+        private const int DiasRetoqueSinHistorial = 28, MargenRetoque = 3, VisitasFavorito = 2, DiasParaCalificar = 30;
+
+        public async Task<ServiceResult<PublicInsightsDto>> InsightsAsync(string slug, string accessToken)
+        {
+            var b = await FindBusinessAsync(slug);
+            if (b == null) return ServiceResult<PublicInsightsDto>.NotFound("Empresa no encontrada.");
+            var client = await ClienteDeSesionAsync(b.BusinessId, accessToken);
+            if (client == null) return ServiceResult<PublicInsightsDto>.Unauthorized(SesionVencida);
+
+            var ahora = DateTime.Now;
+            var hist = await _context.Appointments.AsNoTracking()
+                .Where(a => a.BusinessId == b.BusinessId && a.ClientId == client.ClientId)
+                .Select(a => new
+                {
+                    a.AppointmentId, a.Status, a.DateTimeStart, a.serviceId, a.UserId,
+                    ServiceName = a.Service.Name, ServiceActive = a.Service.Active,
+                    StaffName = a.User.Name, StaffActive = a.User.Active, a.User.PhotoUrl,
+                    Presta = a.User.UserServices.Any(us => us.ServiceId == a.serviceId),
+                    Calificado = _context.Reviews.Any(r => r.AppointmentId == a.AppointmentId)
+                })
+                .ToListAsync();
+
+            var dto = new PublicInsightsDto { FirstName = (client.Name ?? "").Trim().Split(' ')[0] };
+
+            var abiertos = new[] { AppointmentStatus.Pending, AppointmentStatus.Confirmed, AppointmentStatus.PendingOutOfHours };
+            var proximo = hist.Where(a => abiertos.Contains(a.Status) && a.DateTimeStart >= ahora).OrderBy(a => a.DateTimeStart).FirstOrDefault();
+            if (proximo != null)
+                dto.Next = new PublicInsightNextDto
+                {
+                    AppointmentId = proximo.AppointmentId, Start = proximo.DateTimeStart,
+                    ServiceName = proximo.ServiceName, StaffName = proximo.StaffName, Status = proximo.Status
+                };
+
+            // Bloqueado por el negocio: solo su próximo turno, nada que lo invite a reservar
+            if (client.Blocked) return ServiceResult<PublicInsightsDto>.Ok(dto);
+
+            var atendidos = hist.Where(a => a.Status == AppointmentStatus.Completed).OrderByDescending(a => a.DateTimeStart).ToList();
+
+            // Retoque: cada cuánto viene por ese servicio (mediana entre visitas; con una sola, 28 días)
+            if (dto.Next == null)
+            {
+                var ultimo = atendidos.FirstOrDefault(a => a.ServiceActive && a.StaffActive && a.Presta);
+                if (ultimo != null)
+                {
+                    var fechas = atendidos.Where(a => a.serviceId == ultimo.serviceId)
+                        .Select(a => a.DateTimeStart.Date).Distinct().OrderBy(d => d).ToList();
+                    var intervalos = fechas.Zip(fechas.Skip(1), (x, y) => (y - x).Days).Where(d => d > 0).OrderBy(d => d).ToList();
+                    var tipico = intervalos.Count == 0 ? DiasRetoqueSinHistorial : intervalos[intervalos.Count / 2];
+                    var dias = (DateTime.Today - ultimo.DateTimeStart.Date).Days;
+                    if (dias >= tipico - MargenRetoque)
+                    {
+                        var huecos = await _availability.GetAvailableSlotsAsync(ultimo.UserId, ultimo.serviceId, DateTime.Today, DateTime.Today.AddDays(13), publico: true);
+                        var siguiente = huecos.Data?.Days.SelectMany(d => d.Starts).OrderBy(s => s).FirstOrDefault();
+                        dto.Retouch = new PublicInsightRetouchDto
+                        {
+                            ServiceId = ultimo.serviceId, ServiceName = ultimo.ServiceName, UserId = ultimo.UserId,
+                            StaffName = ultimo.StaffName, LastVisit = ultimo.DateTimeStart, TypicalDays = tipico, DaysSince = dias,
+                            NextSlot = siguiente == default(DateTime) ? null : siguiente
+                        };
+                    }
+                }
+            }
+
+            // Favorito: con quien más visitas atendidas tiene (mínimo 2); no se repite si ya es el del retoque
+            var fav = atendidos.Where(a => a.StaffActive).GroupBy(a => a.UserId)
+                .Select(g => new { UserId = g.Key, Visitas = g.Count(), g.First().StaffName, g.First().PhotoUrl,
+                    Servicio = g.Where(a => a.ServiceActive && a.Presta).GroupBy(a => a.serviceId)
+                        .OrderByDescending(s => s.Count()).Select(s => s.First()).FirstOrDefault() })
+                .Where(f => f.Visitas >= VisitasFavorito && f.Servicio != null)
+                .OrderByDescending(f => f.Visitas).FirstOrDefault();
+            if (fav != null && dto.Retouch?.UserId != fav.UserId && dto.Next == null)
+            {
+                var huecos = await _availability.GetAvailableSlotsAsync(fav.UserId, fav.Servicio!.serviceId, DateTime.Today, DateTime.Today.AddDays(6), publico: true);
+                var inicios = huecos.Data?.Days.SelectMany(d => d.Starts).OrderBy(s => s).ToList() ?? new();
+                dto.Favorite = new PublicInsightFavoriteDto
+                {
+                    UserId = fav.UserId, StaffName = fav.StaffName, PhotoUrl = fav.PhotoUrl, Visits = fav.Visitas,
+                    ServiceId = fav.Servicio.serviceId, ServiceName = fav.Servicio.ServiceName,
+                    TodaySlot = inicios.Where(s => s.Date == DateTime.Today).Select(s => (DateTime?)s).FirstOrDefault(),
+                    NextSlot = inicios.Select(s => (DateTime?)s).FirstOrDefault()
+                };
+            }
+
+            // Calificar: su última visita atendida sin reseña en los últimos 30 días
+            var sinResena = atendidos.FirstOrDefault(a => !a.Calificado && a.DateTimeStart >= ahora.AddDays(-DiasParaCalificar));
+            if (sinResena != null)
+                dto.Review = new PublicInsightReviewDto
+                {
+                    AppointmentId = sinResena.AppointmentId, ServiceName = sinResena.ServiceName,
+                    StaffName = sinResena.StaffName, Date = sinResena.DateTimeStart
+                };
+
+            return ServiceResult<PublicInsightsDto>.Ok(dto);
+        }
+
         private async Task<PublicSuggestionDto?> SuggestAsync(Guid businessId, Guid clientId)
         {
             var ultimo = await _context.Appointments.AsNoTracking()
