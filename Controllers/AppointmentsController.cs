@@ -30,6 +30,16 @@ namespace AgendaApp.Controllers
 
         private Task<bool> GestionaEquipo() => _tenant.HasPermissionAsync(PermissionCodes.CollaboratorsManage);
 
+        // Agendar desde el panel: el dueño, el Encargado y quien gestiona el equipo agendan a cualquiera (sin
+        // permiso extra); el colaborador solo a sí mismo y con appointments.book.
+        private async Task<ActionResult?> SinPermisoParaAgendar(Guid paraQuien)
+        {
+            if (_tenant.Role == Roles.Encargado || await GestionaEquipo()) return null;
+            if (paraQuien != _tenant.UserId)
+                return StatusCode(403, new { message = "Solo puedes agendar turnos en tu propia agenda." });
+            return await SinPermisoPropio(PermissionCodes.AppointmentsBook);
+        }
+
         // Modificar un turno: el suyo, o con collaborators.manage; los del dueño solo otro dueño
         private async Task<ActionResult?> SinPermisoSobre(Guid duenoDelTurno)
         {
@@ -84,8 +94,7 @@ namespace AgendaApp.Controllers
         public async Task<ActionResult<AppointmentDto>> Book([FromBody] AppointmentBookDto dto)
         {
             if (!ModelState.IsValid) return BadRequest(ModelState);
-            if (dto.UserId != _tenant.UserId && !await GestionaEquipo()) return Forbid();
-            if (await SinPermisoPropio(PermissionCodes.AppointmentsBook) is { } sinAgendar) return sinAgendar;
+            if (await SinPermisoParaAgendar(dto.UserId) is { } sinAgendar) return sinAgendar;
 
             var actualizarContacto = await _tenant.HasPermissionAsync(PermissionCodes.ClientsContactsView);
             return Map(await _appointments.BookAsync(_tenant.BusinessId, _tenant.UserId, "Mostrador", dto, actualizarContacto));
@@ -96,8 +105,7 @@ namespace AgendaApp.Controllers
         public async Task<ActionResult<AppointmentDto>> Create([FromBody] AppointmentCreateDto dto)
         {
             if (dto == null) return BadRequest("Los datos de la cita son requeridos.");
-            if (dto.UserId != _tenant.UserId && !await GestionaEquipo()) return Forbid();
-            if (await SinPermisoPropio(PermissionCodes.AppointmentsBook) is { } sinAgendar) return sinAgendar;
+            if (await SinPermisoParaAgendar(dto.UserId) is { } sinAgendar) return sinAgendar;
 
             dto.BusinessId = _tenant.BusinessId;
             return Map(await _appointments.CreateAppointmentAsync(dto, _tenant.UserId));
