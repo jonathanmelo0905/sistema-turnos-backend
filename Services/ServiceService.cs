@@ -31,7 +31,8 @@ namespace AgendaApp.Services
                     Price = s.Price,
                     Active = s.Active,
                     CategoryId = s.CategoryId,
-                    CategoryName = s.Category != null ? s.Category.Name : null
+                    CategoryName = s.Category != null ? s.Category.Name : null,
+                    AllowsSimultaneous = s.AllowsSimultaneous
                 })
                 .ToListAsync();
         }
@@ -51,6 +52,7 @@ namespace AgendaApp.Services
                 DurationMin = dto.DurationMin,
                 Price = dto.Price,
                 CategoryId = dto.CategoryId,
+                AllowsSimultaneous = dto.AllowsSimultaneous,
                 Active = true
             };
 
@@ -74,6 +76,7 @@ namespace AgendaApp.Services
             service.Price = dto.Price;
             service.Active = dto.Active;
             service.CategoryId = dto.CategoryId;
+            if (dto.AllowsSimultaneous.HasValue) service.AllowsSimultaneous = dto.AllowsSimultaneous.Value;
 
             await _context.SaveChangesAsync();
 
@@ -114,7 +117,8 @@ namespace AgendaApp.Services
                 Price = service.Price,
                 Active = service.Active,
                 CategoryId = service.CategoryId,
-                CategoryName = categoryName
+                CategoryName = categoryName,
+                AllowsSimultaneous = service.AllowsSimultaneous
             };
         }
     }

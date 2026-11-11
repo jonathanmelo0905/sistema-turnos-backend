@@ -63,11 +63,17 @@ namespace AgendaApp.Context
 
         public DateTime? ContactedAt { get; set; }
 
-        // Recordatorio del día anterior: cuándo y por dónde se avisó ("WhatsApp" | "Email")
+        // Recordatorio del día anterior: cuándo y por dónde se avisó ("WhatsApp" | "Email" | "Auto")
         public DateTime? ReminderSentAt { get; set; }
 
         [MaxLength(20)]
         public string? ReminderChannel { get; set; }
+
+        // Recordatorio automático de 2 h antes (Fase 10 T2; el de 24 h usa ReminderSentAt con canal "Auto")
+        public DateTime? Reminder2hSentAt { get; set; }
+
+        // El cliente confirmó su asistencia desde el enlace del recordatorio
+        public DateTime? ClientConfirmedAt { get; set; }
 
         public ICollection<AppointmentHistory> History { get; set; } = new List<AppointmentHistory>();
 

@@ -13,12 +13,24 @@ namespace AgendaApp.Controllers
     {
         private readonly IPlatformService _platform;
         private readonly IPasswordResetService _reset;
+        private readonly IColaCorreosService _correos;
 
-        public PlatformController(IPlatformService platform, IPasswordResetService reset)
+        public PlatformController(IPlatformService platform, IPasswordResetService reset, IColaCorreosService correos)
         {
             _platform = platform;
             _reset = reset;
+            _correos = correos;
         }
+
+        // GET: api/platform/emails?status=Pending|Sent|Failed: contadores de la cola y los últimos 30 correos
+        [HttpGet("emails")]
+        public async Task<ActionResult<ColaCorreosDto>> Emails([FromQuery] string? status) =>
+            Ok(await _correos.ResumenAsync(status));
+
+        // Vuelve a encolar los fallidos (tras arreglar el envío)
+        [HttpPost("emails/retry-failed")]
+        public async Task<ActionResult<ReintentarCorreosDto>> RetryFailed() =>
+            Ok(new ReintentarCorreosDto { Requeued = await _correos.ReintentarFallidosAsync() });
 
         // GET: api/platform/businesses?status=Pending|Approved|Rejected (sin status: todas)
         [HttpGet("businesses")]

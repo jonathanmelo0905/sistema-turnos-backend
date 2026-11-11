@@ -13,6 +13,8 @@ namespace AgendaApp.Context
         public decimal Price { get; set; }
         public bool Active { get; set; } = true;
         public Guid? CategoryId { get; set; }
+        // Un mismo cliente puede tomarlo a la vez con otro servicio marcado igual, con colaboradores distintos
+        public bool AllowsSimultaneous { get; set; }
 
         public Category? Category { get; set; }
 

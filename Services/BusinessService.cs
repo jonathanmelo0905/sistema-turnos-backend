@@ -91,6 +91,8 @@ namespace AgendaApp.Services
             business.BufferMinutes = dto.BufferMinutes;
             business.MaxDaysAhead = dto.MaxDaysAhead;
             business.ValleyOnReschedule = dto.ValleyOnReschedule;
+            if (dto.AutoReminder24h.HasValue) business.AutoReminder24h = dto.AutoReminder24h.Value;
+            if (dto.AutoReminder2h.HasValue) business.AutoReminder2h = dto.AutoReminder2h.Value;
 
             if (!string.IsNullOrWhiteSpace(dto.Slug))
             {
@@ -132,6 +134,8 @@ namespace AgendaApp.Services
             BufferMinutes = business.BufferMinutes,
             MaxDaysAhead = business.MaxDaysAhead,
             ValleyOnReschedule = business.ValleyOnReschedule,
+            AutoReminder24h = business.AutoReminder24h,
+            AutoReminder2h = business.AutoReminder2h,
             PlanId = business.PlanId,
             CreatedAt = business.CreatedAt,
             Users = business.Users.Select(u => new UserResponseDto
@@ -139,6 +143,7 @@ namespace AgendaApp.Services
                 IsPrincipal = business.OwnerUserId == u.UserId,
                 UserId = u.UserId,
                 Name = u.Name,
+                Username = u.Username,
                 Email = u.Email,
                 Phone = u.Phone,
                 PhotoUrl = u.PhotoUrl,

@@ -52,6 +52,10 @@ namespace AgendaApp.Dtos
         public int MaxDaysAhead { get; set; } = 8;
 
         public bool ValleyOnReschedule { get; set; }
+
+        // Recordatorio automático por correo al cliente (Fase 10 T2). null = se conserva el valor actual
+        public bool? AutoReminder24h { get; set; }
+        public bool? AutoReminder2h { get; set; }
     }
 
     public class BusinessVisibilityDto

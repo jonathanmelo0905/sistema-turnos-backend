@@ -97,8 +97,14 @@ builder.Services.AddScoped<INotificationService, NotificationService>();
 builder.Services.AddScoped<IStatsService, StatsService>();
 builder.Services.AddScoped<IValleyService, ValleyService>();
 builder.Services.AddScoped<IEmailService, EmailService>();
+builder.Services.AddScoped<IEnvioCorreo, EnvioSmtp>();
+builder.Services.AddSingleton<SenalCorreos>();
+builder.Services.AddScoped<IColaCorreosService, ColaCorreosService>();
+builder.Services.AddHostedService<EmailOutboxJob>();
 builder.Services.AddScoped<ICorreoCitasService, CorreoCitasService>();
 builder.Services.AddScoped<IReminderService, ReminderService>();
+builder.Services.AddSingleton<IEnlaceFirmado, EnlaceFirmado>();
+builder.Services.AddScoped<IConfirmacionAsistencia, ConfirmacionAsistencia>();
 builder.Services.AddScoped<IUserPhotoService, UserPhotoService>();
 builder.Services.AddScoped<IBusinessImageService, BusinessImageService>();
 builder.Services.AddScoped<IPlatformService, PlatformService>();
@@ -218,6 +224,7 @@ if (args.Contains("crear-operador"))
 }
 
 // "dotnet AgendaApp.dll probar-correo <destino>" envía un correo de prueba con la configuración SMTP actual y termina
+// (directo, sin pasar por la cola)
 var iProbar = Array.IndexOf(args, "probar-correo");
 if (iProbar >= 0)
 {
@@ -226,8 +233,8 @@ if (iProbar >= 0)
     using var scope = app.Services.CreateScope();
     try
     {
-        await scope.ServiceProvider.GetRequiredService<IEmailService>().SendAsync(destino, "Prueba de correo · SistemaTurnos",
-            $"<p>Si lees esto, el envío de correos de SistemaTurnos funciona ({app.Environment.EnvironmentName}, {DateTime.Now:yyyy-MM-dd HH:mm}).</p>");
+        await scope.ServiceProvider.GetRequiredService<IEnvioCorreo>().EnviarAsync(destino, "Prueba de correo · SistemaTurnos",
+            $"<p>Si lees esto, el envío de correos de SistemaTurnos funciona ({app.Environment.EnvironmentName}, {DateTime.Now:yyyy-MM-dd HH:mm}).</p>", null, null);
         Console.WriteLine($"Correo de prueba enviado a {destino} desde {app.Configuration["Smtp:From"]}");
     }
     catch (Exception ex)

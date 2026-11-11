@@ -89,6 +89,10 @@ namespace AgendaApp.Controllers
                     return BadRequest("Es el propietario principal de la empresa: nadie puede desactivarlo ni quitarle el rol de dueño.");
                 if (!string.IsNullOrEmpty(dto.NewPassword))
                     return BadRequest("La contraseña del propietario principal solo la cambia él mismo.");
+                var actual = await _userService.GetUserAsync(id);
+                if (actual != null && ((dto.Username != null && NombreUsuario.Normalizar(dto.Username) != actual.Username)
+                    || (dto.Email != null && NombreUsuario.Normalizar(dto.Email) != actual.Email)))
+                    return BadRequest("El usuario y el correo del propietario principal solo los cambia él mismo.");
             }
 
             var result = await _userService.UpdateUserAsync(id, dto);
@@ -97,6 +101,7 @@ namespace AgendaApp.Controllers
             {
                 ServiceErrorType.BadRequest => BadRequest(result.Error),
                 ServiceErrorType.NotFound => NotFound(result.Error),
+                ServiceErrorType.Conflict => Conflict(result.Error),
                 _ => NoContent()
             };
         }

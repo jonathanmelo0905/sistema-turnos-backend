@@ -5,7 +5,8 @@ namespace AgendaApp.Dtos
         public Guid UserId { get; set; }
         public Guid BusinessId { get; set; }
         public string Name { get; set; } = null!;
-        public string Email { get; set; } = null!;
+        public string? Username { get; set; }
+        public string? Email { get; set; }
         public string? Phone { get; set; }
         public string? PhotoUrl { get; set; }
         public string Role { get; set; } = null!;

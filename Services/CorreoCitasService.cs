@@ -5,7 +5,8 @@ using Microsoft.EntityFrameworkCore;
 
 namespace AgendaApp.Services
 {
-    public enum TipoCorreoCita { Confirmacion, Cancelacion, Reprogramacion, Recordatorio }
+    // RecordatorioHoy: el de 2 h antes (Fase 10 T2)
+    public enum TipoCorreoCita { Confirmacion, Cancelacion, Reprogramacion, Recordatorio, RecordatorioHoy }
 
     public interface ICorreoCitasService
     {
@@ -26,9 +27,11 @@ namespace AgendaApp.Services
         private readonly IEmailService _email;
         private readonly IConfiguration _config;
         private readonly ILogger<CorreoCitasService> _logger;
+        private readonly IEnlaceFirmado _enlaces;
 
-        public CorreoCitasService(AgendaProDbContext context, IEmailService email, IConfiguration config, ILogger<CorreoCitasService> logger)
+        public CorreoCitasService(AgendaProDbContext context, IEmailService email, IConfiguration config, ILogger<CorreoCitasService> logger, IEnlaceFirmado enlaces)
         {
+            _enlaces = enlaces;
             _context = context;
             _email = email;
             _config = config;
@@ -45,9 +48,10 @@ namespace AgendaApp.Services
                 if (a == null || string.IsNullOrWhiteSpace(a.Client.Email)) return false;
 
                 var (asunto, titulo, texto) = Textos(tipo, a);
-                var html = Plantilla(a, titulo, texto, detalle, mostrarBoton: tipo != TipoCorreoCita.Cancelacion);
+                var conConfirmar = tipo is TipoCorreoCita.Recordatorio or TipoCorreoCita.RecordatorioHoy;
+                var html = Plantilla(a, titulo, texto, detalle, mostrarBoton: tipo != TipoCorreoCita.Cancelacion, conConfirmar);
                 await _email.SendAsync(a.Client.Email, asunto, html, a.Business.Name, a.Business.Email);
-                _logger.LogInformation("Correo {Tipo} del turno {Id} enviado a {Email}.", tipo, appointmentId, a.Client.Email);
+                _logger.LogInformation("Correo {Tipo} del turno {Id} encolado para {Email}.", tipo, appointmentId, a.Client.Email);
                 return true;
             }
             catch (Exception ex)
@@ -117,12 +121,14 @@ namespace AgendaApp.Services
                     "Se canceló este turno. Si quieres, puedes reservar otro cuando gustes."),
                 TipoCorreoCita.Reprogramacion => ($"Tu turno en {empresa} cambió", "Tu turno cambió",
                     "Actualizamos tu turno. Estos son los nuevos datos:"),
+                TipoCorreoCita.RecordatorioHoy => ($"Hoy tienes turno en {empresa} a las {a.DateTimeStart.ToString("h:mm tt", Es)}", "Tu turno es en un rato",
+                    "Te esperamos. Si al final no puedes ir, avísanos para darle la hora a otra persona."),
                 _ => ($"Recordatorio: tu turno en {empresa}", "Te recordamos tu turno",
-                    "Si no puedes asistir, avísanos con tiempo.")
+                    "¿Nos confirmas que vienes? Si no puedes asistir, avísanos con tiempo.")
             };
         }
 
-        private string Plantilla(Appointment a, string titulo, string texto, string? detalle, bool mostrarBoton)
+        private string Plantilla(Appointment a, string titulo, string texto, string? detalle, bool mostrarBoton, bool conConfirmar = false)
         {
             static string H(string? s) => WebUtility.HtmlEncode(s ?? "");
             var b = a.Business;
@@ -135,6 +141,26 @@ namespace AgendaApp.Services
 
             string Fila(string etiqueta, string? valor) => string.IsNullOrWhiteSpace(valor) ? "" :
                 $"""<tr><td style="padding:6px 0;color:#6b7280;width:110px">{etiqueta}</td><td style="padding:6px 0;font-weight:600">{H(valor)}</td></tr>""";
+
+            // Recordatorio: "Confirmo mi asistencia" (enlace firmado, sin sesión) y "No puedo ir" (Gestionar mi cita)
+            string Botones()
+            {
+                const string estilo = "display:inline-block;padding:12px 22px;border-radius:8px;text-decoration:none;font-weight:600;margin:4px";
+                if (conConfirmar && enlace != null && (a.Status == AppointmentStatus.Pending || a.Status == AppointmentStatus.Confirmed))
+                {
+                    var venceUtc = DateTime.SpecifyKind(a.DateTimeStart, DateTimeKind.Local).ToUniversalTime();
+                    var confirmar = $"{clienteUrl}/confirmar?t={Uri.EscapeDataString(_enlaces.Crear(a.AppointmentId, ConfirmacionAsistencia.Proposito, venceUtc))}";
+                    return $"""
+                        <p style="margin:24px 0 0;text-align:center">
+                          <a href="{H(confirmar)}" style="{estilo};background:#4f46e5;color:#fff">Confirmo mi asistencia</a>
+                          <a href="{H(enlace)}" style="{estilo};background:#fff;color:#4f46e5;border:1px solid #c7d2fe">No puedo ir</a>
+                        </p>
+                        """;
+                }
+                return mostrarBoton && enlace != null
+                    ? $"""<p style="margin:24px 0 0;text-align:center"><a href="{H(enlace)}" style="{estilo};background:#4f46e5;color:#fff">Gestionar mi cita</a></p>"""
+                    : "";
+            }
 
             var precio = a.Price.HasValue ? a.Price.Value.ToString("C0", Es) : null;
             var contacto = string.Join(" · ", new[] { b.Address, b.Phone, b.Email }.Where(x => !string.IsNullOrWhiteSpace(x)));
@@ -157,7 +183,7 @@ namespace AgendaApp.Services
                         {Fila("Código", a.AppointmentId.ToString("N")[..8].ToUpperInvariant())}
                       </table>
                       {(string.IsNullOrWhiteSpace(detalle) ? "" : $"""<p style="margin:16px 0 0;color:#374151">{H(detalle)}</p>""")}
-                      {(mostrarBoton && enlace != null ? $"""<p style="margin:24px 0 0;text-align:center"><a href="{H(enlace)}" style="display:inline-block;background:#4f46e5;color:#fff;padding:12px 22px;border-radius:8px;text-decoration:none;font-weight:600">Gestionar mi cita</a></p>""" : "")}
+                      {Botones()}
                     </div>
                     <div style="padding:16px 24px;background:#f9fafb;color:#6b7280;font-size:12px;line-height:1.5">
                       {(contacto == "" ? "" : $"{H(b.Name)} · {H(contacto)}<br>")}

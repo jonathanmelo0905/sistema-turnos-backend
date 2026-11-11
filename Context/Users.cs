@@ -14,8 +14,15 @@ namespace AgendaApp.Context
         [Required, MaxLength(150)]
         public string Name { get; set; } = null!;
 
-        [Required, MaxLength(150)]
-        public string Email { get; set; } = null!;
+        // Opcional desde que existe Username: el colaborador puede no tener correo (sirve para avisos a futuro).
+        // El dueño que registra la empresa siempre lo tiene (lo usa para restablecer su contraseña).
+        [MaxLength(150)]
+        public string? Email { get; set; }
+
+        // Usuario único en todo el sistema para entrar al panel (ej. "jmelo0905"); ver NombreUsuario.
+        // Los usuarios anteriores pueden no tenerlo: entran con su correo.
+        [MaxLength(30)]
+        public string? Username { get; set; }
 
         [Required, MaxLength(250)]
         public string PasswordHash { get; set; } = null!;

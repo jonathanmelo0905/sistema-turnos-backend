@@ -34,6 +34,9 @@ namespace AgendaApp.Dtos
         public DateTime? ContactedAt { get; set; }
         public DateTime? ReminderSentAt { get; set; }
         public string? ReminderChannel { get; set; }
+        public DateTime? Reminder2hSentAt { get; set; }
+        // El cliente confirmó su asistencia desde el recordatorio (insignia "Confirmó")
+        public DateTime? ClientConfirmedAt { get; set; }
 
         // true: quien consulta no puede ver el contacto (ClientPhone/ClientEmail vienen enmascarados).
         // Lo decide ContactoClienteFilter con los dos campos internos de abajo.

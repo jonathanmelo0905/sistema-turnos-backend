@@ -30,6 +30,7 @@ namespace AgendaApp.Context
         public DbSet<StaffNotification> StaffNotifications { get; set; }
         public DbSet<Review> Reviews { get; set; }
         public DbSet<ValleyConfig> ValleyConfigs { get; set; }
+        public DbSet<EmailOutbox> EmailOutbox { get; set; }
 
         protected override void OnModelCreating(ModelBuilder modelBuilder)
         {
@@ -41,6 +42,11 @@ namespace AgendaApp.Context
                 .HasMany(b => b.Users)
                 .WithOne(u => u.Business)
                 .HasForeignKey(u => u.BusinessId);
+
+            // Usuario único en todo el sistema (MySQL admite varios NULL en un índice único)
+            modelBuilder.Entity<User>()
+                .HasIndex(u => u.Username)
+                .IsUnique();
 
             // Configuración adicional
             modelBuilder.Entity<Appointment>()
@@ -128,6 +134,9 @@ namespace AgendaApp.Context
             modelBuilder.Entity<Business>().Property(b => b.Status).HasDefaultValue(BusinessStatus.Approved);
             // Sin FK a Users (evita el ciclo Business ↔ User); se valida en UsersController
             modelBuilder.Entity<Business>().Property(b => b.OwnerUserId).HasCharSet("utf8mb4").UseCollation("utf8mb4_0900_ai_ci");
+            modelBuilder.Entity<EmailOutbox>().ToTable("EmailOutbox");
+            modelBuilder.Entity<EmailOutbox>().Property(e => e.EmailOutboxId).HasCharSet("utf8mb4").UseCollation("utf8mb4_0900_ai_ci");
+            modelBuilder.Entity<EmailOutbox>().HasIndex(e => new { e.Status, e.NextAttemptAt }).HasDatabaseName("IX_EmailOutbox_Status_Next");
             modelBuilder.Entity<ClientSession>().HasKey(s => s.ClientSessionId);
             modelBuilder.Entity<ClientSession>().Property(s => s.ClientSessionId).HasCharSet("utf8mb4").UseCollation("utf8mb4_0900_ai_ci");
             modelBuilder.Entity<ClientSession>().Property(s => s.ClientId).HasCharSet("utf8mb4").UseCollation("utf8mb4_0900_ai_ci");

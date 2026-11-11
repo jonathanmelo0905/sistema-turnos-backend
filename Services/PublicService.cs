@@ -75,6 +75,7 @@ namespace AgendaApp.Services
                     DurationMin = s.DurationMin,
                     Price = s.Price,
                     CategoryId = s.Category != null && s.Category.Active ? s.CategoryId : null,
+                    AllowsSimultaneous = s.AllowsSimultaneous,
                     StaffIds = s.UserServices.Where(us => us.User.Active).Select(us => us.UserId).ToList()
                 })
                 .ToListAsync();
@@ -246,6 +247,8 @@ namespace AgendaApp.Services
             if (!result.Success)
                 return result.ErrorType switch
                 {
+                    ServiceErrorType.Conflict when result.Error == AppointmentService.ClienteOcupado =>
+                        ServiceResult<PublicBookResultDto>.Conflict("Ya tienes un turno a esa hora que no se puede combinar con este servicio. Elige otra hora."),
                     ServiceErrorType.Conflict => ServiceResult<PublicBookResultDto>.Conflict("Esa hora acaba de ser tomada. Elige otra."),
                     ServiceErrorType.NotFound => ServiceResult<PublicBookResultDto>.NotFound(result.Error!),
                     _ => ServiceResult<PublicBookResultDto>.BadRequest(result.Error!)
@@ -479,7 +482,9 @@ namespace AgendaApp.Services
                 new AppointmentRescheduleDto { Start = dto.Start, Note = "Reprogramado por el cliente." });
             if (!r.Success)
                 return r.ErrorType == ServiceErrorType.Conflict
-                    ? ServiceResult<PublicAppointmentDto>.Conflict("Esa hora acaba de ser tomada. Elige otra.")
+                    ? ServiceResult<PublicAppointmentDto>.Conflict(r.Error == AppointmentService.ClienteOcupado
+                        ? "Ya tienes un turno a esa hora que no se puede combinar con este servicio. Elige otra hora."
+                        : "Esa hora acaba de ser tomada. Elige otra.")
                     : ServiceResult<PublicAppointmentDto>.BadRequest(r.Error!);
 
             _logger.LogInformation("Turno {Id} reprogramado por el cliente en {Slug}.", appointmentId, slug);

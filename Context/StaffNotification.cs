@@ -44,5 +44,6 @@ namespace AgendaApp.Context
         public const string Reassigned = "Reassigned";
         public const string NewReview = "NewReview";
         public const string Reminder = "Reminder";
+        public const string ClientConfirmed = "ClientConfirmed";
     }
 }

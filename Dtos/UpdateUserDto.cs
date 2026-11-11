@@ -3,6 +3,9 @@ namespace AgendaApp.Dtos
     public class UpdateUserDto
     {
         public string Name { get; set; } = null!;
+        // null = no cambia; "" = lo quita. Debe quedar al menos uno de los dos (con qué entrar al panel).
+        public string? Username { get; set; }
+        public string? Email { get; set; }
         public string? Phone { get; set; }
         public string Role { get; set; } = null!;
         public bool Active { get; set; } = true;

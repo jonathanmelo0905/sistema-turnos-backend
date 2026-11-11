@@ -49,6 +49,7 @@ namespace AgendaApp.Dtos
         public int DurationMin { get; set; }
         public decimal Price { get; set; }
         public Guid? CategoryId { get; set; }
+        public bool AllowsSimultaneous { get; set; }
         public List<Guid> StaffIds { get; set; } = new();
     }
 
@@ -216,5 +217,33 @@ namespace AgendaApp.Dtos
     {
         [Required]
         public DateTime Start { get; set; }
+    }
+}
+
+namespace AgendaApp.Dtos
+{
+    // Página "Confirmar asistencia" del enlace del recordatorio (Fase 10 T2)
+    public class PublicConfirmDto
+    {
+        public string BusinessName { get; set; } = null!;
+        public string? Slug { get; set; }
+        public string? LogoUrl { get; set; }
+        public string? Address { get; set; }
+        public Guid AppointmentId { get; set; }
+        public string Code { get; set; } = null!;
+        public string ClientFirstName { get; set; } = "";
+        public string ServiceName { get; set; } = null!;
+        public string StaffName { get; set; } = null!;
+        public DateTime Start { get; set; }
+        public DateTime End { get; set; }
+        public string Status { get; set; } = null!;
+        public bool Confirmed { get; set; }
+        public bool CanConfirm { get; set; }
+    }
+
+    public class PublicConfirmRequestDto
+    {
+        [System.ComponentModel.DataAnnotations.Required, System.ComponentModel.DataAnnotations.MaxLength(200)]
+        public string Token { get; set; } = null!;
     }
 }

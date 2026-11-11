@@ -27,6 +27,7 @@ namespace AgendaApp.Services
                     UserId = u.UserId,
                     BusinessId = u.BusinessId,
                     Name = u.Name,
+                    Username = u.Username,
                     Email = u.Email,
                     Phone = u.Phone,
                     PhotoUrl = u.PhotoUrl,
@@ -49,15 +50,23 @@ namespace AgendaApp.Services
             if (!Roles.IsValid(dto.Role))
                 return ServiceResult<UserResponseDto>.BadRequest($"Role inválido. Valores permitidos: {string.Join(", ", Roles.All)}.");
 
-            var email = dto.Email.Trim().ToLowerInvariant();
-            if (await _context.Users.AnyAsync(u => u.Email == email))
-                return ServiceResult<UserResponseDto>.Conflict("Ya existe un usuario con ese correo.");
+            // El panel siempre pide el usuario; la API también acepta solo correo (scripts y semillas anteriores)
+            var username = NombreUsuario.Normalizar(dto.Username);
+            var email = NombreUsuario.Normalizar(dto.Email);
+            if (username == null && email == null)
+                return ServiceResult<UserResponseDto>.BadRequest("Escribe el usuario con el que esta persona entrará al panel.");
+            var invalido = await ValidarAccesoAsync(username, email, null);
+            if (invalido != null)
+                return invalido.Value.conflicto
+                    ? ServiceResult<UserResponseDto>.Conflict(invalido.Value.mensaje)
+                    : ServiceResult<UserResponseDto>.BadRequest(invalido.Value.mensaje);
 
             var user = new User
             {
                 UserId = Guid.NewGuid(),
                 BusinessId = dto.BusinessId,
                 Name = dto.Name.Trim(),
+                Username = username,
                 Email = email,
                 Phone = string.IsNullOrWhiteSpace(dto.Phone) ? null : dto.Phone.Trim(),
                 PasswordHash = BCrypt.Net.BCrypt.HashPassword(dto.Password),
@@ -86,10 +95,23 @@ namespace AgendaApp.Services
             if (user == null)
                 return ServiceResult.NotFound("Usuario no encontrado.");
 
+            var username = dto.Username == null ? user.Username : NombreUsuario.Normalizar(dto.Username);
+            var email = dto.Email == null ? user.Email : NombreUsuario.Normalizar(dto.Email);
+            if (username == null && email == null)
+                return ServiceResult.BadRequest("Debe quedar un usuario o un correo para entrar al panel.");
+            var esPrincipal = await _context.Businesses.AnyAsync(b => b.BusinessId == user.BusinessId && b.OwnerUserId == id);
+            if (esPrincipal && email == null)
+                return ServiceResult.BadRequest("El propietario principal necesita un correo: con él se restablece su contraseña.");
+            var invalido = await ValidarAccesoAsync(username, email, id);
+            if (invalido != null)
+                return invalido.Value.conflicto ? ServiceResult.Conflict(invalido.Value.mensaje) : ServiceResult.BadRequest(invalido.Value.mensaje);
+
             var roleChanged = user.Role != dto.Role;
             var deactivated = user.Active && !dto.Active;
 
             user.Name = dto.Name.Trim();
+            user.Username = username;
+            user.Email = email;
             user.Phone = string.IsNullOrWhiteSpace(dto.Phone) ? null : dto.Phone.Trim();
             user.Role = dto.Role;
             user.Active = dto.Active;
@@ -128,6 +150,20 @@ namespace AgendaApp.Services
             return true;
         }
 
+        // Formato del usuario y del correo, y que no los tenga otra persona (en todo el sistema).
+        private async Task<(string mensaje, bool conflicto)?> ValidarAccesoAsync(string? username, string? email, Guid? excepto)
+        {
+            if (username != null && NombreUsuario.Validar(username) is string error)
+                return (error, false);
+            if (email != null && !NombreUsuario.CorreoValido(email))
+                return ("El correo no es válido.", false);
+            if (username != null && await _context.Users.AnyAsync(u => u.Username == username && u.UserId != excepto))
+                return ($"El usuario \"{username}\" ya está en uso. Prueba con otro.", true);
+            if (email != null && await _context.Users.AnyAsync(u => u.Email == email && u.UserId != excepto))
+                return ("Ya existe un usuario con ese correo.", true);
+            return null;
+        }
+
         private async Task RevokeSessionsAsync(Guid userId)
         {
             var tokens = await _context.RefreshTokens.Where(r => r.UserId == userId && !r.Revoked).ToListAsync();
@@ -139,6 +175,7 @@ namespace AgendaApp.Services
             UserId = user.UserId,
             BusinessId = user.BusinessId,
             Name = user.Name,
+            Username = user.Username,
             Email = user.Email,
             Phone = user.Phone,
             PhotoUrl = user.PhotoUrl,

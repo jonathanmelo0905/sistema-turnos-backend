@@ -24,6 +24,8 @@ namespace AgendaApp.Dtos
         public int BufferMinutes { get; set; }
         public int MaxDaysAhead { get; set; }
         public bool ValleyOnReschedule { get; set; }
+        public bool AutoReminder24h { get; set; }
+        public bool AutoReminder2h { get; set; }
         public int PlanId { get; set; }
         public DateTime CreatedAt { get; set; }
 

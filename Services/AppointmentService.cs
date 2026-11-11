@@ -121,7 +121,7 @@ namespace AgendaApp.Services
             var precio = descuento.HasValue ? Math.Round(service.Price * (100 - descuento.Value) / 100m, 0) : service.Price;
 
             await using var tx = await _context.Database.BeginTransactionAsync();
-            var conflict = await LockConflictsAsync(dto.UserId, clientId, start, end, null);
+            var conflict = await LockConflictsAsync(dto.UserId, clientId, dto.ServiceId, start, end, null);
             if (conflict != null)
             {
                 await tx.RollbackAsync();
@@ -218,7 +218,7 @@ namespace AgendaApp.Services
             }
 
             await using var tx = await _context.Database.BeginTransactionAsync();
-            var conflict = await LockConflictsAsync(newUserId, a.ClientId, start, end, id);
+            var conflict = await LockConflictsAsync(newUserId, a.ClientId, a.serviceId, start, end, id);
             if (conflict != null)
             {
                 await tx.RollbackAsync();
@@ -232,6 +232,7 @@ namespace AgendaApp.Services
             a.DateTimeEnd = end;
             a.UserId = newUserId;
             a.UpdatedAt = DateTime.UtcNow;
+            ReiniciarRecordatorios(a);
 
             // Precio en la nueva hora: con ValleyOnReschedule se recotiza con Horas Valle;
             // si no, se cobra el precio de lista (el descuento valle es solo para reservas nuevas)
@@ -458,6 +459,7 @@ namespace AgendaApp.Services
                     t.DateTimeStart = ini;
                     t.DateTimeEnd = fin;
                     t.UpdatedAt = DateTime.UtcNow;
+                    ReiniciarRecordatorios(t);
                     if (t.Status != AppointmentStatus.PendingOutOfHours) t.Status = AppointmentStatus.Pending;
                     AddHistory(t.AppointmentId, "Rescheduled", oldStatus, t.Status, byUserId,
                         $"Corrido {minutos} min por cambio de servicio del turno anterior · Antes: {oldStart:dd/MM/yyyy HH:mm}");
@@ -681,7 +683,9 @@ namespace AgendaApp.Services
             return ServiceResult<Guid>.Ok(client.ClientId);
         }
 
-        private async Task<string?> LockConflictsAsync(Guid userId, Guid clientId, DateTime start, DateTime end, Guid? excludeId)
+        public const string ClienteOcupado = "El cliente ya tiene un turno en ese horario.";
+
+        private async Task<string?> LockConflictsAsync(Guid userId, Guid clientId, Guid serviceId, DateTime start, DateTime end, Guid? excludeId)
         {
             var exclude = excludeId ?? Guid.Empty;
             var locked = await _context.Appointments
@@ -696,8 +700,23 @@ namespace AgendaApp.Services
                 .ToListAsync();
 
             if (locked.Any(a => a.UserId == userId)) return "El colaborador ya tiene un turno en ese horario.";
-            if (locked.Any(a => a.ClientId == clientId)) return "El cliente ya tiene un turno en ese horario.";
-            return null;
+
+            // El cliente solo puede estar en dos turnos a la vez si son servicios distintos y todos permiten simultaneidad
+            var delCliente = locked.Where(a => a.ClientId == clientId).Select(a => a.serviceId).ToList();
+            if (delCliente.Count == 0) return null;
+            if (delCliente.Contains(serviceId)) return ClienteOcupado;
+            var ids = delCliente.Append(serviceId).Distinct().ToList();
+            var permitidos = await _context.Services.AsNoTracking().CountAsync(s => ids.Contains(s.ServiceId) && s.AllowsSimultaneous);
+            return permitidos == ids.Count ? null : ClienteOcupado;
+        }
+
+        // Turno movido a otra hora: los recordatorios y la confirmación del cliente eran de la hora anterior
+        private static void ReiniciarRecordatorios(Appointment a)
+        {
+            a.ReminderSentAt = null;
+            a.ReminderChannel = null;
+            a.Reminder2hSentAt = null;
+            a.ClientConfirmedAt = null;
         }
 
         private void AddHistory(Guid appointmentId, string action, string? from, string? to, Guid? by, string? note) =>
@@ -747,7 +766,9 @@ namespace AgendaApp.Services
             ContactReason = a.ContactReason,
             ContactedAt = a.ContactedAt,
             ReminderSentAt = a.ReminderSentAt,
-            ReminderChannel = a.ReminderChannel
+            ReminderChannel = a.ReminderChannel,
+            Reminder2hSentAt = a.Reminder2hSentAt,
+            ClientConfirmedAt = a.ClientConfirmedAt
         };
     }
 }

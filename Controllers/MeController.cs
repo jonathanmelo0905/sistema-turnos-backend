@@ -45,6 +45,7 @@ namespace AgendaApp.Controllers
                 BusinessId = user.BusinessId,
                 BusinessName = user.Business.Name,
                 Name = user.Name,
+                Username = user.Username,
                 Email = user.Email,
                 Role = user.Role,
                 Permissions = permissions

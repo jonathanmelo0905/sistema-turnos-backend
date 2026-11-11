@@ -43,6 +43,11 @@ namespace AgendaApp.Context
         // true = la empresa no atiende los festivos de Colombia (FestivosColombia)
         public bool ClosedOnHolidays { get; set; } = false;
 
+        // Recordatorio automático por correo al cliente (Fase 10 T2): 24 h antes y, opcional, 2 h antes
+        public bool AutoReminder24h { get; set; } = true;
+
+        public bool AutoReminder2h { get; set; } = false;
+
         // Redes y contacto público (se muestran en la página de reservas del cliente)
         [MaxLength(30)]
         public string? WhatsApp { get; set; }

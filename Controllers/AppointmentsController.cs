@@ -39,6 +39,24 @@ namespace AgendaApp.Controllers
             return null;
         }
 
+        // Acciones extra sobre los turnos propios (cancelar, reprogramar, ceder…): quien gestiona el equipo
+        // (y el Owner) puede todo; el resto necesita el permiso de esa acción.
+        private static readonly Dictionary<string, string> AccionDe = new()
+        {
+            [PermissionCodes.AppointmentsCancel] = "cancelar turnos",
+            [PermissionCodes.AppointmentsNoShow] = "marcar \"No asistió\"",
+            [PermissionCodes.AppointmentsReschedule] = "reprogramar turnos",
+            [PermissionCodes.AppointmentsTransfer] = "ceder turnos a un compañero",
+            [PermissionCodes.AppointmentsChangeService] = "cambiar el servicio de un turno",
+            [PermissionCodes.AppointmentsBook] = "agendar turnos desde el panel"
+        };
+
+        private async Task<ActionResult?> SinPermisoPropio(string codigo)
+        {
+            if (await GestionaEquipo() || await _tenant.HasPermissionAsync(codigo)) return null;
+            return StatusCode(403, new { message = $"No tienes permiso para {AccionDe[codigo]}. Pídeselo al dueño en Equipo › Permisos." });
+        }
+
         // GET /api/appointments?from=&to=&userId=&status=
         [HttpGet]
         public async Task<ActionResult<List<AppointmentDto>>> List(
@@ -67,6 +85,7 @@ namespace AgendaApp.Controllers
         {
             if (!ModelState.IsValid) return BadRequest(ModelState);
             if (dto.UserId != _tenant.UserId && !await GestionaEquipo()) return Forbid();
+            if (await SinPermisoPropio(PermissionCodes.AppointmentsBook) is { } sinAgendar) return sinAgendar;
 
             var actualizarContacto = await _tenant.HasPermissionAsync(PermissionCodes.ClientsContactsView);
             return Map(await _appointments.BookAsync(_tenant.BusinessId, _tenant.UserId, "Mostrador", dto, actualizarContacto));
@@ -78,6 +97,7 @@ namespace AgendaApp.Controllers
         {
             if (dto == null) return BadRequest("Los datos de la cita son requeridos.");
             if (dto.UserId != _tenant.UserId && !await GestionaEquipo()) return Forbid();
+            if (await SinPermisoPropio(PermissionCodes.AppointmentsBook) is { } sinAgendar) return sinAgendar;
 
             dto.BusinessId = _tenant.BusinessId;
             return Map(await _appointments.CreateAppointmentAsync(dto, _tenant.UserId));
@@ -94,6 +114,11 @@ namespace AgendaApp.Controllers
             if (await SinPermisoSobre(actual.UserId) is { } prohibido) return prohibido;
             // Ceder a otra persona: la propia colaboradora puede ceder sus turnos a una compañera
             if (dto.UserId.HasValue && !await _tenant.UserInBusinessAsync(dto.UserId.Value)) return NotFound("Colaborador no encontrado.");
+            // Ceder y mover la hora son permisos distintos (un mismo pedido puede necesitar los dos)
+            if (dto.UserId.HasValue && dto.UserId.Value != actual.UserId
+                && await SinPermisoPropio(PermissionCodes.AppointmentsTransfer) is { } sinCeder) return sinCeder;
+            if (Minuto(dto.Start) != Minuto(actual.DateTimeStart)
+                && await SinPermisoPropio(PermissionCodes.AppointmentsReschedule) is { } sinMover) return sinMover;
 
             return Map(await _appointments.RescheduleAsync(_tenant.BusinessId, id, _tenant.UserId, dto));
         }
@@ -106,6 +131,7 @@ namespace AgendaApp.Controllers
             var actual = await _appointments.GetDetailAsync(_tenant.BusinessId, id);
             if (actual == null) return NotFound();
             if (await SinPermisoSobre(actual.UserId) is { } prohibido) return prohibido;
+            if (await SinPermisoPropio(PermissionCodes.AppointmentsChangeService) is { } sinCambio) return sinCambio;
 
             var r = await _appointments.PreviewChangeServiceAsync(_tenant.BusinessId, id, dto.ServiceId);
             return r.ErrorType switch
@@ -125,6 +151,7 @@ namespace AgendaApp.Controllers
             var actual = await _appointments.GetDetailAsync(_tenant.BusinessId, id);
             if (actual == null) return NotFound();
             if (await SinPermisoSobre(actual.UserId) is { } prohibido) return prohibido;
+            if (await SinPermisoPropio(PermissionCodes.AppointmentsChangeService) is { } sinCambio) return sinCambio;
 
             return Map(await _appointments.ChangeServiceAsync(_tenant.BusinessId, id, _tenant.UserId, dto));
         }
@@ -137,6 +164,9 @@ namespace AgendaApp.Controllers
             var actual = await _appointments.GetDetailAsync(_tenant.BusinessId, id);
             if (actual == null) return NotFound();
             if (await SinPermisoSobre(actual.UserId) is { } prohibido) return prohibido;
+            var permiso = dto.Status == AppointmentStatus.Cancelled ? PermissionCodes.AppointmentsCancel
+                : dto.Status == AppointmentStatus.NoShow ? PermissionCodes.AppointmentsNoShow : null;
+            if (permiso != null && await SinPermisoPropio(permiso) is { } sinEstado) return sinEstado;
 
             return Map(await _appointments.ChangeStatusAsync(_tenant.BusinessId, id, _tenant.UserId, dto));
         }
@@ -179,7 +209,8 @@ namespace AgendaApp.Controllers
         public async Task<ActionResult<object>> RunReminders()
         {
             if (!_env.IsDevelopment()) return NotFound();
-            return Ok(new { created = await _reminders.GenerarAsync() });
+            var emails = await _reminders.AutomaticosAsync();
+            return Ok(new { emails, created = await _reminders.GenerarAsync() });
         }
 
         // Aprobar / rechazar turnos fuera de horario: quien tenga flexibility.approve; el colaborador
@@ -205,6 +236,8 @@ namespace AgendaApp.Controllers
             var puede = await _tenant.HasPermissionAsync(PermissionCodes.FlexibilityApprove);
             return Map(await _appointments.RejectOutOfHoursAsync(id, _tenant.UserId, puede));
         }
+
+        private static DateTime Minuto(DateTime d) => new(d.Year, d.Month, d.Day, d.Hour, d.Minute, 0);
 
         private ActionResult<AppointmentDto> Map(ServiceResult<AppointmentDto> r) => r.ErrorType switch
         {

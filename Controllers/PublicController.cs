@@ -15,10 +15,26 @@ namespace AgendaApp.Controllers
     public class PublicController : ControllerBase
     {
         private readonly IPublicService _public;
+        private readonly IConfirmacionAsistencia _confirmacion;
 
-        public PublicController(IPublicService publicService)
+        public PublicController(IPublicService publicService, IConfirmacionAsistencia confirmacion)
         {
             _public = publicService;
+            _confirmacion = confirmacion;
+        }
+
+        // Confirmar asistencia desde el recordatorio (enlace firmado, sin sesión). El GET solo muestra:
+        // los lectores de correo abren los enlaces y no deben confirmar por el cliente.
+        [HttpGet("confirm")]
+        public async Task<ActionResult<PublicConfirmDto>> VerConfirmacion([FromQuery] string? t) =>
+            Map(await _confirmacion.VerAsync(t));
+
+        [HttpPost("confirm")]
+        [EnableRateLimiting(RateLimitPolicies.PublicoEscritura)]
+        public async Task<ActionResult<PublicConfirmDto>> Confirmar([FromBody] PublicConfirmRequestDto dto)
+        {
+            if (!ModelState.IsValid) return BadRequest(ModelState);
+            return Map(await _confirmacion.ConfirmarAsync(dto.Token));
         }
 
         // Directorio de empresas

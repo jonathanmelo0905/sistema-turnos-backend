@@ -46,6 +46,8 @@ namespace AgendaApp.Services
                 .OrderBy(u => u.CreatedAt).FirstOrDefaultAsync();
             if (dueno == null)
                 return ServiceResult<PasswordResetSentDto>.NotFound("La empresa no tiene dueño registrado.");
+            if (string.IsNullOrEmpty(dueno.Email))
+                return ServiceResult<PasswordResetSentDto>.BadRequest("El dueño no tiene correo registrado: no hay a dónde enviar el enlace.");
 
             // Un enlace vigente a la vez: los anteriores sin usar dejan de servir
             var ahora = DateTime.UtcNow;
@@ -81,7 +83,7 @@ namespace AgendaApp.Services
         {
             var (t, error) = await BuscarAsync(token);
             if (t == null) return ServiceResult<PasswordResetCheckDto>.BadRequest(error!);
-            return ServiceResult<PasswordResetCheckDto>.Ok(new PasswordResetCheckDto { Name = t.User.Name, Email = t.User.Email });
+            return ServiceResult<PasswordResetCheckDto>.Ok(new PasswordResetCheckDto { Name = t.User.Name, Email = t.User.Email ?? "" });
         }
 
         public async Task<ServiceResult<bool>> ResetAsync(string token, string password)
@@ -120,7 +122,7 @@ namespace AgendaApp.Services
             var nombre = dueno.Name.Split(' ', StringSplitOptions.RemoveEmptyEntries).FirstOrDefault() ?? "";
             try
             {
-                await _email.SendAsync(dueno.Email, "Restablece tu contraseña de " + empresa, $"""
+                await _email.SendAsync(dueno.Email!, "Restablece tu contraseña de " + empresa, $"""
                     <div style="font-family:Segoe UI,Arial,sans-serif;max-width:520px;margin:0 auto;padding:28px;color:#0f172a">
                       <h2 style="margin:0 0 12px;color:#4f46e5">Restablece tu contraseña</h2>
                       <p>Hola {H(nombre)}, nos pediste ayuda para entrar al panel de <strong>{H(empresa)}</strong>.</p>

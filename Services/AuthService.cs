@@ -108,7 +108,7 @@ namespace AgendaApp.Services
             try
             {
                 var nombre = dueno.Name.Split(' ', StringSplitOptions.RemoveEmptyEntries).FirstOrDefault() ?? "";
-                await _email.SendAsync(dueno.Email, "Recibimos la solicitud de " + b.Name, Caja("Recibimos tu solicitud",
+                await _email.SendAsync(dueno.Email!, "Recibimos la solicitud de " + b.Name, Caja("Recibimos tu solicitud",
                     $"""
                     <p>Hola {H(nombre)}, gracias por registrar <strong>{H(b.Name)}</strong>.</p>
                     <p>Vamos a revisar los datos y te escribiremos a este correo cuando la empresa esté aprobada, normalmente en menos de un día hábil.
@@ -154,8 +154,11 @@ namespace AgendaApp.Services
 
         public async Task<ServiceResult<AuthResponseDto>> LoginAsync(LoginDto dto)
         {
-            var email = (dto.Email ?? "").Trim().ToLowerInvariant();
-            var user = await _context.Users.FirstOrDefaultAsync(u => u.Email == email);
+            // Usuario o correo: el usuario nunca lleva "@", así se sabe por cuál buscar
+            var acceso = (dto.Usuario ?? dto.Email ?? "").Trim().ToLowerInvariant();
+            var user = acceso.Length == 0 ? null : acceso.Contains('@')
+                ? await _context.Users.FirstOrDefaultAsync(u => u.Email == acceso)
+                : await _context.Users.FirstOrDefaultAsync(u => u.Username == acceso);
 
             if (user?.LockedUntil is DateTime hasta && hasta > DateTime.UtcNow)
             {
@@ -166,9 +169,9 @@ namespace AgendaApp.Services
             var claveOk = BCrypt.Net.BCrypt.Verify(dto.Password ?? "", user?.PasswordHash ?? HashFicticio);
             if (user == null || !claveOk)
             {
-                _logger.LogWarning("Intento de login fallido para el email {Email}.", email);
+                _logger.LogWarning("Intento de login fallido para {Acceso}.", acceso);
                 if (user == null)
-                    return ServiceResult<AuthResponseDto>.Unauthorized("Email o contraseña incorrectos");
+                    return ServiceResult<AuthResponseDto>.Unauthorized("Usuario o contraseña incorrectos");
 
                 user.FailedLogins++;
                 if (user.FailedLogins >= IntentosAntesDeBloquear)
@@ -182,8 +185,8 @@ namespace AgendaApp.Services
                 var quedan = IntentosAntesDeBloquear - user.FailedLogins;
                 var textoQuedan = quedan == 1 ? "Te queda 1 intento" : $"Te quedan {quedan} intentos";
                 return ServiceResult<AuthResponseDto>.Unauthorized(quedan <= 2
-                    ? $"Email o contraseña incorrectos. {textoQuedan} antes de que pausemos el acceso unos minutos."
-                    : "Email o contraseña incorrectos");
+                    ? $"Usuario o contraseña incorrectos. {textoQuedan} antes de que pausemos el acceso unos minutos."
+                    : "Usuario o contraseña incorrectos");
             }
 
             if (user.FailedLogins != 0 || user.LockedUntil != null)
@@ -215,6 +218,7 @@ namespace AgendaApp.Services
             {
                 Token = token,
                 Name = user.Name,
+                Username = user.Username,
                 Email = user.Email,
                 Role = user.Role,
                 BusinessId = user.BusinessId,
@@ -274,13 +278,15 @@ namespace AgendaApp.Services
 
         private string GenerateJwtToken(User user)
         {
-            var claims = new[]
+            var claims = new List<Claim>
             {
                 new Claim(JwtRegisteredClaimNames.Sub, user.UserId.ToString()),
-                new Claim(JwtRegisteredClaimNames.Email, user.Email),
                 new Claim(ClaimTypes.Role, user.Role),
                 new Claim("BusinessId", user.BusinessId.ToString())
             };
+            // El correo es opcional para el equipo: el claim solo va si existe (nadie lo lee)
+            if (!string.IsNullOrEmpty(user.Email))
+                claims.Add(new Claim(JwtRegisteredClaimNames.Email, user.Email));
 
             var key = new SymmetricSecurityKey(Encoding.UTF8.GetBytes(_config["Jwt:Key"]!));
             var creds = new SigningCredentials(key, SecurityAlgorithms.HmacSha256);

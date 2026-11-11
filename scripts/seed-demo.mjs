@@ -47,6 +47,11 @@ const users = Object.fromEntries(await Promise.all(staff.map(async s => [s.email
 for (const code of ['collaborators.manage', 'services.manage', 'stats.view', 'clients.contacts.view', 'flexibility.approve', 'valley.manage'])
   await call('POST', `/users/${users['encargado@demo.com']}/permissions/${code}`, null, token);
 
+// Colaboradores demo: todas las acciones sobre sus turnos (sin ellas solo confirman, inician y finalizan)
+const MIS_TURNOS = ['appointments.cancel', 'appointments.noshow', 'appointments.reschedule', 'appointments.transfer', 'appointments.changeservice', 'appointments.book'];
+for (const email of ['laura@demo.com', 'mateo@demo.com'])
+  for (const code of MIS_TURNOS) await call('POST', `/users/${users[email]}/permissions/${code}`, null, token);
+
 // 4. Servicios
 const catalog = [
   ['Corte clásico', 'Corte con máquina y tijera', 30, 25000],

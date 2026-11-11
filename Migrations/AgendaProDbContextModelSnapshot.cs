@@ -35,6 +35,9 @@ namespace AgendaApp.Migrations
                         .HasMaxLength(250)
                         .HasColumnType("varchar(250)");
 
+                    b.Property<DateTime?>("ClientConfirmedAt")
+                        .HasColumnType("datetime(6)");
+
                     b.Property<Guid>("ClientId")
                         .HasColumnType("char(36)");
 
@@ -77,6 +80,9 @@ namespace AgendaApp.Migrations
 
                     b.Property<decimal?>("Price")
                         .HasColumnType("decimal(10,2)");
+
+                    b.Property<DateTime?>("Reminder2hSentAt")
+                        .HasColumnType("datetime(6)");
 
                     b.Property<string>("ReminderChannel")
                         .HasMaxLength(20)
@@ -187,6 +193,12 @@ namespace AgendaApp.Migrations
                         .HasColumnType("varchar(250)");
 
                     b.Property<bool>("AllowOutOfHoursBooking")
+                        .HasColumnType("tinyint(1)");
+
+                    b.Property<bool>("AutoReminder24h")
+                        .HasColumnType("tinyint(1)");
+
+                    b.Property<bool>("AutoReminder2h")
                         .HasColumnType("tinyint(1)");
 
                     b.Property<int>("BufferMinutes")
@@ -457,6 +469,65 @@ namespace AgendaApp.Migrations
                     b.ToTable("ClientSessions");
                 });
 
+            modelBuilder.Entity("AgendaApp.Context.EmailOutbox", b =>
+                {
+                    b.Property<Guid>("EmailOutboxId")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("char(36)")
+                        .UseCollation("utf8mb4_0900_ai_ci");
+
+                    MySqlPropertyBuilderExtensions.HasCharSet(b.Property<Guid>("EmailOutboxId"), "utf8mb4");
+
+                    b.Property<int>("Attempts")
+                        .HasColumnType("int");
+
+                    b.Property<DateTime>("CreatedAt")
+                        .HasColumnType("datetime(6)");
+
+                    b.Property<string>("FromName")
+                        .HasMaxLength(150)
+                        .HasColumnType("varchar(150)");
+
+                    b.Property<string>("Html")
+                        .HasColumnType("longtext");
+
+                    b.Property<string>("LastError")
+                        .HasMaxLength(500)
+                        .HasColumnType("varchar(500)");
+
+                    b.Property<DateTime>("NextAttemptAt")
+                        .HasColumnType("datetime(6)");
+
+                    b.Property<string>("ReplyTo")
+                        .HasMaxLength(150)
+                        .HasColumnType("varchar(150)");
+
+                    b.Property<DateTime?>("SentAt")
+                        .HasColumnType("datetime(6)");
+
+                    b.Property<string>("Status")
+                        .IsRequired()
+                        .HasMaxLength(20)
+                        .HasColumnType("varchar(20)");
+
+                    b.Property<string>("Subject")
+                        .IsRequired()
+                        .HasMaxLength(300)
+                        .HasColumnType("varchar(300)");
+
+                    b.Property<string>("To")
+                        .IsRequired()
+                        .HasMaxLength(250)
+                        .HasColumnType("varchar(250)");
+
+                    b.HasKey("EmailOutboxId");
+
+                    b.HasIndex("Status", "NextAttemptAt")
+                        .HasDatabaseName("IX_EmailOutbox_Status_Next");
+
+                    b.ToTable("EmailOutbox", (string)null);
+                });
+
             modelBuilder.Entity("AgendaApp.Context.PasswordResetToken", b =>
                 {
                     b.Property<Guid>("PasswordResetTokenId")
@@ -570,6 +641,42 @@ namespace AgendaApp.Migrations
                             PermissionId = 8,
                             Code = "valley.manage",
                             Description = "Configurar Horas Valle (descuentos en horas flojas)"
+                        },
+                        new
+                        {
+                            PermissionId = 9,
+                            Code = "appointments.cancel",
+                            Description = "Cancelar sus turnos"
+                        },
+                        new
+                        {
+                            PermissionId = 10,
+                            Code = "appointments.noshow",
+                            Description = "Marcar \"No asistió\" en sus turnos"
+                        },
+                        new
+                        {
+                            PermissionId = 11,
+                            Code = "appointments.reschedule",
+                            Description = "Reprogramar sus turnos (otra fecha u hora)"
+                        },
+                        new
+                        {
+                            PermissionId = 12,
+                            Code = "appointments.transfer",
+                            Description = "Ceder sus turnos a un compañero"
+                        },
+                        new
+                        {
+                            PermissionId = 13,
+                            Code = "appointments.changeservice",
+                            Description = "Cambiar el servicio de sus turnos"
+                        },
+                        new
+                        {
+                            PermissionId = 14,
+                            Code = "appointments.book",
+                            Description = "Agendar turnos en su agenda desde el panel"
                         });
                 });
 
@@ -715,6 +822,9 @@ namespace AgendaApp.Migrations
                         .HasColumnType("char(36)");
 
                     b.Property<bool>("Active")
+                        .HasColumnType("tinyint(1)");
+
+                    b.Property<bool>("AllowsSimultaneous")
                         .HasColumnType("tinyint(1)");
 
                     b.Property<Guid>("BusinessId")
@@ -903,7 +1013,6 @@ namespace AgendaApp.Migrations
                         .HasColumnType("datetime(6)");
 
                     b.Property<string>("Email")
-                        .IsRequired()
                         .HasMaxLength(150)
                         .HasColumnType("varchar(150)");
 
@@ -936,9 +1045,16 @@ namespace AgendaApp.Migrations
                         .HasMaxLength(50)
                         .HasColumnType("varchar(50)");
 
+                    b.Property<string>("Username")
+                        .HasMaxLength(30)
+                        .HasColumnType("varchar(30)");
+
                     b.HasKey("UserId");
 
                     b.HasIndex("BusinessId");
+
+                    b.HasIndex("Username")
+                        .IsUnique();
 
                     b.ToTable("Users");
                 });
