@@ -44,6 +44,10 @@ namespace AgendaApp.Services
             if (dto.ServiceIds == null || dto.ServiceIds.Count == 0)
                 return ServiceResult.BadRequest("Debe proporcionar al menos un servicio.");
 
+            // Solo los trabajadores atienden: un administrativo no tiene servicios
+            if (await _context.Users.AnyAsync(u => u.UserId == userId && !u.IsWorker))
+                return ServiceResult.BadRequest("Esta persona es administrativa: márcala como trabajador en Equipo para asignarle servicios.");
+
             foreach (var serviceId in dto.ServiceIds)
             {
                 bool exists = await _context.UserServices.AnyAsync(us => us.UserId == userId && us.ServiceId == serviceId);

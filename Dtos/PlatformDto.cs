@@ -20,7 +20,16 @@ namespace AgendaApp.Dtos
         public string? OwnerEmail { get; set; }
         public string? OwnerPhone { get; set; }
         public int UsersCount { get; set; }
+        // Plan (el que eligió al registrarse o el que le asignó el operador) y su uso
+        public int PlanId { get; set; }
+        public string PlanName { get; set; } = null!;
+        public int Workers { get; set; }
+        public int MaxWorkers { get; set; }
+        public int Staff { get; set; }
+        public int MaxStaff { get; set; }
         public bool IsPublished { get; set; }
+        public bool ShowOnLanding { get; set; }
+        public bool HasLogo { get; set; }
     }
 
     public class PlatformRejectDto

@@ -12,5 +12,7 @@ namespace AgendaApp.Dtos
         public string? Phone { get; set; }
         public string Password { get; set; } = null!;
         public string Role { get; set; } = AgendaApp.Context.Roles.Colaborador;
+        // Trabajador (atiende) o administrativo; si no hay cupo en el plan, se crea desactivado
+        public bool IsWorker { get; set; } = true;
     }
 }

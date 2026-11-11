@@ -9,9 +9,11 @@ namespace AgendaApp.Services
         private readonly AgendaProDbContext _context;
         private readonly IPermissionCache _permissionCache;
         private readonly ILogger<UserService> _logger;
+        private readonly ICuposService _cupos;
 
-        public UserService(AgendaProDbContext context, IPermissionCache permissionCache, ILogger<UserService> logger)
+        public UserService(AgendaProDbContext context, IPermissionCache permissionCache, ILogger<UserService> logger, ICuposService cupos)
         {
+            _cupos = cupos;
             _context = context;
             _permissionCache = permissionCache;
             _logger = logger;
@@ -34,6 +36,7 @@ namespace AgendaApp.Services
                     Role = u.Role,
                     Active = u.Active,
                     IsPrincipal = u.Business.OwnerUserId == u.UserId,
+                    IsWorker = u.IsWorker,
                     CreatedAt = u.CreatedAt
                 })
                 .ToListAsync();
@@ -61,6 +64,9 @@ namespace AgendaApp.Services
                     ? ServiceResult<UserResponseDto>.Conflict(invalido.Value.mensaje)
                     : ServiceResult<UserResponseDto>.BadRequest(invalido.Value.mensaje);
 
+            // Se puede crear de más, pero sin cupo en el plan queda desactivado
+            var sinCupo = await _cupos.SinCupoAsync(dto.BusinessId, dto.IsWorker);
+
             var user = new User
             {
                 UserId = Guid.NewGuid(),
@@ -71,7 +77,8 @@ namespace AgendaApp.Services
                 Phone = string.IsNullOrWhiteSpace(dto.Phone) ? null : dto.Phone.Trim(),
                 PasswordHash = BCrypt.Net.BCrypt.HashPassword(dto.Password),
                 Role = dto.Role,
-                Active = true,
+                IsWorker = dto.IsWorker,
+                Active = sinCupo == null,
                 CreatedAt = DateTime.UtcNow
             };
 
@@ -80,7 +87,9 @@ namespace AgendaApp.Services
 
             _logger.LogInformation("Usuario {UserId} creado para el negocio {BusinessId} con rol {Role}.", user.UserId, user.BusinessId, user.Role);
 
-            return ServiceResult<UserResponseDto>.Ok(ToDto(user));
+            var creado = ToDto(user);
+            if (sinCupo != null) creado.InactiveReason = $"Quedó desactivado. {sinCupo}";
+            return ServiceResult<UserResponseDto>.Ok(creado);
         }
 
         public async Task<ServiceResult<bool>> UpdateUserAsync(Guid id, UpdateUserDto dto)
@@ -108,6 +117,17 @@ namespace AgendaApp.Services
 
             var roleChanged = user.Role != dto.Role;
             var deactivated = user.Active && !dto.Active;
+
+            // Activar a alguien o cambiarle el tipo estando activo ocupa un cupo del plan
+            var esTrabajador = dto.IsWorker ?? user.IsWorker;
+            if (dto.Active && (!user.Active || esTrabajador != user.IsWorker)
+                && await _cupos.SinCupoAsync(user.BusinessId, esTrabajador, id) is string sinCupo)
+                return ServiceResult.Conflict(sinCupo);
+
+            // Pasa a administrativo: deja de atender, así que se le quitan los servicios (sale de reservas)
+            if (user.IsWorker && !esTrabajador)
+                _context.UserServices.RemoveRange(_context.UserServices.Where(us => us.UserId == id));
+            user.IsWorker = esTrabajador;
 
             user.Name = dto.Name.Trim();
             user.Username = username;
@@ -182,6 +202,7 @@ namespace AgendaApp.Services
             Role = user.Role,
             Active = user.Active,
             IsPrincipal = user.Business != null && user.Business.OwnerUserId == user.UserId,
+            IsWorker = user.IsWorker,
             CreatedAt = user.CreatedAt
         };
     }

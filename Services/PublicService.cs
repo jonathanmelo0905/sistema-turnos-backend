@@ -8,7 +8,6 @@ namespace AgendaApp.Services
     // Todo lo que ve y hace el cliente final sin iniciar sesión.
     public interface IPublicService
     {
-        Task<List<PublicBusinessListItemDto>> ListBusinessesAsync();
         Task<PublicBusinessDto?> GetBusinessAsync(string slug);
         Task<ServiceResult<PublicBookResultDto>> BookAsync(string slug, string? accessToken, PublicBookDto dto);
         Task<ServiceResult<PublicMyAppointmentsDto>> MyAppointmentsAsync(string slug, string accessToken);
@@ -45,21 +44,6 @@ namespace AgendaApp.Services
             _correos = correos;
         }
 
-        public async Task<List<PublicBusinessListItemDto>> ListBusinessesAsync() =>
-            await _context.Businesses.AsNoTracking()
-                .Where(b => b.Slug != null && b.Status == BusinessStatus.Approved && b.IsPublished)
-                .OrderBy(b => b.Name)
-                .Select(b => new PublicBusinessListItemDto
-                {
-                    Slug = b.Slug!,
-                    Name = b.Name,
-                    LogoUrl = b.LogoUrl,
-                    Description = b.Description,
-                    Address = b.Address,
-                    ServiceCount = _context.Services.Count(s => s.BusinessId == b.BusinessId && s.Active)
-                })
-                .ToListAsync();
-
         public async Task<PublicBusinessDto?> GetBusinessAsync(string slug)
         {
             var b = await FindBusinessAsync(slug);
@@ -77,12 +61,12 @@ namespace AgendaApp.Services
                     Price = s.Price,
                     CategoryId = s.Category != null && s.Category.Active ? s.CategoryId : null,
                     AllowsSimultaneous = s.AllowsSimultaneous,
-                    StaffIds = s.UserServices.Where(us => us.User.Active).Select(us => us.UserId).ToList()
+                    StaffIds = s.UserServices.Where(us => us.User.Active && us.User.IsWorker).Select(us => us.UserId).ToList()
                 })
                 .ToListAsync();
 
             var staff = await _context.Users.AsNoTracking()
-                .Where(u => u.BusinessId == b.BusinessId && u.Active && u.UserServices.Any(us => us.Service.Active))
+                .Where(u => u.BusinessId == b.BusinessId && u.Active && u.IsWorker && u.UserServices.Any(us => us.Service.Active))
                 .OrderBy(u => u.Name)
                 .Select(u => new PublicStaffDto
                 {

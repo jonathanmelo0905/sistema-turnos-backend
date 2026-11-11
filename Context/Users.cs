@@ -40,6 +40,10 @@ namespace AgendaApp.Context
         // Borrado lógico: un usuario inactivo no puede iniciar sesión ni recibir turnos.
         public bool Active { get; set; } = true;
 
+        // Trabajador: atiende clientes y puede tener servicios; cuenta en el cupo Plan.MaxUsers.
+        // Si no (administrativo), gestiona sin atender y cuenta en Plan.MaxStaff. Ver CuposService.
+        public bool IsWorker { get; set; } = true;
+
         // Bloqueo por intentos fallidos de login: desde el 5.º, espera creciente (LockedUntil en UTC).
         public int FailedLogins { get; set; }
         public DateTime? LockedUntil { get; set; }

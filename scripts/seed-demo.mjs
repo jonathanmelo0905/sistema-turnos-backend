@@ -21,7 +21,7 @@ const login = (email) => call('POST', '/Auth/login', { email, password: PASSWORD
 await call('POST', '/Auth/register-business', {
   businessName: 'Barbería Demo', businessEmail: 'contacto@barberiademo.com',
   phone: '3001234567', address: 'Calle 10 #5-20',
-  adminName: 'Daniela Dueña', adminEmail: 'owner@demo.com', password: PASSWORD
+  adminName: 'Daniela Dueña', adminEmail: 'owner@demo.com', password: PASSWORD, planId: 2, acceptTerms: true
 });
 const owner = await login('owner@demo.com');
 const { token, businessId } = owner;

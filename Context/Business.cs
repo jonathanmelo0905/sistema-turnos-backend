@@ -76,6 +76,9 @@ namespace AgendaApp.Context
         // hasta que la configure). Sale a los clientes solo si está Approved y publicada
         public bool IsPublished { get; set; } = false;
 
+        // El operador decide si su logo sale en la página web de la plataforma ("Empresas que confían en nosotros")
+        public bool ShowOnLanding { get; set; } = false;
+
         // Revisión del operador (T9): cuándo se aprobó o rechazó y el motivo del rechazo
         public DateTime? ReviewedAt { get; set; }
 

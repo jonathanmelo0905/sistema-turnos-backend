@@ -19,7 +19,7 @@ namespace AgendaApp.Services
         Task EnviarAsync(string to, string subject, string html, string? fromName, string? replyTo, CancellationToken ct = default);
     }
 
-    // Despierta a EmailOutboxJob cuando entra un correo nuevo (así no espera al siguiente ciclo de 30 s)
+    // Despierta a EmailOutboxJob cuando entra un correo nuevo (así no espera al siguiente ciclo de 1 hora)
     public class SenalCorreos
     {
         private readonly SemaphoreSlim _senal = new(0, 1);
@@ -119,7 +119,7 @@ namespace AgendaApp.Services
         }
     }
 
-    // Procesa la cola de correos: cada 30 s (o al entrar uno nuevo) envía los que tocan.
+    // Procesa la cola de correos: al entrar uno nuevo (o cada hora) envía los que tocan.
     // Reintentos tras cada fallo según "Correo:EsperasMinutos" (por defecto 1, 5, 30 y 30 min):
     // al 5.º fallo queda Failed con el error. El operador los ve y los reintenta en /plataforma.
     public class EmailOutboxJob : BackgroundService
@@ -143,7 +143,9 @@ namespace AgendaApp.Services
                 .Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
                 .Select(x => double.Parse(x, System.Globalization.CultureInfo.InvariantCulture)).ToArray();
             if (_esperas.Length == 0) _esperas = new[] { 1d, 5, 30, 30 };
-            _intervalo = TimeSpan.FromSeconds(config.GetValue("Correo:IntervaloSegundos", 30));
+            // Revisión periódica cada hora: los correos nuevos salen al instante por SenalCorreos;
+            // el ciclo solo recoge reintentos pendientes y hace la purga
+            _intervalo = TimeSpan.FromSeconds(config.GetValue("Correo:IntervaloSegundos", 3600));
             // Solo para pruebas en local (appsettings.Development.json): no borra el HTML al enviar
             _conservarHtml = config.GetValue("Correo:ConservarHtml", false);
         }

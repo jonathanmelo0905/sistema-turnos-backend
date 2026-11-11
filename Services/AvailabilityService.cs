@@ -208,7 +208,7 @@ namespace AgendaApp.Services
                 return ServiceResult<List<StaffAvailabilityDto>>.NotFound("El servicio no existe o está desactivado.");
 
             var staff = await _context.UserServices.AsNoTracking()
-                .Where(us => us.ServiceId == serviceId && us.User.Active && us.User.BusinessId == businessId)
+                .Where(us => us.ServiceId == serviceId && us.User.Active && us.User.IsWorker && us.User.BusinessId == businessId)
                 .Select(us => new { us.UserId, us.User.Name })
                 .OrderBy(u => u.Name)
                 .ToListAsync();

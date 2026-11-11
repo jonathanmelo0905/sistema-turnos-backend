@@ -27,6 +27,10 @@ namespace AgendaApp.Dtos
         [Required(ErrorMessage = "Escribe una contraseña."), MinLength(8, ErrorMessage = "La contraseña debe tener al menos 8 caracteres."), MaxLength(100)]
         public string Password { get; set; } = null!;
 
+        // Plan elegido en el registro (público y activo); queda vigente cuando el operador aprueba la empresa
+        [Range(1, int.MaxValue, ErrorMessage = "Elige un plan.")]
+        public int PlanId { get; set; }
+
         public bool AcceptTerms { get; set; }
 
         // Cloudflare Turnstile (T13): hoy no se valida

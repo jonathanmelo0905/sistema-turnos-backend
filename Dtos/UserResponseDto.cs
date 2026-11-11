@@ -12,6 +12,9 @@ namespace AgendaApp.Dtos
         public string Role { get; set; } = null!;
         public bool Active { get; set; }
         public bool IsPrincipal { get; set; }   // propietario principal de la empresa
+        public bool IsWorker { get; set; }      // atiende clientes; si no, administrativo
+        // Solo al crear: no había cupo en el plan y quedó desactivado (con el motivo)
+        public string? InactiveReason { get; set; }
         public DateTime CreatedAt { get; set; }
     }
 }

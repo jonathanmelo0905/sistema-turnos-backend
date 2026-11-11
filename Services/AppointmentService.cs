@@ -86,8 +86,8 @@ namespace AgendaApp.Services
                 .FirstOrDefaultAsync(s => s.ServiceId == dto.ServiceId && s.BusinessId == businessId);
             if (service == null) return ServiceResult<AppointmentDto>.NotFound("El servicio no existe en esta empresa.");
 
-            var staffOk = await _context.Users.AnyAsync(u => u.UserId == dto.UserId && u.BusinessId == businessId && u.Active);
-            if (!staffOk) return ServiceResult<AppointmentDto>.NotFound("El colaborador no existe o está inactivo.");
+            var staffOk = await _context.Users.AnyAsync(u => u.UserId == dto.UserId && u.BusinessId == businessId && u.Active && u.IsWorker);
+            if (!staffOk) return ServiceResult<AppointmentDto>.NotFound("El colaborador no existe, está inactivo o no atiende clientes.");
 
             // Cliente existente o nuevo (si el teléfono ya existe en la empresa, se reutiliza)
             // Segundos enteros: Appointments.CreatedAt es datetime sin fracciones en MySQL (tabla heredada)
@@ -192,8 +192,8 @@ namespace AgendaApp.Services
             var newUserId = dto.UserId ?? a.UserId;
             if (newUserId != a.UserId)
             {
-                var ok = await _context.Users.AnyAsync(u => u.UserId == newUserId && u.BusinessId == businessId && u.Active);
-                if (!ok) return ServiceResult<AppointmentDto>.NotFound("El colaborador no existe o está inactivo.");
+                var ok = await _context.Users.AnyAsync(u => u.UserId == newUserId && u.BusinessId == businessId && u.Active && u.IsWorker);
+                if (!ok) return ServiceResult<AppointmentDto>.NotFound("El colaborador no existe, está inactivo o no atiende clientes.");
             }
 
             var duration = a.DateTimeEnd - a.DateTimeStart;

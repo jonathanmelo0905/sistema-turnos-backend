@@ -16,9 +16,11 @@ namespace AgendaApp.Controllers
         private readonly ITenantGuard _tenant;
         private readonly IUserPhotoService _fotos;
         private readonly AgendaProDbContext _context;
+        private readonly ICuposService _cupos;
 
-        public UsersController(IUserService userService, ITenantGuard tenant, IUserPhotoService fotos, AgendaProDbContext context)
+        public UsersController(IUserService userService, ITenantGuard tenant, IUserPhotoService fotos, AgendaProDbContext context, ICuposService cupos)
         {
+            _cupos = cupos;
             _context = context;
             _userService = userService;
             _tenant = tenant;
@@ -44,6 +46,11 @@ namespace AgendaApp.Controllers
             var user = await _userService.GetUserAsync(id);
             return user == null ? NotFound() : Ok(user);
         }
+
+        // GET: api/users/cupos — plan de la empresa y personas activas por tipo (Equipo y Mi empresa)
+        [HttpGet("cupos")]
+        [Authorize]
+        public async Task<ActionResult<CuposDto>> GetCupos() => Ok(await _cupos.CuposAsync(_tenant.BusinessId));
 
         [HttpGet("colaboradores/{businessId:guid}")]
         [Authorize(Policy = "collaborators.manage")]

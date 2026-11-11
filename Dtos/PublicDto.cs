@@ -61,16 +61,6 @@ namespace AgendaApp.Dtos
         public List<Guid> ServiceIds { get; set; } = new();
     }
 
-    public class PublicBusinessListItemDto
-    {
-        public string Slug { get; set; } = null!;
-        public string Name { get; set; } = null!;
-        public string? Description { get; set; }
-        public string? Address { get; set; }
-        public string? LogoUrl { get; set; }
-        public int ServiceCount { get; set; }
-    }
-
     // ---- Reserva como invitado ----
     public class PublicClientDto
     {

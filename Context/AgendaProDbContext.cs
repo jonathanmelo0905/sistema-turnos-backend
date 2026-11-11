@@ -31,6 +31,10 @@ namespace AgendaApp.Context
         public DbSet<Review> Reviews { get; set; }
         public DbSet<ValleyConfig> ValleyConfigs { get; set; }
         public DbSet<EmailOutbox> EmailOutbox { get; set; }
+        public DbSet<SiteSettings> SiteSettings { get; set; }
+        public DbSet<SiteFaq> SiteFaqs { get; set; }
+        public DbSet<ContactRequest> ContactRequests { get; set; }
+        public DbSet<SiteAddon> SiteAddons { get; set; }
 
         protected override void OnModelCreating(ModelBuilder modelBuilder)
         {
@@ -121,6 +125,12 @@ namespace AgendaApp.Context
 
             // Las tablas originales (scripts SQL) guardan los Guid como char(36) utf8mb4;
             // las columnas nuevas deben coincidir para que las FK sean compatibles.
+            modelBuilder.Entity<ContactRequest>().Property(c => c.ContactRequestId).HasCharSet("utf8mb4").UseCollation("utf8mb4_0900_ai_ci");
+            modelBuilder.Entity<ContactRequest>().HasIndex(c => new { c.Status, c.CreatedAt });
+            modelBuilder.Entity<ContactRequest>().HasOne(c => c.Plan).WithMany().HasForeignKey(c => c.PlanId).OnDelete(DeleteBehavior.SetNull);
+            modelBuilder.Entity<ContactRequest>().HasOne(c => c.Addon).WithMany().HasForeignKey(c => c.AddonId).OnDelete(DeleteBehavior.SetNull);
+            modelBuilder.Entity<SiteSettings>().Property(s => s.Id).ValueGeneratedNever();
+
             modelBuilder.Entity<Category>().Property(c => c.CategoryId).HasCharSet("utf8mb4").UseCollation("utf8mb4_0900_ai_ci");
             modelBuilder.Entity<Category>().Property(c => c.BusinessId).HasCharSet("utf8mb4").UseCollation("utf8mb4_0900_ai_ci");
             modelBuilder.Entity<Service>().Property(s => s.CategoryId).HasCharSet("utf8mb4").UseCollation("utf8mb4_0900_ai_ci");

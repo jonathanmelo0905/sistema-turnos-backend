@@ -48,6 +48,11 @@ namespace AgendaApp.Controllers
             return Responder(await _platform.RejectAsync(businessId, dto.Reason));
         }
 
+        // Asigna o cambia el plan de la empresa (409 si sus personas activas no caben en el nuevo)
+        [HttpPut("businesses/{businessId:guid}/plan")]
+        public async Task<ActionResult<PlatformBusinessDto>> CambiarPlan(Guid businessId, [FromBody] PlatformPlanDto dto) =>
+            Responder(await _platform.CambiarPlanAsync(businessId, dto.PlanId));
+
         // Soporte: envía al dueño el enlace para restablecer su contraseña (24 h, un solo uso)
         [HttpPost("businesses/{businessId:guid}/owner-password-reset")]
         public async Task<ActionResult<PasswordResetSentDto>> OwnerPasswordReset(Guid businessId)
@@ -65,6 +70,7 @@ namespace AgendaApp.Controllers
         {
             ServiceErrorType.NotFound => NotFound(r.Error),
             ServiceErrorType.Conflict => Conflict(r.Error),
+            ServiceErrorType.BadRequest => BadRequest(r.Error),
             _ => Ok(r.Data)
         };
     }

@@ -19,7 +19,8 @@ namespace AgendaApp.Services
         {
             var plans = await _context.Plans
                 .AsNoTracking()
-                .OrderBy(p => p.Name)
+                .Where(p => p.Active)
+                .OrderBy(p => p.SortOrder).ThenBy(p => p.Name)
                 .Select(x => new PlansDto
                 {
                     PlanId = x.PlanId,

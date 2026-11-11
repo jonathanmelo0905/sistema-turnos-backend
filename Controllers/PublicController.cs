@@ -16,9 +16,11 @@ namespace AgendaApp.Controllers
     {
         private readonly IPublicService _public;
         private readonly IConfirmacionAsistencia _confirmacion;
+        private readonly ISitioService _sitio;
 
-        public PublicController(IPublicService publicService, IConfirmacionAsistencia confirmacion)
+        public PublicController(IPublicService publicService, IConfirmacionAsistencia confirmacion, ISitioService sitio)
         {
+            _sitio = sitio;
             _public = publicService;
             _confirmacion = confirmacion;
         }
@@ -37,9 +39,19 @@ namespace AgendaApp.Controllers
             return Map(await _confirmacion.ConfirmarAsync(dto.Token));
         }
 
-        // Directorio de empresas
-        [HttpGet("businesses")]
-        public async Task<ActionResult<List<PublicBusinessListItemDto>>> List() => Ok(await _public.ListBusinessesAsync());
+        // Página web de la plataforma: textos, planes, preguntas frecuentes y logos que el operador marcó
+        [HttpGet("site")]
+        public async Task<ActionResult<PublicSiteDto>> Site() => Ok(await _sitio.PublicoAsync());
+
+        // Formulario "Solicitar información" de la página web
+        [HttpPost("contact")]
+        [EnableRateLimiting(RateLimitPolicies.PublicoEscritura)]
+        [Captcha]
+        public async Task<ActionResult<bool>> Contact([FromBody] PublicContactDto dto)
+        {
+            if (!ModelState.IsValid) return BadRequest(ModelState);
+            return Map(await _sitio.ContactoAsync(dto));
+        }
 
         // Página de la empresa: datos, horario, servicios y equipo
         [HttpGet("businesses/{slug}")]

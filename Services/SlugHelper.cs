@@ -9,6 +9,15 @@ namespace AgendaApp.Services
     // "Barbería Demo" → "barberia-demo" (único entre empresas)
     public static class SlugHelper
     {
+        // Rutas fijas del front de clientes y del servidor: una empresa no puede llamarse así
+        private static readonly HashSet<string> Reservados = new()
+        {
+            "legal", "confirmar", "api", "archivos", "assets", "icons", "media", "admin", "plataforma",
+            "planes", "precios", "contacto", "registro", "login", "favicon-ico", "manifest-webmanifest"
+        };
+
+        public static bool EsReservado(string slug) => Reservados.Contains(slug);
+
         public static string Normalize(string text)
         {
             var sinTildes = new string(text.Normalize(NormalizationForm.FormD)
@@ -24,6 +33,7 @@ namespace AgendaApp.Services
             var baseSlug = Normalize(name);
             var slug = baseSlug;
             var n = 2;
+            if (EsReservado(slug)) slug = $"{baseSlug}-{n++}";
             while (await context.Businesses.AnyAsync(b => b.Slug == slug && b.BusinessId != exceptBusinessId))
                 slug = $"{baseSlug}-{n++}";
             return slug;

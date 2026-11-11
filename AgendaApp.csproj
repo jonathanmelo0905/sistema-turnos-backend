@@ -5,6 +5,10 @@
     <Nullable>enable</Nullable>
     <ImplicitUsings>enable</ImplicitUsings>
     <UserSecretsId>8c582599-e363-49bc-9d1a-b94cf0e05f9b</UserSecretsId>
+    <!-- Menos RAM en reposo (Railway cobra por RAM): el GC de estación de trabajo usa un solo
+         heap pequeño en vez de uno por núcleo; sobra para el tráfico de esta API -->
+    <ServerGarbageCollection>false</ServerGarbageCollection>
+    <ConcurrentGarbageCollection>false</ConcurrentGarbageCollection>
   </PropertyGroup>
 
   <ItemGroup>

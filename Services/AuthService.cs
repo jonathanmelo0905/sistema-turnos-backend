@@ -30,6 +30,9 @@ namespace AgendaApp.Services
             if (!dto.AcceptTerms)
                 return ServiceResult<RegisterBusinessResultDto>.BadRequest("Acepta los términos y la política de privacidad para enviar la solicitud.");
 
+            if (!await _context.Plans.AnyAsync(p => p.PlanId == dto.PlanId && p.Active && p.IsPublic))
+                return ServiceResult<RegisterBusinessResultDto>.BadRequest("Elige uno de los planes disponibles.");
+
             var correoEmpresa = dto.BusinessEmail.Trim().ToLowerInvariant();
             var correoDueno = dto.AdminEmail.Trim().ToLowerInvariant();
 
@@ -46,7 +49,7 @@ namespace AgendaApp.Services
                 Email = correoEmpresa,
                 Phone = string.IsNullOrWhiteSpace(dto.Phone) ? null : dto.Phone.Trim(),
                 Address = string.IsNullOrWhiteSpace(dto.Address) ? null : dto.Address.Trim(),
-                PlanId = 1,
+                PlanId = dto.PlanId,
                 Slug = await SlugHelper.UniqueAsync(_context, dto.BusinessName),
                 Status = BusinessStatus.Pending,
                 TermsAcceptedAt = DateTime.UtcNow,

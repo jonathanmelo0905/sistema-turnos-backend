@@ -8,11 +8,14 @@ namespace AgendaApp.Services
     {
         private readonly AgendaProDbContext _context;
         private readonly ILogger<BusinessService> _logger;
+        // Dirección del front de clientes (App:ClienteUrl), para mostrar "Dirección de tu página"
+        private readonly string _clienteUrl;
 
-        public BusinessService(AgendaProDbContext context, ILogger<BusinessService> logger)
+        public BusinessService(AgendaProDbContext context, ILogger<BusinessService> logger, IConfiguration config)
         {
             _context = context;
             _logger = logger;
+            _clienteUrl = (config["App:ClienteUrl"] ?? "http://localhost:4400").TrimEnd('/');
         }
 
         public async Task<ServiceResult<BusinessResponseDto>> GetBusinessAsync(Guid businessId)
@@ -44,7 +47,7 @@ namespace AgendaApp.Services
                 Horario = await _context.BusinessSchedules.AnyAsync(s => s.BusinessId == businessId && s.IsOpen),
                 Categorias = await _context.Categories.AnyAsync(c => c.BusinessId == businessId && c.Active),
                 Servicios = await _context.Services.AnyAsync(s => s.BusinessId == businessId && s.Active),
-                Equipo = await _context.UserServices.AnyAsync(us => us.User.BusinessId == businessId && us.User.Active && us.Service.Active),
+                Equipo = await _context.UserServices.AnyAsync(us => us.User.BusinessId == businessId && us.User.Active && us.User.IsWorker && us.Service.Active),
                 Publicada = b.IsPublished
             });
         }
@@ -97,6 +100,8 @@ namespace AgendaApp.Services
             if (!string.IsNullOrWhiteSpace(dto.Slug))
             {
                 var slug = SlugHelper.Normalize(dto.Slug);
+                if (SlugHelper.EsReservado(slug))
+                    return ServiceResult<BusinessResponseDto>.Conflict("Esa dirección está reservada por la plataforma. Prueba con otra.");
                 if (await _context.Businesses.AnyAsync(b => b.Slug == slug && b.BusinessId != businessId))
                     return ServiceResult<BusinessResponseDto>.Conflict("Esa dirección ya la usa otra empresa. Prueba con otra.");
                 business.Slug = slug;
@@ -110,9 +115,10 @@ namespace AgendaApp.Services
 
         private static string? Clean(string? value) => string.IsNullOrWhiteSpace(value) ? null : value.Trim();
 
-        private static BusinessResponseDto ToDto(Business business) => new()
+        private BusinessResponseDto ToDto(Business business) => new()
         {
             BusinessId = business.BusinessId,
+            ClientUrl = _clienteUrl,
             Name = business.Name,
             Email = business.Email,
             Phone = business.Phone,
@@ -150,6 +156,7 @@ namespace AgendaApp.Services
                 BusinessId = business.BusinessId,
                 Role = u.Role,
                 Active = u.Active,
+                IsWorker = u.IsWorker,
                 CreatedAt = u.CreatedAt,
             }).ToList()
         };

@@ -9,6 +9,7 @@ namespace AgendaApp.Services
         Task<List<PlatformBusinessDto>> ListAsync(string? status);
         Task<ServiceResult<PlatformBusinessDto>> ApproveAsync(Guid businessId);
         Task<ServiceResult<PlatformBusinessDto>> RejectAsync(Guid businessId, string reason);
+        Task<ServiceResult<PlatformBusinessDto>> CambiarPlanAsync(Guid businessId, int planId);
     }
 
     // Panel de plataforma (T9): el operador aprueba o rechaza las empresas registradas desde /registro
@@ -19,9 +20,11 @@ namespace AgendaApp.Services
         private readonly IConfiguration _config;
         private readonly ILogger<PlatformService> _logger;
         private readonly IPermissionCache _permissionCache;
+        private readonly ICuposService _cupos;
 
-        public PlatformService(AgendaProDbContext context, IEmailService email, IConfiguration config, ILogger<PlatformService> logger, IPermissionCache permissionCache)
+        public PlatformService(AgendaProDbContext context, IEmailService email, IConfiguration config, ILogger<PlatformService> logger, IPermissionCache permissionCache, ICuposService cupos)
         {
+            _cupos = cupos;
             _permissionCache = permissionCache;
             _context = context;
             _email = email;
@@ -86,10 +89,31 @@ namespace AgendaApp.Services
             return ServiceResult<PlatformBusinessDto>.Ok(dto);
         }
 
+        // El operador asigna o cambia el plan; no se puede bajar a uno donde no quepan las personas activas
+        public async Task<ServiceResult<PlatformBusinessDto>> CambiarPlanAsync(Guid businessId, int planId)
+        {
+            var b = await _context.Businesses.FirstOrDefaultAsync(x => x.BusinessId == businessId);
+            if (b == null || !BusinessStatus.EsRevisable(b.Status))
+                return ServiceResult<PlatformBusinessDto>.NotFound("No encontramos la empresa.");
+            var plan = await _context.Plans.AsNoTracking().FirstOrDefaultAsync(p => p.PlanId == planId && p.Active);
+            if (plan == null)
+                return ServiceResult<PlatformBusinessDto>.BadRequest("Ese plan no existe o está desactivado.");
+            if (b.PlanId != planId)
+            {
+                if (await _cupos.NoCabenEnPlanAsync(businessId, plan) is string noCaben)
+                    return ServiceResult<PlatformBusinessDto>.Conflict(noCaben);
+                var anterior = b.PlanId;
+                b.PlanId = planId;
+                await _context.SaveChangesAsync();
+                _logger.LogInformation("Empresa {BusinessId}: plan {Anterior} → {PlanId}.", businessId, anterior, planId);
+            }
+            return ServiceResult<PlatformBusinessDto>.Ok(await UnaAsync(businessId));
+        }
+
         private Task<PlatformBusinessDto> UnaAsync(Guid businessId) =>
             Proyectar(_context.Businesses.AsNoTracking().Where(b => b.BusinessId == businessId)).FirstAsync();
 
-        private static IQueryable<PlatformBusinessDto> Proyectar(IQueryable<Business> q) => q.Select(b => new PlatformBusinessDto
+        private IQueryable<PlatformBusinessDto> Proyectar(IQueryable<Business> q) => q.Select(b => new PlatformBusinessDto
         {
             BusinessId = b.BusinessId,
             Name = b.Name,
@@ -106,7 +130,15 @@ namespace AgendaApp.Services
             OwnerEmail = b.Users.Where(u => u.Role == Roles.Owner).OrderBy(u => u.CreatedAt).Select(u => u.Email).FirstOrDefault(),
             OwnerPhone = b.Users.Where(u => u.Role == Roles.Owner).OrderBy(u => u.CreatedAt).Select(u => u.Phone).FirstOrDefault(),
             UsersCount = b.Users.Count(u => u.Active),
-            IsPublished = b.IsPublished
+            PlanId = b.PlanId,
+            PlanName = _context.Plans.Where(p => p.PlanId == b.PlanId).Select(p => p.Name).FirstOrDefault() ?? "",
+            Workers = b.Users.Count(u => u.Active && u.IsWorker),
+            MaxWorkers = _context.Plans.Where(p => p.PlanId == b.PlanId).Select(p => p.MaxUsers).FirstOrDefault(),
+            Staff = b.Users.Count(u => u.Active && !u.IsWorker),
+            MaxStaff = _context.Plans.Where(p => p.PlanId == b.PlanId).Select(p => p.MaxStaff).FirstOrDefault(),
+            IsPublished = b.IsPublished,
+            ShowOnLanding = b.ShowOnLanding,
+            HasLogo = b.LogoUrl != null
         });
 
         // Correo al dueño con el resultado; nunca interrumpe la operación

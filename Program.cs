@@ -89,6 +89,7 @@ builder.Services.AddScoped<IBusinessScheduleService, BusinessScheduleService>();
 builder.Services.AddScoped<IPlanService, PlanService>();
 builder.Services.AddScoped<ISchedulesService, SchedulesService>();
 builder.Services.AddScoped<IUserServicesService, UserServicesService>();
+builder.Services.AddScoped<ICuposService, CuposService>();
 builder.Services.AddScoped<IPermissionService, PermissionService>();
 builder.Services.AddScoped<ICategoryService, CategoryService>();
 builder.Services.AddScoped<ITimeOffService, TimeOffService>();
@@ -108,6 +109,7 @@ builder.Services.AddScoped<IConfirmacionAsistencia, ConfirmacionAsistencia>();
 builder.Services.AddScoped<IUserPhotoService, UserPhotoService>();
 builder.Services.AddScoped<IBusinessImageService, BusinessImageService>();
 builder.Services.AddScoped<IPlatformService, PlatformService>();
+builder.Services.AddScoped<ISitioService, SitioService>();
 builder.Services.AddScoped<IPasswordResetService, PasswordResetService>();
 // Archivos subidos: disco local por ahora. Al desplegar, registrar aquí la implementación
 // de almacenamiento de objetos (S3/R2/Azure Blob) según "Almacen:Tipo".
@@ -268,8 +270,14 @@ app.UseStaticFiles(new StaticFileOptions
 {
     FileProvider = new Microsoft.Extensions.FileProviders.PhysicalFileProvider(carpetaArchivos),
     RequestPath = "/archivos",
-    // El navegador no adivina el tipo: una imagen nunca se interpreta como HTML o script
-    OnPrepareResponse = ctx => ctx.Context.Response.Headers.XContentTypeOptions = "nosniff"
+    OnPrepareResponse = ctx =>
+    {
+        // El navegador no adivina el tipo: una imagen nunca se interpreta como HTML o script
+        ctx.Context.Response.Headers.XContentTypeOptions = "nosniff";
+        // Cada imagen nueva se guarda con otro nombre (marca de tiempo), así que un archivo nunca
+        // cambia: el navegador lo guarda un año y no lo vuelve a pedir
+        ctx.Context.Response.Headers.CacheControl = "public, max-age=31536000, immutable";
+    }
 });
 app.UseAuthentication();
 app.UseRateLimiter();
