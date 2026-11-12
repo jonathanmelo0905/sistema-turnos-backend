@@ -39,6 +39,13 @@ namespace AgendaApp.Controllers
                 ? PermissionCodes.Catalog.Keys.ToList()
                 : (await _permissionService.GetGrantedCodesAsync(user.UserId)).ToList();
 
+            // Plan de la empresa (etiqueta en el menú lateral); el operador vive en la empresa interna, sin plan
+            var plan = user.Business.Status == BusinessStatus.Internal ? null
+                : await _context.Plans.AsNoTracking()
+                    .Where(p => p.PlanId == user.Business.PlanId)
+                    .Select(p => new { p.PlanId, p.Name })
+                    .FirstOrDefaultAsync();
+
             return Ok(new MeDto
             {
                 UserId = user.UserId,
@@ -50,6 +57,8 @@ namespace AgendaApp.Controllers
                 Role = user.Role,
                 Permissions = permissions,
                 PausedFrom = user.Business.PausedFrom,
+                PlanId = plan?.PlanId,
+                PlanName = plan?.Name,
                 SupportWhatsApp = user.Business.PausedFrom == null ? null
                     : await _context.SiteSettings.AsNoTracking().Select(s => s.WhatsApp).FirstOrDefaultAsync()
             });

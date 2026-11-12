@@ -15,5 +15,8 @@ namespace AgendaApp.Dtos
         public DateTime? PausedFrom { get; set; }
         // WhatsApp de la plataforma (SiteSettings) para que el dueño escriba a soporte desde el aviso
         public string? SupportWhatsApp { get; set; }
+        // Plan contratado por la empresa (null para el operador de la plataforma)
+        public int? PlanId { get; set; }
+        public string? PlanName { get; set; }
     }
 }
