@@ -77,6 +77,9 @@ namespace AgendaApp.Context
 
         public ICollection<AppointmentHistory> History { get; set; } = new List<AppointmentHistory>();
 
+        // Cobros del turno (Contabilidad; se anulan, no se borran)
+        public ICollection<AppointmentPayment> Payments { get; set; } = new List<AppointmentPayment>();
+
         // 🔗 Relaciones
         [ForeignKey("BusinessId")]
         public Business Business { get; set; } = null!;

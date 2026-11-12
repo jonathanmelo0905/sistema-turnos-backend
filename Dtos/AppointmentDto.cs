@@ -37,6 +37,8 @@ namespace AgendaApp.Dtos
         public DateTime? Reminder2hSentAt { get; set; }
         // El cliente confirmó su asistencia desde el recordatorio (insignia "Confirmó")
         public DateTime? ClientConfirmedAt { get; set; }
+        // Contabilidad: lo cobrado (sin propinas ni cobros anulados)
+        public decimal PaidAmount { get; set; }
 
         // true: quien consulta no puede ver el contacto (ClientPhone/ClientEmail vienen enmascarados).
         // Lo decide ContactoClienteFilter con los dos campos internos de abajo.

@@ -1,0 +1,493 @@
+using System.ComponentModel.DataAnnotations;
+
+namespace AgendaApp.Dtos
+{
+    // ─────────────────────────────────────────────── Contabilidad (docs/CONTABILIDAD.md)
+
+    public class AnularDto
+    {
+        [Required(ErrorMessage = "Escribe el motivo."), StringLength(300, MinimumLength = 5, ErrorMessage = "El motivo debe tener entre 5 y 300 caracteres.")]
+        public string Reason { get; set; } = null!;
+    }
+
+    public class AjustesContablesDto
+    {
+        [MaxLength(40, ErrorMessage = "El NIT admite hasta 40 caracteres.")]
+        public string? TaxId { get; set; }
+        public bool TipsPaidInClosure { get; set; } = true;
+    }
+
+    public class EmpresaDocDto
+    {
+        public string Name { get; set; } = "";
+        public string? LogoUrl { get; set; }
+        public string? TaxId { get; set; }
+        public string? Address { get; set; }
+        public string? Phone { get; set; }
+        public string? Email { get; set; }
+    }
+
+    // ── Cobros del turno
+
+    public class CobroItemDto
+    {
+        [Range(0, 100_000_000, ErrorMessage = "El monto no es válido.")]
+        public decimal Amount { get; set; }
+        [Range(0, 100_000_000, ErrorMessage = "La propina no es válida.")]
+        public decimal Tip { get; set; }
+        [Required(ErrorMessage = "Elige el medio de pago.")]
+        public string Method { get; set; } = null!;
+        [MaxLength(80)] public string? Reference { get; set; }
+    }
+
+    public class CobroCrearDto
+    {
+        [Required, MinLength(1, ErrorMessage = "Agrega al menos un medio de pago."), MaxLength(4, ErrorMessage = "Máximo 4 medios de pago por cobro.")]
+        public List<CobroItemDto> Items { get; set; } = new();
+    }
+
+    public class CobroDto
+    {
+        public Guid PaymentId { get; set; }
+        public Guid AppointmentId { get; set; }
+        public decimal Amount { get; set; }
+        public decimal Tip { get; set; }
+        public string Method { get; set; } = "";
+        public string? Reference { get; set; }
+        public DateTime PaidOn { get; set; }
+        public DateTime CreatedAt { get; set; }
+        public string? RecordedByName { get; set; }
+        public DateTime? VoidedAt { get; set; }
+        public string? VoidReason { get; set; }
+        // Datos del turno (para la caja)
+        public string? ClientName { get; set; }
+        public string? ServiceName { get; set; }
+        public string? WorkerName { get; set; }
+    }
+
+    public class CobrosTurnoDto
+    {
+        public decimal Price { get; set; }
+        public decimal Paid { get; set; }
+        public decimal Tips { get; set; }
+        public decimal Pending { get; set; }
+        public string? ClosedIn { get; set; }
+        public bool CanCharge { get; set; }
+        public bool CanVoid { get; set; }
+        public List<CobroDto> Payments { get; set; } = new();
+    }
+
+    // ── Gastos
+
+    public class CategoriaGastoDto
+    {
+        public Guid CategoryId { get; set; }
+        public string Name { get; set; } = "";
+        public string Icon { get; set; } = "";
+        public bool Active { get; set; }
+    }
+
+    public class CategoriaGastoGuardarDto
+    {
+        [Required(ErrorMessage = "Escribe el nombre."), StringLength(60, MinimumLength = 2, ErrorMessage = "El nombre debe tener entre 2 y 60 caracteres.")]
+        public string Name { get; set; } = null!;
+        [MaxLength(40)] public string? Icon { get; set; }
+        public bool Active { get; set; } = true;
+    }
+
+    public class GastoGuardarDto
+    {
+        [Required(ErrorMessage = "Elige la fecha.")] public DateTime Date { get; set; }
+        [Required(ErrorMessage = "Elige la categoría.")] public Guid CategoryId { get; set; }
+        [Required(ErrorMessage = "Escribe el concepto."), StringLength(150, MinimumLength = 2, ErrorMessage = "El concepto debe tener entre 2 y 150 caracteres.")]
+        public string Concept { get; set; } = null!;
+        [MaxLength(120)] public string? Supplier { get; set; }
+        [Range(1, 1_000_000_000, ErrorMessage = "El monto debe ser mayor a cero.")]
+        public decimal Amount { get; set; }
+        [Required(ErrorMessage = "Elige el medio de pago.")] public string Method { get; set; } = null!;
+        [MaxLength(80)] public string? Reference { get; set; }
+        [MaxLength(300)] public string? Note { get; set; }
+    }
+
+    public class GastoDto
+    {
+        public Guid ExpenseId { get; set; }
+        public DateTime Date { get; set; }
+        public Guid CategoryId { get; set; }
+        public string CategoryName { get; set; } = "";
+        public string CategoryIcon { get; set; } = "";
+        public string Concept { get; set; } = "";
+        public string? Supplier { get; set; }
+        public decimal Amount { get; set; }
+        public string Method { get; set; } = "";
+        public string? Reference { get; set; }
+        public string? Note { get; set; }
+        public string? RecordedByName { get; set; }
+        public DateTime CreatedAt { get; set; }
+        public DateTime? VoidedAt { get; set; }
+        public string? VoidReason { get; set; }
+        public string? ClosedIn { get; set; }
+        [System.Text.Json.Serialization.JsonIgnore] public int? ClosedNumber { get; set; }
+    }
+
+    // ── Caja
+
+    public class CajaMetodoDto
+    {
+        public string Method { get; set; } = "";
+        public int Count { get; set; }
+        public decimal Amount { get; set; }
+        public decimal Tips { get; set; }
+    }
+
+    public class CajaDiaDto
+    {
+        public DateTime Date { get; set; }
+        public bool Closed { get; set; }
+        public string? ClosedIn { get; set; }
+        public decimal OpeningBase { get; set; }
+        public bool OpeningSuggested { get; set; }
+        public decimal CashIn { get; set; }
+        public decimal CashOut { get; set; }
+        public decimal Expected { get; set; }
+        public decimal? Counted { get; set; }
+        public decimal? Difference { get; set; }
+        public string? Note { get; set; }
+        public string? ClosedByName { get; set; }
+        public DateTime? ClosedAt { get; set; }
+        public decimal TotalCollected { get; set; }
+        public decimal TotalTips { get; set; }
+        public int UnpaidCompleted { get; set; }
+        public List<CajaMetodoDto> ByMethod { get; set; } = new();
+        public List<CobroDto> Payments { get; set; } = new();
+        public List<GastoDto> CashExpenses { get; set; } = new();
+        public List<AnticipoDto> CashAdvances { get; set; } = new();
+    }
+
+    public class CajaCerrarDto
+    {
+        [Range(0, 1_000_000_000)] public decimal OpeningBase { get; set; }
+        [Range(0, 1_000_000_000)] public decimal Counted { get; set; }
+        [MaxLength(300)] public string? Note { get; set; }
+    }
+
+    public class CajaResumenDto
+    {
+        public DateTime Date { get; set; }
+        public decimal Expected { get; set; }
+        public decimal Counted { get; set; }
+        public decimal Difference { get; set; }
+        public string? ClosedByName { get; set; }
+    }
+
+    // ── Pago al equipo
+
+    public class TramoDto
+    {
+        public decimal? UpTo { get; set; }
+        public decimal Pct { get; set; }
+    }
+
+    public class TarifaServicioDto
+    {
+        public Guid ServiceId { get; set; }
+        public string? ServiceName { get; set; }
+        public decimal? Pct { get; set; }
+        public decimal? Fixed { get; set; }
+    }
+
+    public class EsquemaPagoDto
+    {
+        [Range(0, 1_000_000_000, ErrorMessage = "La base no es válida.")] public decimal BaseMonthly { get; set; }
+        public string Scheme { get; set; } = "None";
+        [Range(0, 100, ErrorMessage = "La comisión va de 0 a 100 %.")] public decimal CommissionPct { get; set; }
+        [Range(0, 100_000_000)] public decimal FixedPerService { get; set; }
+        [Range(0, 10_000_000_000)] public decimal Threshold { get; set; }
+        [Range(0, 100, ErrorMessage = "El porcentaje va de 0 a 100 %.")] public decimal OverThresholdPct { get; set; }
+        public List<TramoDto> Tiers { get; set; } = new();
+        public List<TarifaServicioDto> ServiceRates { get; set; } = new();
+        [MaxLength(30)] public string? DocumentNumber { get; set; }
+        [MaxLength(120)] public string? PaymentAccount { get; set; }
+        public DateTime? UpdatedAt { get; set; }
+        public string? Summary { get; set; }
+    }
+
+    public class ServicioTarifaOpcionDto
+    {
+        public Guid ServiceId { get; set; }
+        public string Name { get; set; } = "";
+        public decimal Price { get; set; }
+        public string? CategoryName { get; set; }
+    }
+
+    public class PerfilPagoDto
+    {
+        public Guid UserId { get; set; }
+        public string Name { get; set; } = "";
+        public bool Configured { get; set; }
+        public EsquemaPagoDto Profile { get; set; } = new();
+        public List<ServicioTarifaOpcionDto> Services { get; set; } = new();
+    }
+
+    public class TrabajadorPagoDto
+    {
+        public Guid UserId { get; set; }
+        public string Name { get; set; } = "";
+        public string? Username { get; set; }
+        public string? PhotoUrl { get; set; }
+        public string Role { get; set; } = "";
+        public bool IsWorker { get; set; }
+        public bool Active { get; set; }
+        public bool Configured { get; set; }
+        public string Scheme { get; set; } = "None";
+        public string Summary { get; set; } = "";
+        public int ServicesMonth { get; set; }
+        public decimal ProductionMonth { get; set; }
+        public decimal EstimatedMonth { get; set; }
+        public decimal PendingAdvances { get; set; }
+    }
+
+    public class SimularDto
+    {
+        public EsquemaPagoDto? Profile { get; set; }
+        public DateTime? From { get; set; }
+        public DateTime? To { get; set; }
+    }
+
+    public class AnticipoCrearDto
+    {
+        [Required(ErrorMessage = "Elige la fecha.")] public DateTime Date { get; set; }
+        [Range(1, 1_000_000_000, ErrorMessage = "El monto debe ser mayor a cero.")] public decimal Amount { get; set; }
+        [Required(ErrorMessage = "Elige el medio de pago.")] public string Method { get; set; } = null!;
+        [MaxLength(300)] public string? Note { get; set; }
+    }
+
+    public class AnticipoDto
+    {
+        public Guid AdvanceId { get; set; }
+        public Guid UserId { get; set; }
+        public string? WorkerName { get; set; }
+        public DateTime Date { get; set; }
+        public decimal Amount { get; set; }
+        public string Method { get; set; } = "";
+        public string? Note { get; set; }
+        public DateTime? VoidedAt { get; set; }
+        public string? VoidReason { get; set; }
+        public string? DeductedIn { get; set; }
+        [System.Text.Json.Serialization.JsonIgnore] public int? DeductedNumber { get; set; }
+    }
+
+    // ── Liquidación (vista previa, cierre y comprobante)
+
+    public class AjusteDto
+    {
+        public Guid UserId { get; set; }
+        // Bono | Descuento
+        [Required] public string Type { get; set; } = "Bono";
+        [Range(1, 1_000_000_000, ErrorMessage = "El ajuste debe ser mayor a cero.")] public decimal Amount { get; set; }
+        [Required(ErrorMessage = "Escribe el motivo del ajuste."), StringLength(150, MinimumLength = 3, ErrorMessage = "El motivo del ajuste debe tener entre 3 y 150 caracteres.")]
+        public string Reason { get; set; } = null!;
+    }
+
+    public class LineaLiquidacionDto
+    {
+        public Guid AppointmentId { get; set; }
+        public DateTime Date { get; set; }
+        public string ClientName { get; set; } = "";
+        public string ServiceName { get; set; } = "";
+        public decimal Price { get; set; }
+        public decimal Commission { get; set; }
+        public string RateText { get; set; } = "";
+        public decimal Tip { get; set; }
+    }
+
+    public class TramoLiquidacionDto
+    {
+        public decimal From { get; set; }
+        public decimal? To { get; set; }
+        public decimal Pct { get; set; }
+        public decimal Base { get; set; }
+        public decimal Value { get; set; }
+    }
+
+    public class LiquidacionDto
+    {
+        public Guid? ClosureWorkerId { get; set; }
+        public string? Code { get; set; }
+        public Guid UserId { get; set; }
+        public string Name { get; set; } = "";
+        public string? PhotoUrl { get; set; }
+        public string? DocumentNumber { get; set; }
+        public string? PaymentAccount { get; set; }
+        public string Scheme { get; set; } = "None";
+        public string SchemeText { get; set; } = "";
+        public bool Configured { get; set; }
+        public decimal Factor { get; set; }
+        public int Services { get; set; }
+        public decimal Production { get; set; }
+        public decimal Base { get; set; }
+        public string BaseText { get; set; } = "";
+        public decimal Variable { get; set; }
+        public string VariableText { get; set; } = "";
+        public List<TramoLiquidacionDto> Tiers { get; set; } = new();
+        public decimal Tips { get; set; }
+        public bool TipsIncluded { get; set; }
+        public decimal Bonuses { get; set; }
+        public decimal Deductions { get; set; }
+        public decimal Advances { get; set; }
+        public decimal Cost { get; set; }
+        public decimal Total { get; set; }
+        public List<AjusteDto> Adjustments { get; set; } = new();
+        public List<AnticipoDto> AdvancesList { get; set; } = new();
+        public List<LineaLiquidacionDto> Lines { get; set; } = new();
+    }
+
+    public class CierrePedidoDto
+    {
+        [Required(ErrorMessage = "Elige desde cuándo.")] public DateTime From { get; set; }
+        [Required(ErrorMessage = "Elige hasta cuándo.")] public DateTime To { get; set; }
+        [MaxLength(80)] public string? Name { get; set; }
+        [MaxLength(500)] public string? Note { get; set; }
+        public List<AjusteDto> Adjustments { get; set; } = new();
+    }
+
+    public class ConceptoMontoDto
+    {
+        public string Key { get; set; } = "";
+        public string Name { get; set; } = "";
+        public string? Icon { get; set; }
+        public int Count { get; set; }
+        public decimal Amount { get; set; }
+        public decimal Share { get; set; }
+    }
+
+    public class TotalesCierreDto
+    {
+        public decimal Collected { get; set; }
+        public decimal Production { get; set; }
+        public decimal Tips { get; set; }
+        public decimal Expenses { get; set; }
+        public decimal Payroll { get; set; }
+        public decimal NetPay { get; set; }
+        public decimal Profit { get; set; }
+        public decimal Margin { get; set; }
+        public int Appointments { get; set; }
+        public int UnpaidAppointments { get; set; }
+        public decimal UnpaidAmount { get; set; }
+    }
+
+    public class DesgloseCierreDto
+    {
+        public List<ConceptoMontoDto> ByService { get; set; } = new();
+        public List<ConceptoMontoDto> ByCategory { get; set; } = new();
+        public List<ConceptoMontoDto> ByMethod { get; set; } = new();
+    }
+
+    public class CierreVistaDto
+    {
+        public DateTime From { get; set; }
+        public DateTime To { get; set; }
+        public decimal Factor { get; set; }
+        public string? Overlap { get; set; }
+        public int OpenAppointments { get; set; }
+        public List<string> Warnings { get; set; } = new();
+        public TotalesCierreDto Totals { get; set; } = new();
+        public DesgloseCierreDto Breakdown { get; set; } = new();
+        public List<LiquidacionDto> Workers { get; set; } = new();
+        public string NextCode { get; set; } = "";
+    }
+
+    public class CierreResumenDto
+    {
+        public Guid ClosureId { get; set; }
+        public string Code { get; set; } = "";
+        public string? Name { get; set; }
+        public DateTime From { get; set; }
+        public DateTime To { get; set; }
+        public decimal Collected { get; set; }
+        public decimal Expenses { get; set; }
+        public decimal Payroll { get; set; }
+        public decimal Profit { get; set; }
+        public int Workers { get; set; }
+        public string? CreatedByName { get; set; }
+        public DateTime CreatedAt { get; set; }
+        public DateTime? VoidedAt { get; set; }
+        public string? VoidReason { get; set; }
+        public string? VoidedByName { get; set; }
+    }
+
+    public class CierreDetalleDto : CierreResumenDto
+    {
+        public string? Note { get; set; }
+        public EmpresaDocDto Business { get; set; } = new();
+        public TotalesCierreDto Totals { get; set; } = new();
+        public DesgloseCierreDto Breakdown { get; set; } = new();
+        public List<LiquidacionDto> WorkerList { get; set; } = new();
+    }
+
+    public class AnularCierreDto
+    {
+        [Required(ErrorMessage = "Escribe el motivo."), StringLength(500, MinimumLength = 10, ErrorMessage = "Explica el motivo (entre 10 y 500 caracteres).")]
+        public string Reason { get; set; } = null!;
+        // Debe coincidir con el número del cierre (CIE-0003)
+        [Required(ErrorMessage = "Escribe el número del cierre para confirmar.")] public string Confirm { get; set; } = null!;
+    }
+
+    public class ComprobanteResumenDto
+    {
+        public Guid ClosureWorkerId { get; set; }
+        public Guid ClosureId { get; set; }
+        public string Code { get; set; } = "";
+        public string ClosureCode { get; set; } = "";
+        public string? ClosureName { get; set; }
+        public DateTime From { get; set; }
+        public DateTime To { get; set; }
+        public int Services { get; set; }
+        public decimal Production { get; set; }
+        public decimal Total { get; set; }
+        public DateTime CreatedAt { get; set; }
+        public DateTime? VoidedAt { get; set; }
+    }
+
+    public class ComprobanteDto
+    {
+        public EmpresaDocDto Business { get; set; } = new();
+        public CierreResumenDto Closure { get; set; } = new();
+        public LiquidacionDto Payslip { get; set; } = new();
+    }
+
+    // ── Resumen contable
+
+    public class MesContableDto
+    {
+        public string Month { get; set; } = "";   // yyyy-MM
+        public decimal Collected { get; set; }
+        public decimal Expenses { get; set; }
+        public decimal Production { get; set; }
+    }
+
+    public class PersonaContableDto
+    {
+        public Guid UserId { get; set; }
+        public string Name { get; set; } = "";
+        public string? PhotoUrl { get; set; }
+        public int Services { get; set; }
+        public decimal Production { get; set; }
+        public decimal Cost { get; set; }
+        public decimal Share { get; set; }
+    }
+
+    public class ResumenContableDto
+    {
+        public DateTime From { get; set; }
+        public DateTime To { get; set; }
+        public TotalesCierreDto Totals { get; set; } = new();
+        public TotalesCierreDto Previous { get; set; } = new();
+        public bool PayrollFromClosures { get; set; }
+        public DesgloseCierreDto Breakdown { get; set; } = new();
+        public List<PersonaContableDto> ByWorker { get; set; } = new();
+        public List<MesContableDto> ByMonth { get; set; } = new();
+        public int OpenAppointments { get; set; }
+        public List<string> ClosuresInRange { get; set; } = new();
+    }
+}

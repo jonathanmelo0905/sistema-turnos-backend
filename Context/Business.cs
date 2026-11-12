@@ -133,6 +133,12 @@ namespace AgendaApp.Context
         // si no, solo el dueño los cambia desde Equipo. Teléfono, correo y contraseña los cambia siempre cada uno.
         public bool TeamEditsPublicProfile { get; set; } = true;
 
+        // Contabilidad: NIT o documento que sale en los comprobantes y si las propinas se entregan en el cierre
+        // (true: se suman al pago del trabajador; false: ya se le entregaron al momento y solo se informan)
+        [MaxLength(40)]
+        public string? TaxId { get; set; }
+        public bool TipsPaidInClosure { get; set; } = true;
+
         // Propietario principal (quien registró la empresa): ningún otro Owner lo desactiva ni le quita el rol.
         public Guid? OwnerUserId { get; set; }
 

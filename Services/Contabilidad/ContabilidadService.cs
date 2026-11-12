@@ -1,0 +1,657 @@
+using System.Text.Json;
+using AgendaApp.Context;
+using AgendaApp.Dtos;
+using Microsoft.EntityFrameworkCore;
+
+namespace AgendaApp.Services.Contabilidad
+{
+    // Cobros de turnos, gastos, caja diaria, esquemas de pago y anticipos (docs/CONTABILIDAD.md)
+    public interface IContabilidadService
+    {
+        Task<AjustesContablesDto> AjustesAsync(Guid businessId);
+        Task GuardarAjustesAsync(Guid businessId, AjustesContablesDto dto);
+
+        Task<ServiceResult<CobrosTurnoDto>> CobrosTurnoAsync(Guid businessId, Guid appointmentId, Guid callerId, bool puedeGestionar);
+        Task<ServiceResult<CobrosTurnoDto>> CobrarAsync(Guid businessId, Guid appointmentId, Guid callerId, bool puedeGestionar, CobroCrearDto dto);
+        Task<ServiceResult<CobrosTurnoDto>> AnularCobroAsync(Guid businessId, Guid paymentId, Guid callerId, bool puedeGestionar, string motivo);
+
+        Task<List<CategoriaGastoDto>> CategoriasAsync(Guid businessId);
+        Task<ServiceResult<CategoriaGastoDto>> GuardarCategoriaAsync(Guid businessId, Guid? id, CategoriaGastoGuardarDto dto);
+        Task<List<GastoDto>> GastosAsync(Guid businessId, DateTime from, DateTime to);
+        Task<ServiceResult<GastoDto>> GuardarGastoAsync(Guid businessId, Guid? id, Guid byUserId, GastoGuardarDto dto);
+        Task<ServiceResult<GastoDto>> AnularGastoAsync(Guid businessId, Guid id, Guid byUserId, string motivo);
+
+        Task<CajaDiaDto> CajaAsync(Guid businessId, DateTime fecha);
+        Task<ServiceResult<CajaDiaDto>> CuadrarCajaAsync(Guid businessId, DateTime fecha, Guid byUserId, CajaCerrarDto dto);
+        Task<List<CajaResumenDto>> CuadresAsync(Guid businessId, DateTime from, DateTime to);
+
+        Task<List<TrabajadorPagoDto>> TrabajadoresAsync(Guid businessId);
+        Task<ServiceResult<PerfilPagoDto>> PerfilAsync(Guid businessId, Guid userId);
+        Task<ServiceResult<PerfilPagoDto>> GuardarPerfilAsync(Guid businessId, Guid userId, Guid byUserId, bool esDueno, EsquemaPagoDto dto);
+        Task<ServiceResult<LiquidacionDto>> SimularAsync(Guid businessId, Guid userId, SimularDto dto);
+        Task<List<AnticipoDto>> AnticiposAsync(Guid businessId, Guid? userId);
+        Task<ServiceResult<AnticipoDto>> CrearAnticipoAsync(Guid businessId, Guid userId, Guid byUserId, AnticipoCrearDto dto);
+        Task<ServiceResult<AnticipoDto>> AnularAnticipoAsync(Guid businessId, Guid id, string motivo);
+    }
+
+    public class ContabilidadService : IContabilidadService
+    {
+        private const string Efectivo = "Efectivo";
+        private readonly AgendaProDbContext _context;
+        private readonly IPeriodosCerrados _periodos;
+        private readonly ICierresService _cierres;
+
+        public ContabilidadService(AgendaProDbContext context, IPeriodosCerrados periodos, ICierresService cierres)
+        {
+            _context = context;
+            _periodos = periodos;
+            _cierres = cierres;
+        }
+
+        private static string? Metodo(string? m) =>
+            PaymentMethods.Todos.FirstOrDefault(x => string.Equals(x, m?.Trim(), StringComparison.OrdinalIgnoreCase));
+
+        private static string? Limpio(string? s) => string.IsNullOrWhiteSpace(s) ? null : s.Trim();
+
+        // ──────────────────────────────────────────── Ajustes
+
+        public async Task<AjustesContablesDto> AjustesAsync(Guid businessId) =>
+            await _context.Businesses.AsNoTracking().Where(b => b.BusinessId == businessId)
+                .Select(b => new AjustesContablesDto { TaxId = b.TaxId, TipsPaidInClosure = b.TipsPaidInClosure }).FirstAsync();
+
+        public async Task GuardarAjustesAsync(Guid businessId, AjustesContablesDto dto)
+        {
+            var b = await _context.Businesses.FirstAsync(x => x.BusinessId == businessId);
+            b.TaxId = Limpio(dto.TaxId);
+            b.TipsPaidInClosure = dto.TipsPaidInClosure;
+            await _context.SaveChangesAsync();
+        }
+
+        // ──────────────────────────────────────────── Cobros
+
+        private async Task<bool> PuedeCobrarAsync(Appointment a, Guid callerId, bool puedeGestionar) =>
+            puedeGestionar || a.UserId == callerId || await _context.Users.AnyAsync(u => u.UserId == callerId &&
+                (u.Role == Roles.Owner || u.UserPermissions.Any(p => p.Permission.Code == PermissionCodes.CollaboratorsManage)));
+
+        public async Task<ServiceResult<CobrosTurnoDto>> CobrosTurnoAsync(Guid businessId, Guid appointmentId, Guid callerId, bool puedeGestionar)
+        {
+            var a = await _context.Appointments.AsNoTracking().Include(x => x.Service)
+                .FirstOrDefaultAsync(x => x.AppointmentId == appointmentId && x.BusinessId == businessId);
+            if (a == null) return ServiceResult<CobrosTurnoDto>.NotFound("Turno no encontrado.");
+
+            var pagos = await _context.AppointmentPayments.AsNoTracking()
+                .Where(p => p.AppointmentId == appointmentId)
+                .OrderBy(p => p.CreatedAt)
+                .Select(p => new CobroDto
+                {
+                    PaymentId = p.PaymentId, AppointmentId = p.AppointmentId, Amount = p.Amount, Tip = p.Tip, Method = p.Method,
+                    Reference = p.Reference, PaidOn = p.PaidOn, CreatedAt = p.CreatedAt, VoidedAt = p.VoidedAt, VoidReason = p.VoidReason,
+                    RecordedByName = _context.Users.Where(u => u.UserId == p.RecordedByUserId).Select(u => u.Name).FirstOrDefault()
+                })
+                .ToListAsync();
+
+            var cierre = await _periodos.CierreEnAsync(businessId, a.DateTimeStart);
+            var precio = a.Price ?? a.Service.Price;
+            var pagado = pagos.Where(p => p.VoidedAt == null).Sum(p => p.Amount);
+            var abierto = cierre == null && await _periodos.CierreEnAsync(businessId, FechaColombia.Hoy) == null;
+            return ServiceResult<CobrosTurnoDto>.Ok(new CobrosTurnoDto
+            {
+                Price = precio,
+                Paid = pagado,
+                Tips = pagos.Where(p => p.VoidedAt == null).Sum(p => p.Tip),
+                Pending = Math.Max(0, precio - pagado),
+                ClosedIn = cierre?.Code,
+                CanCharge = abierto && a.Status is AppointmentStatus.Completed or AppointmentStatus.InProgress
+                            && await PuedeCobrarAsync(a, callerId, puedeGestionar),
+                CanVoid = abierto && puedeGestionar,
+                Payments = pagos
+            });
+        }
+
+        public async Task<ServiceResult<CobrosTurnoDto>> CobrarAsync(Guid businessId, Guid appointmentId, Guid callerId, bool puedeGestionar, CobroCrearDto dto)
+        {
+            var a = await _context.Appointments.Include(x => x.Service)
+                .FirstOrDefaultAsync(x => x.AppointmentId == appointmentId && x.BusinessId == businessId);
+            if (a == null) return ServiceResult<CobrosTurnoDto>.NotFound("Turno no encontrado.");
+            if (!await PuedeCobrarAsync(a, callerId, puedeGestionar))
+                return ServiceResult<CobrosTurnoDto>.Unauthorized("Solo quien atiende el turno o quien gestiona la contabilidad registra su cobro.");
+            if (a.Status is not (AppointmentStatus.Completed or AppointmentStatus.InProgress))
+                return ServiceResult<CobrosTurnoDto>.BadRequest("Solo se cobran turnos en atención o finalizados.");
+
+            var bloqueo = await _periodos.BloqueoAsync(businessId, a.DateTimeStart)
+                          ?? await _periodos.BloqueoAsync(businessId, FechaColombia.Hoy, "Hoy");
+            if (bloqueo != null) return ServiceResult<CobrosTurnoDto>.Conflict(bloqueo);
+
+            if (dto.Items.Count == 0) return ServiceResult<CobrosTurnoDto>.BadRequest("Agrega al menos un medio de pago.");
+            foreach (var i in dto.Items)
+            {
+                if (Metodo(i.Method) == null) return ServiceResult<CobrosTurnoDto>.BadRequest("Medio de pago no válido.");
+                if (i.Amount < 0 || i.Tip < 0 || i.Amount + i.Tip <= 0) return ServiceResult<CobrosTurnoDto>.BadRequest("Cada medio de pago debe tener un monto mayor a cero.");
+            }
+
+            var precio = a.Price ?? a.Service.Price;
+            var pagado = await _context.AppointmentPayments.Where(p => p.AppointmentId == appointmentId && p.VoidedAt == null)
+                .SumAsync(p => (decimal?)p.Amount) ?? 0;
+            var nuevo = dto.Items.Sum(i => i.Amount);
+            if (pagado + nuevo > precio)
+                return ServiceResult<CobrosTurnoDto>.BadRequest(
+                    $"El cobro supera el precio del turno ({CalculoPago.Pesos(precio)}; ya cobrado {CalculoPago.Pesos(pagado)}). Si el cliente dejó más, regístralo como propina.");
+
+            var hoy = FechaColombia.Hoy;
+            foreach (var i in dto.Items)
+                _context.AppointmentPayments.Add(new AppointmentPayment
+                {
+                    PaymentId = Guid.NewGuid(), BusinessId = businessId, AppointmentId = appointmentId,
+                    Amount = Math.Round(i.Amount, 0), Tip = Math.Round(i.Tip, 0), Method = Metodo(i.Method)!,
+                    Reference = Limpio(i.Reference), PaidOn = hoy, RecordedByUserId = callerId, CreatedAt = DateTime.UtcNow
+                });
+            await _context.SaveChangesAsync();
+            return await CobrosTurnoAsync(businessId, appointmentId, callerId, puedeGestionar);
+        }
+
+        public async Task<ServiceResult<CobrosTurnoDto>> AnularCobroAsync(Guid businessId, Guid paymentId, Guid callerId, bool puedeGestionar, string motivo)
+        {
+            var p = await _context.AppointmentPayments.Include(x => x.Appointment)
+                .FirstOrDefaultAsync(x => x.PaymentId == paymentId && x.BusinessId == businessId);
+            if (p == null) return ServiceResult<CobrosTurnoDto>.NotFound("Cobro no encontrado.");
+            if (p.VoidedAt != null) return ServiceResult<CobrosTurnoDto>.Conflict("Ese cobro ya estaba anulado.");
+            // Quien lo registró puede corregirlo el mismo día; después, solo quien gestiona la contabilidad
+            if (!puedeGestionar && !(p.RecordedByUserId == callerId && p.PaidOn == FechaColombia.Hoy))
+                return ServiceResult<CobrosTurnoDto>.Unauthorized("Solo quien gestiona la contabilidad anula cobros de otros días o de otras personas.");
+            var bloqueo = await _periodos.BloqueoAsync(businessId, p.PaidOn, "Ese cobro")
+                          ?? await _periodos.BloqueoAsync(businessId, p.Appointment.DateTimeStart);
+            if (bloqueo != null) return ServiceResult<CobrosTurnoDto>.Conflict(bloqueo);
+            if (await _context.CashDays.AnyAsync(c => c.BusinessId == businessId && c.Date == p.PaidOn) && p.Method == Efectivo)
+                return ServiceResult<CobrosTurnoDto>.Conflict("La caja de ese día ya se cuadró: un cobro en efectivo de ese día ya no se anula.");
+
+            p.VoidedAt = DateTime.UtcNow;
+            p.VoidReason = motivo.Trim();
+            p.VoidedByUserId = callerId;
+            await _context.SaveChangesAsync();
+            return await CobrosTurnoAsync(businessId, p.AppointmentId, callerId, puedeGestionar);
+        }
+
+        // ──────────────────────────────────────────── Gastos
+
+        public async Task<List<CategoriaGastoDto>> CategoriasAsync(Guid businessId)
+        {
+            if (!await _context.ExpenseCategories.AnyAsync(c => c.BusinessId == businessId))
+            {
+                var orden = 0;
+                foreach (var (nombre, icono) in ExpenseCategoriesSeed.Iniciales)
+                    _context.ExpenseCategories.Add(new ExpenseCategory
+                    {
+                        CategoryId = Guid.NewGuid(), BusinessId = businessId, Name = nombre, Icon = icono, Order = orden++
+                    });
+                await _context.SaveChangesAsync();
+            }
+            return await _context.ExpenseCategories.AsNoTracking().Where(c => c.BusinessId == businessId)
+                .OrderBy(c => c.Order).ThenBy(c => c.Name)
+                .Select(c => new CategoriaGastoDto { CategoryId = c.CategoryId, Name = c.Name, Icon = c.Icon, Active = c.Active })
+                .ToListAsync();
+        }
+
+        public async Task<ServiceResult<CategoriaGastoDto>> GuardarCategoriaAsync(Guid businessId, Guid? id, CategoriaGastoGuardarDto dto)
+        {
+            var nombre = dto.Name.Trim();
+            if (await _context.ExpenseCategories.AnyAsync(c => c.BusinessId == businessId && c.Name == nombre && c.CategoryId != id))
+                return ServiceResult<CategoriaGastoDto>.Conflict("Ya existe una categoría con ese nombre.");
+            ExpenseCategory? c;
+            if (id == null)
+            {
+                c = new ExpenseCategory
+                {
+                    CategoryId = Guid.NewGuid(), BusinessId = businessId,
+                    Order = (await _context.ExpenseCategories.Where(x => x.BusinessId == businessId).MaxAsync(x => (int?)x.Order) ?? 0) + 1
+                };
+                _context.ExpenseCategories.Add(c);
+            }
+            else
+            {
+                c = await _context.ExpenseCategories.FirstOrDefaultAsync(x => x.CategoryId == id && x.BusinessId == businessId);
+                if (c == null) return ServiceResult<CategoriaGastoDto>.NotFound("Categoría no encontrada.");
+            }
+            c.Name = nombre;
+            c.Icon = Limpio(dto.Icon) ?? "receipt_long";
+            c.Active = dto.Active;
+            await _context.SaveChangesAsync();
+            return ServiceResult<CategoriaGastoDto>.Ok(new CategoriaGastoDto { CategoryId = c.CategoryId, Name = c.Name, Icon = c.Icon, Active = c.Active });
+        }
+
+        private IQueryable<GastoDto> ProyectarGastos(IQueryable<Expense> q) => q.Select(e => new GastoDto
+        {
+            ExpenseId = e.ExpenseId, Date = e.Date, CategoryId = e.CategoryId, CategoryName = e.Category.Name, CategoryIcon = e.Category.Icon,
+            Concept = e.Concept, Supplier = e.Supplier, Amount = e.Amount, Method = e.Method, Reference = e.Reference, Note = e.Note,
+            CreatedAt = e.CreatedAt, VoidedAt = e.VoidedAt, VoidReason = e.VoidReason,
+            RecordedByName = _context.Users.Where(u => u.UserId == e.RecordedByUserId).Select(u => u.Name).FirstOrDefault(),
+            ClosedNumber = _context.PayClosures.Where(c => c.BusinessId == e.BusinessId && c.VoidedAt == null && c.From <= e.Date && c.To >= e.Date)
+                .Select(c => (int?)c.Number).FirstOrDefault()
+        });
+
+        public async Task<List<GastoDto>> GastosAsync(Guid businessId, DateTime from, DateTime to)
+        {
+            var desde = from.Date; var hasta = to.Date;
+            var lista = await ProyectarGastos(_context.Expenses.AsNoTracking()
+                    .Where(e => e.BusinessId == businessId && e.Date >= desde && e.Date <= hasta)
+                    .OrderByDescending(e => e.Date).ThenByDescending(e => e.CreatedAt))
+                .ToListAsync();
+            foreach (var g in lista) g.ClosedIn = Codigo(g.ClosedNumber);
+            return lista;
+        }
+
+        private static string? Codigo(int? n) => n == null ? null : $"CIE-{n:0000}";
+
+        private async Task<GastoDto> GastoAsync(Guid id)
+        {
+            var g = await ProyectarGastos(_context.Expenses.AsNoTracking().Where(e => e.ExpenseId == id)).FirstAsync();
+            g.ClosedIn = Codigo(g.ClosedNumber);
+            return g;
+        }
+
+        public async Task<ServiceResult<GastoDto>> GuardarGastoAsync(Guid businessId, Guid? id, Guid byUserId, GastoGuardarDto dto)
+        {
+            var fecha = dto.Date.Date;
+            if (fecha > FechaColombia.Hoy) return ServiceResult<GastoDto>.BadRequest("La fecha del gasto no puede ser futura.");
+            var metodo = Metodo(dto.Method);
+            if (metodo == null) return ServiceResult<GastoDto>.BadRequest("Medio de pago no válido.");
+            if (!await _context.ExpenseCategories.AnyAsync(c => c.CategoryId == dto.CategoryId && c.BusinessId == businessId && c.Active))
+                return ServiceResult<GastoDto>.BadRequest("Elige una categoría activa.");
+            var bloqueo = await _periodos.BloqueoAsync(businessId, fecha, "Ese gasto");
+            if (bloqueo != null) return ServiceResult<GastoDto>.Conflict(bloqueo);
+
+            Expense? e;
+            if (id == null)
+            {
+                e = new Expense { ExpenseId = Guid.NewGuid(), BusinessId = businessId, RecordedByUserId = byUserId, CreatedAt = DateTime.UtcNow };
+                _context.Expenses.Add(e);
+            }
+            else
+            {
+                e = await _context.Expenses.FirstOrDefaultAsync(x => x.ExpenseId == id && x.BusinessId == businessId);
+                if (e == null) return ServiceResult<GastoDto>.NotFound("Gasto no encontrado.");
+                if (e.VoidedAt != null) return ServiceResult<GastoDto>.Conflict("Ese gasto está anulado: no se edita.");
+                var bloqueoAnterior = await _periodos.BloqueoAsync(businessId, e.Date, "Ese gasto");
+                if (bloqueoAnterior != null) return ServiceResult<GastoDto>.Conflict(bloqueoAnterior);
+                e.UpdatedAt = DateTime.UtcNow;
+            }
+            if (await CajaCuadradaAsync(businessId, fecha, metodo) || (id != null && await CajaCuadradaAsync(businessId, e.Date, e.Method)))
+                return ServiceResult<GastoDto>.Conflict("La caja de ese día ya se cuadró: los gastos en efectivo de ese día ya no cambian.");
+
+            e.Date = fecha;
+            e.CategoryId = dto.CategoryId;
+            e.Concept = dto.Concept.Trim();
+            e.Supplier = Limpio(dto.Supplier);
+            e.Amount = Math.Round(dto.Amount, 0);
+            e.Method = metodo;
+            e.Reference = Limpio(dto.Reference);
+            e.Note = Limpio(dto.Note);
+            await _context.SaveChangesAsync();
+            return ServiceResult<GastoDto>.Ok(await GastoAsync(e.ExpenseId));
+        }
+
+        private Task<bool> CajaCuadradaAsync(Guid businessId, DateTime fecha, string metodo) =>
+            metodo == Efectivo
+                ? _context.CashDays.AnyAsync(c => c.BusinessId == businessId && c.Date == fecha.Date)
+                : Task.FromResult(false);
+
+        public async Task<ServiceResult<GastoDto>> AnularGastoAsync(Guid businessId, Guid id, Guid byUserId, string motivo)
+        {
+            var e = await _context.Expenses.FirstOrDefaultAsync(x => x.ExpenseId == id && x.BusinessId == businessId);
+            if (e == null) return ServiceResult<GastoDto>.NotFound("Gasto no encontrado.");
+            if (e.VoidedAt != null) return ServiceResult<GastoDto>.Conflict("Ese gasto ya estaba anulado.");
+            var bloqueo = await _periodos.BloqueoAsync(businessId, e.Date, "Ese gasto");
+            if (bloqueo != null) return ServiceResult<GastoDto>.Conflict(bloqueo);
+            if (await CajaCuadradaAsync(businessId, e.Date, e.Method))
+                return ServiceResult<GastoDto>.Conflict("La caja de ese día ya se cuadró: los gastos en efectivo de ese día ya no cambian.");
+            e.VoidedAt = DateTime.UtcNow;
+            e.VoidReason = motivo.Trim();
+            e.VoidedByUserId = byUserId;
+            await _context.SaveChangesAsync();
+            return ServiceResult<GastoDto>.Ok(await GastoAsync(id));
+        }
+
+        // ──────────────────────────────────────────── Caja
+
+        public async Task<CajaDiaDto> CajaAsync(Guid businessId, DateTime fecha)
+        {
+            var dia = fecha.Date;
+            var pagos = await _context.AppointmentPayments.AsNoTracking()
+                .Where(p => p.BusinessId == businessId && p.PaidOn == dia)
+                .OrderBy(p => p.CreatedAt)
+                .Select(p => new CobroDto
+                {
+                    PaymentId = p.PaymentId, AppointmentId = p.AppointmentId, Amount = p.Amount, Tip = p.Tip, Method = p.Method,
+                    Reference = p.Reference, PaidOn = p.PaidOn, CreatedAt = p.CreatedAt, VoidedAt = p.VoidedAt, VoidReason = p.VoidReason,
+                    RecordedByName = _context.Users.Where(u => u.UserId == p.RecordedByUserId).Select(u => u.Name).FirstOrDefault(),
+                    ClientName = p.Appointment.Client.Name, ServiceName = p.Appointment.Service.Name, WorkerName = p.Appointment.User.Name
+                })
+                .ToListAsync();
+            var gastos = (await GastosAsync(businessId, dia, dia)).Where(g => g.Method == Efectivo && g.VoidedAt == null).ToList();
+            var anticipos = (await AnticiposAsync(businessId, null)).Where(a => a.Date == dia && a.Method == Efectivo && a.VoidedAt == null).ToList();
+
+            var vigentes = pagos.Where(p => p.VoidedAt == null).ToList();
+            var entra = vigentes.Where(p => p.Method == Efectivo).Sum(p => p.Amount + p.Tip);
+            var sale = gastos.Sum(g => g.Amount) + anticipos.Sum(a => a.Amount);
+
+            var hasta = dia.AddDays(1);
+            var sinCobro = await _context.Appointments.CountAsync(a => a.BusinessId == businessId && a.Status == AppointmentStatus.Completed
+                && a.DateTimeStart >= dia && a.DateTimeStart < hasta && !a.Payments.Any(p => p.VoidedAt == null));
+
+            var cuadre = await _context.CashDays.AsNoTracking().FirstOrDefaultAsync(c => c.BusinessId == businessId && c.Date == dia);
+            var cierre = await _periodos.CierreEnAsync(businessId, dia);
+            var dto = new CajaDiaDto
+            {
+                Date = dia,
+                Closed = cuadre != null,
+                ClosedIn = cierre?.Code,
+                CashIn = entra,
+                CashOut = sale,
+                TotalCollected = vigentes.Sum(p => p.Amount),
+                TotalTips = vigentes.Sum(p => p.Tip),
+                UnpaidCompleted = sinCobro,
+                ByMethod = vigentes.GroupBy(p => p.Method)
+                    .Select(g => new CajaMetodoDto { Method = g.Key, Count = g.Count(), Amount = g.Sum(x => x.Amount), Tips = g.Sum(x => x.Tip) })
+                    .OrderByDescending(x => x.Amount + x.Tips).ToList(),
+                Payments = pagos,
+                CashExpenses = gastos,
+                CashAdvances = anticipos
+            };
+
+            if (cuadre != null)
+            {
+                dto.OpeningBase = cuadre.OpeningBase;
+                dto.CashIn = cuadre.CashIn;
+                dto.CashOut = cuadre.CashOut;
+                dto.Expected = cuadre.Expected;
+                dto.Counted = cuadre.Counted;
+                dto.Difference = cuadre.Difference;
+                dto.Note = cuadre.Note;
+                dto.ClosedAt = cuadre.ClosedAt;
+                dto.ClosedByName = await _context.Users.Where(u => u.UserId == cuadre.ClosedByUserId).Select(u => u.Name).FirstOrDefaultAsync();
+            }
+            else
+            {
+                // Se sugiere como base lo que quedó contado en el último cuadre
+                var anterior = await _context.CashDays.AsNoTracking()
+                    .Where(c => c.BusinessId == businessId && c.Date < dia).OrderByDescending(c => c.Date)
+                    .Select(c => (decimal?)c.Counted).FirstOrDefaultAsync();
+                dto.OpeningBase = anterior ?? 0;
+                dto.OpeningSuggested = anterior != null;
+                dto.Expected = dto.OpeningBase + entra - sale;
+            }
+            return dto;
+        }
+
+        public async Task<ServiceResult<CajaDiaDto>> CuadrarCajaAsync(Guid businessId, DateTime fecha, Guid byUserId, CajaCerrarDto dto)
+        {
+            var dia = fecha.Date;
+            if (dia > FechaColombia.Hoy) return ServiceResult<CajaDiaDto>.BadRequest("No se cuadra la caja de un día que no ha llegado.");
+            if (await _context.CashDays.AnyAsync(c => c.BusinessId == businessId && c.Date == dia))
+                return ServiceResult<CajaDiaDto>.Conflict("La caja de ese día ya está cuadrada.");
+            var bloqueo = await _periodos.BloqueoAsync(businessId, dia, "Esa caja");
+            if (bloqueo != null) return ServiceResult<CajaDiaDto>.Conflict(bloqueo);
+
+            var actual = await CajaAsync(businessId, dia);
+            var esperado = dto.OpeningBase + actual.CashIn - actual.CashOut;
+            _context.CashDays.Add(new CashDay
+            {
+                CashDayId = Guid.NewGuid(), BusinessId = businessId, Date = dia,
+                OpeningBase = Math.Round(dto.OpeningBase, 0), CashIn = actual.CashIn, CashOut = actual.CashOut,
+                Expected = Math.Round(esperado, 0), Counted = Math.Round(dto.Counted, 0), Difference = Math.Round(dto.Counted - esperado, 0),
+                Note = Limpio(dto.Note), ClosedByUserId = byUserId, ClosedAt = DateTime.UtcNow
+            });
+            await _context.SaveChangesAsync();
+            return ServiceResult<CajaDiaDto>.Ok(await CajaAsync(businessId, dia));
+        }
+
+        public async Task<List<CajaResumenDto>> CuadresAsync(Guid businessId, DateTime from, DateTime to)
+        {
+            var desde = from.Date; var hasta = to.Date;
+            return await _context.CashDays.AsNoTracking()
+                .Where(c => c.BusinessId == businessId && c.Date >= desde && c.Date <= hasta)
+                .OrderByDescending(c => c.Date)
+                .Select(c => new CajaResumenDto
+                {
+                    Date = c.Date, Expected = c.Expected, Counted = c.Counted, Difference = c.Difference,
+                    ClosedByName = _context.Users.Where(u => u.UserId == c.ClosedByUserId).Select(u => u.Name).FirstOrDefault()
+                })
+                .ToListAsync();
+        }
+
+        // ──────────────────────────────────────────── Esquemas de pago
+
+        public async Task<List<TrabajadorPagoDto>> TrabajadoresAsync(Guid businessId)
+        {
+            var hoy = FechaColombia.Hoy;
+            var inicioMes = new DateTime(hoy.Year, hoy.Month, 1);
+            var finMes = inicioMes.AddMonths(1).AddDays(-1);
+
+            var perfiles = await _context.WorkerPayProfiles.AsNoTracking().Include(p => p.ServiceRates)
+                .Where(p => p.BusinessId == businessId).ToDictionaryAsync(p => p.UserId);
+            var usuarios = await _context.Users.AsNoTracking()
+                .Where(u => u.BusinessId == businessId && u.Role != Roles.PlatformAdmin)
+                .Select(u => new { u.UserId, u.Name, u.Username, u.PhotoUrl, u.Role, u.IsWorker, u.Active })
+                .ToListAsync();
+            var liquidacion = (await _cierres.LiquidarAsync(businessId, inicioMes, finMes)).ToDictionary(l => l.UserId);
+            var anticipos = await _context.WorkerAdvances.AsNoTracking()
+                .Where(a => a.BusinessId == businessId && a.VoidedAt == null && a.ClosureId == null)
+                .GroupBy(a => a.UserId).Select(g => new { g.Key, Total = g.Sum(x => x.Amount) })
+                .ToDictionaryAsync(x => x.Key, x => x.Total);
+
+            return usuarios
+                .Where(u => u.Active || perfiles.ContainsKey(u.UserId))
+                .Select(u =>
+                {
+                    perfiles.TryGetValue(u.UserId, out var p);
+                    liquidacion.TryGetValue(u.UserId, out var l);
+                    var esquema = CalculoPago.DesdePerfil(p);
+                    return new TrabajadorPagoDto
+                    {
+                        UserId = u.UserId, Name = u.Name, Username = u.Username, PhotoUrl = u.PhotoUrl, Role = u.Role,
+                        IsWorker = u.IsWorker, Active = u.Active, Configured = p != null, Scheme = esquema.Tipo,
+                        Summary = CalculoPago.Resumen(esquema),
+                        ServicesMonth = l?.Services ?? 0, ProductionMonth = l?.Production ?? 0, EstimatedMonth = l?.Total ?? 0,
+                        PendingAdvances = anticipos.GetValueOrDefault(u.UserId)
+                    };
+                })
+                .OrderByDescending(t => t.Active).ThenByDescending(t => t.IsWorker).ThenBy(t => t.Name)
+                .ToList();
+        }
+
+        private static EsquemaPagoDto ADto(WorkerPayProfile? p, Dictionary<Guid, string> nombres)
+        {
+            if (p == null) return new EsquemaPagoDto { Summary = "Sin configurar" };
+            var e = CalculoPago.DesdePerfil(p);
+            return new EsquemaPagoDto
+            {
+                BaseMonthly = p.BaseMonthly, Scheme = p.Scheme, CommissionPct = p.CommissionPct, FixedPerService = p.FixedPerService,
+                Threshold = p.Threshold, OverThresholdPct = p.OverThresholdPct,
+                Tiers = e.Tramos.Select(t => new TramoDto { UpTo = t.Hasta, Pct = t.Pct }).ToList(),
+                ServiceRates = p.ServiceRates.Select(r => new TarifaServicioDto
+                {
+                    ServiceId = r.ServiceId, ServiceName = nombres.GetValueOrDefault(r.ServiceId), Pct = r.Pct, Fixed = r.Fixed
+                }).OrderBy(r => r.ServiceName).ToList(),
+                DocumentNumber = p.DocumentNumber, PaymentAccount = p.PaymentAccount, UpdatedAt = p.UpdatedAt,
+                Summary = CalculoPago.Resumen(e)
+            };
+        }
+
+        public async Task<ServiceResult<PerfilPagoDto>> PerfilAsync(Guid businessId, Guid userId)
+        {
+            var u = await _context.Users.AsNoTracking()
+                .Where(x => x.UserId == userId && x.BusinessId == businessId && x.Role != Roles.PlatformAdmin)
+                .Select(x => new { x.UserId, x.Name }).FirstOrDefaultAsync();
+            if (u == null) return ServiceResult<PerfilPagoDto>.NotFound("Persona no encontrada.");
+
+            var p = await _context.WorkerPayProfiles.AsNoTracking().Include(x => x.ServiceRates)
+                .FirstOrDefaultAsync(x => x.UserId == userId && x.BusinessId == businessId);
+            var conTarifa = p?.ServiceRates.Select(r => r.ServiceId).ToList() ?? new List<Guid>();
+            var servicios = await _context.Services.AsNoTracking()
+                .Where(s => s.BusinessId == businessId &&
+                            (s.UserServices.Any(us => us.UserId == userId) || conTarifa.Contains(s.ServiceId)))
+                .OrderBy(s => s.Name)
+                .Select(s => new ServicioTarifaOpcionDto { ServiceId = s.ServiceId, Name = s.Name, Price = s.Price, CategoryName = s.Category != null ? s.Category.Name : null })
+                .ToListAsync();
+            var nombres = servicios.ToDictionary(s => s.ServiceId, s => s.Name);
+
+            return ServiceResult<PerfilPagoDto>.Ok(new PerfilPagoDto
+            {
+                UserId = u.UserId, Name = u.Name, Configured = p != null, Profile = ADto(p, nombres), Services = servicios
+            });
+        }
+
+        private async Task<(CalculoPago.Esquema? Esquema, string? Error)> ValidarEsquemaAsync(Guid businessId, EsquemaPagoDto dto)
+        {
+            if (!PaySchemes.Todos.Contains(dto.Scheme)) return (null, "Elige un esquema de pago válido.");
+            if (dto.BaseMonthly < 0) return (null, "La base no puede ser negativa.");
+            var tramos = dto.Tiers.Select(t => new CalculoPago.Tramo(t.UpTo, t.Pct)).ToList();
+            switch (dto.Scheme)
+            {
+                case PaySchemes.None when dto.BaseMonthly <= 0:
+                    return (null, "Con \"Solo base fija\" escribe el valor de la base mensual.");
+                case PaySchemes.Commission when dto.CommissionPct <= 0 || dto.CommissionPct > 100:
+                    return (null, "Escribe el porcentaje de comisión (mayor que 0 y hasta 100).");
+                case PaySchemes.FixedPerService when dto.FixedPerService <= 0:
+                    return (null, "Escribe cuánto se paga por cada servicio.");
+                case PaySchemes.OverThreshold when dto.Threshold <= 0:
+                    return (null, "Escribe el tope mensual de producción.");
+                case PaySchemes.OverThreshold when dto.OverThresholdPct <= 0 || dto.OverThresholdPct > 100:
+                    return (null, "Escribe el porcentaje sobre lo que pase del tope (mayor que 0 y hasta 100).");
+                case PaySchemes.Tiered:
+                    var error = CalculoPago.ValidarTramos(tramos);
+                    if (error != null) return (null, error);
+                    break;
+            }
+
+            var tarifas = new Dictionary<Guid, CalculoPago.Tarifa>();
+            if (dto.Scheme is PaySchemes.Commission or PaySchemes.FixedPerService)
+            {
+                var ids = dto.ServiceRates.Select(r => r.ServiceId).Distinct().ToList();
+                if (ids.Count != dto.ServiceRates.Count) return (null, "Hay un servicio repetido en las tarifas.");
+                var validos = await _context.Services.Where(s => s.BusinessId == businessId && ids.Contains(s.ServiceId)).CountAsync();
+                if (validos != ids.Count) return (null, "Una de las tarifas es de un servicio que no existe.");
+                foreach (var r in dto.ServiceRates)
+                {
+                    if ((r.Pct == null) == (r.Fixed == null)) return (null, "Cada tarifa por servicio lleva un porcentaje o un valor fijo (uno de los dos).");
+                    if (r.Pct is < 0 or > 100) return (null, "El porcentaje de cada servicio va de 0 a 100.");
+                    if (r.Fixed is < 0) return (null, "El valor fijo de un servicio no puede ser negativo.");
+                    tarifas[r.ServiceId] = new CalculoPago.Tarifa(r.Pct, r.Fixed);
+                }
+            }
+            return (new CalculoPago.Esquema(dto.BaseMonthly, dto.Scheme, dto.CommissionPct, dto.FixedPerService, dto.Threshold,
+                dto.OverThresholdPct, dto.Scheme == PaySchemes.Tiered ? tramos : new List<CalculoPago.Tramo>(), tarifas), null);
+        }
+
+        public async Task<ServiceResult<PerfilPagoDto>> GuardarPerfilAsync(Guid businessId, Guid userId, Guid byUserId, bool esDueno, EsquemaPagoDto dto)
+        {
+            if (!await _context.Users.AnyAsync(u => u.UserId == userId && u.BusinessId == businessId && u.Role != Roles.PlatformAdmin))
+                return ServiceResult<PerfilPagoDto>.NotFound("Persona no encontrada.");
+            if (userId == byUserId && !esDueno)
+                return ServiceResult<PerfilPagoDto>.Unauthorized("Tu propio esquema de pago lo configura el dueño.");
+            var (esquema, error) = await ValidarEsquemaAsync(businessId, dto);
+            if (error != null) return ServiceResult<PerfilPagoDto>.BadRequest(error);
+
+            var p = await _context.WorkerPayProfiles.Include(x => x.ServiceRates).FirstOrDefaultAsync(x => x.UserId == userId);
+            if (p == null)
+            {
+                p = new WorkerPayProfile { UserId = userId, BusinessId = businessId };
+                _context.WorkerPayProfiles.Add(p);
+            }
+            p.BaseMonthly = Math.Round(dto.BaseMonthly, 0);
+            p.Scheme = dto.Scheme;
+            p.CommissionPct = dto.Scheme == PaySchemes.Commission ? dto.CommissionPct : 0;
+            p.FixedPerService = dto.Scheme == PaySchemes.FixedPerService ? Math.Round(dto.FixedPerService, 0) : 0;
+            p.Threshold = dto.Scheme == PaySchemes.OverThreshold ? Math.Round(dto.Threshold, 0) : 0;
+            p.OverThresholdPct = dto.Scheme == PaySchemes.OverThreshold ? dto.OverThresholdPct : 0;
+            p.TiersJson = dto.Scheme == PaySchemes.Tiered ? JsonSerializer.Serialize(esquema!.Tramos, CalculoPago.Json) : null;
+            p.DocumentNumber = Limpio(dto.DocumentNumber);
+            p.PaymentAccount = Limpio(dto.PaymentAccount);
+            p.UpdatedAt = DateTime.UtcNow;
+            p.UpdatedByUserId = byUserId;
+
+            _context.WorkerServiceRates.RemoveRange(p.ServiceRates);
+            foreach (var (serviceId, t) in esquema!.PorServicio)
+                _context.WorkerServiceRates.Add(new WorkerServiceRate { UserId = userId, ServiceId = serviceId, Pct = t.Pct, Fixed = t.Fijo });
+
+            await _context.SaveChangesAsync();
+            return await PerfilAsync(businessId, userId);
+        }
+
+        public async Task<ServiceResult<LiquidacionDto>> SimularAsync(Guid businessId, Guid userId, SimularDto dto)
+        {
+            if (!await _context.Users.AnyAsync(u => u.UserId == userId && u.BusinessId == businessId && u.Role != Roles.PlatformAdmin))
+                return ServiceResult<LiquidacionDto>.NotFound("Persona no encontrada.");
+            CalculoPago.Esquema? esquema = null;
+            if (dto.Profile != null)
+            {
+                var (e, error) = await ValidarEsquemaAsync(businessId, dto.Profile);
+                if (error != null) return ServiceResult<LiquidacionDto>.BadRequest(error);
+                esquema = e;
+            }
+            var hoy = FechaColombia.Hoy;
+            var from = (dto.From ?? new DateTime(hoy.Year, hoy.Month, 1)).Date;
+            var to = (dto.To ?? from.AddMonths(1).AddDays(-1)).Date;
+            if (to < from || (to - from).TotalDays > 366) return ServiceResult<LiquidacionDto>.BadRequest("Rango de fechas no válido.");
+            var r = await _cierres.SimularAsync(businessId, userId, from, to, esquema);
+            return r == null ? ServiceResult<LiquidacionDto>.NotFound("Persona no encontrada.") : ServiceResult<LiquidacionDto>.Ok(r);
+        }
+
+        // ──────────────────────────────────────────── Anticipos
+
+        public async Task<List<AnticipoDto>> AnticiposAsync(Guid businessId, Guid? userId)
+        {
+            var lista = await _context.WorkerAdvances.AsNoTracking()
+                .Where(a => a.BusinessId == businessId && (userId == null || a.UserId == userId))
+                .OrderByDescending(a => a.Date).ThenByDescending(a => a.CreatedAt)
+                .Select(a => new AnticipoDto
+                {
+                    AdvanceId = a.AdvanceId, UserId = a.UserId, Date = a.Date, Amount = a.Amount, Method = a.Method, Note = a.Note,
+                    VoidedAt = a.VoidedAt, VoidReason = a.VoidReason,
+                    WorkerName = _context.Users.Where(u => u.UserId == a.UserId).Select(u => u.Name).FirstOrDefault(),
+                    DeductedNumber = _context.PayClosures.Where(c => c.ClosureId == a.ClosureId).Select(c => (int?)c.Number).FirstOrDefault()
+                })
+                .ToListAsync();
+            foreach (var a in lista) a.DeductedIn = Codigo(a.DeductedNumber);
+            return lista;
+        }
+
+        public async Task<ServiceResult<AnticipoDto>> CrearAnticipoAsync(Guid businessId, Guid userId, Guid byUserId, AnticipoCrearDto dto)
+        {
+            if (!await _context.Users.AnyAsync(u => u.UserId == userId && u.BusinessId == businessId && u.Role != Roles.PlatformAdmin))
+                return ServiceResult<AnticipoDto>.NotFound("Persona no encontrada.");
+            var fecha = dto.Date.Date;
+            if (fecha > FechaColombia.Hoy) return ServiceResult<AnticipoDto>.BadRequest("La fecha del anticipo no puede ser futura.");
+            var metodo = Metodo(dto.Method);
+            if (metodo == null) return ServiceResult<AnticipoDto>.BadRequest("Medio de pago no válido.");
+            var bloqueo = await _periodos.BloqueoAsync(businessId, fecha, "Ese anticipo");
+            if (bloqueo != null) return ServiceResult<AnticipoDto>.Conflict(bloqueo);
+            if (await CajaCuadradaAsync(businessId, fecha, metodo))
+                return ServiceResult<AnticipoDto>.Conflict("La caja de ese día ya se cuadró: registra el anticipo en efectivo con la fecha de hoy.");
+
+            var a = new WorkerAdvance
+            {
+                AdvanceId = Guid.NewGuid(), BusinessId = businessId, UserId = userId, Date = fecha, Amount = Math.Round(dto.Amount, 0),
+                Method = metodo, Note = Limpio(dto.Note), RecordedByUserId = byUserId, CreatedAt = DateTime.UtcNow
+            };
+            _context.WorkerAdvances.Add(a);
+            await _context.SaveChangesAsync();
+            return ServiceResult<AnticipoDto>.Ok((await AnticiposAsync(businessId, userId)).First(x => x.AdvanceId == a.AdvanceId));
+        }
+
+        public async Task<ServiceResult<AnticipoDto>> AnularAnticipoAsync(Guid businessId, Guid id, string motivo)
+        {
+            var a = await _context.WorkerAdvances.FirstOrDefaultAsync(x => x.AdvanceId == id && x.BusinessId == businessId);
+            if (a == null) return ServiceResult<AnticipoDto>.NotFound("Anticipo no encontrado.");
+            if (a.VoidedAt != null) return ServiceResult<AnticipoDto>.Conflict("Ese anticipo ya estaba anulado.");
+            if (a.ClosureId != null) return ServiceResult<AnticipoDto>.Conflict("Ese anticipo ya se descontó en un cierre.");
+            var bloqueo = await _periodos.BloqueoAsync(businessId, a.Date, "Ese anticipo");
+            if (bloqueo != null) return ServiceResult<AnticipoDto>.Conflict(bloqueo);
+            if (await CajaCuadradaAsync(businessId, a.Date, a.Method))
+                return ServiceResult<AnticipoDto>.Conflict("La caja de ese día ya se cuadró: ese anticipo en efectivo ya no se anula.");
+            a.VoidedAt = DateTime.UtcNow;
+            a.VoidReason = motivo.Trim();
+            await _context.SaveChangesAsync();
+            return ServiceResult<AnticipoDto>.Ok((await AnticiposAsync(businessId, a.UserId)).First(x => x.AdvanceId == id));
+        }
+    }
+}

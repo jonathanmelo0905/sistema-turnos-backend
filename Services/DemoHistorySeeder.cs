@@ -13,11 +13,12 @@ namespace AgendaApp.Services
 
         public static async Task RunAsync(AgendaProDbContext db, ILogger logger)
         {
-            var b = await db.Businesses.FirstOrDefaultAsync(x => x.Name == Empresa);
+            var b = await db.Businesses.FirstOrDefaultAsync(x => x.Name == Empresa) ?? await db.Businesses.FirstOrDefaultAsync(x => x.Name.StartsWith(Empresa));
             if (b == null) { logger.LogWarning("No existe la empresa {Empresa}.", Empresa); return; }
             if (await db.Appointments.AnyAsync(a => a.BusinessId == b.BusinessId && a.Notes == Marca))
             {
                 logger.LogInformation("El historial demo ya existe; no se duplica.");
+                await CobrosAsync(db, b.BusinessId, logger);
                 return;
             }
 
@@ -107,6 +108,27 @@ namespace AgendaApp.Services
             }
             await db.SaveChangesAsync();
             logger.LogInformation("Historial demo creado: {N} turnos en los últimos 60 días.", creados);
+            await CobrosAsync(db, b.BusinessId, logger);
+        }
+
+        // Contabilidad: cobra los turnos atendidos del historial que aún no tienen cobro (medios y propinas variados)
+        private static async Task CobrosAsync(AgendaProDbContext db, Guid businessId, ILogger logger)
+        {
+            var sinCobro = await db.Appointments
+                .Where(a => a.BusinessId == businessId && a.Notes == Marca && a.Status == AppointmentStatus.Completed && !a.Payments.Any())
+                .Select(a => new { a.AppointmentId, a.DateTimeStart, Precio = a.Price ?? a.Service.Price })
+                .ToListAsync();
+            var rnd = new Random(7);
+            string[] medios = { "Efectivo", "Efectivo", "Efectivo", "Nequi", "Nequi", "Daviplata", "Tarjeta", "Transferencia" };
+            foreach (var a in sinCobro)
+                db.AppointmentPayments.Add(new AppointmentPayment
+                {
+                    PaymentId = Guid.NewGuid(), BusinessId = businessId, AppointmentId = a.AppointmentId, Amount = a.Precio,
+                    Tip = rnd.Next(5) == 0 ? 5000 : 0, Method = medios[rnd.Next(medios.Length)], PaidOn = a.DateTimeStart.Date,
+                    CreatedAt = DateTime.UtcNow
+                });
+            await db.SaveChangesAsync();
+            if (sinCobro.Count > 0) logger.LogInformation("Cobros demo: {N} turnos atendidos del historial quedaron cobrados.", sinCobro.Count);
         }
 
         private static int ElegirHora(Random rnd, int[] peso, int cierre)

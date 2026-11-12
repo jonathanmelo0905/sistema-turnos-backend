@@ -20,6 +20,9 @@ namespace AgendaApp.Context
         public const string AppointmentsChangeService = "appointments.changeservice";
         public const string AppointmentsBook = "appointments.book";
 
+        // Contabilidad: gastos, caja, pagos al equipo y cierres (accounting.view solo deja ver)
+        public const string AccountingManage = "accounting.manage";
+
         public static readonly IReadOnlyDictionary<string, string> Catalog = new Dictionary<string, string>
         {
             [BusinessEdit] = "Editar datos de la empresa",
@@ -36,7 +39,8 @@ namespace AgendaApp.Context
             [AppointmentsReschedule] = "Reprogramar sus turnos (otra fecha u hora)",
             [AppointmentsTransfer] = "Ceder sus turnos a un compañero",
             [AppointmentsChangeService] = "Cambiar el servicio de sus turnos",
-            [AppointmentsBook] = "Agendar turnos en su agenda desde el panel"
+            [AppointmentsBook] = "Agendar turnos en su agenda desde el panel",
+            [AccountingManage] = "Gestionar contabilidad (gastos, caja, pagos al equipo y cierres)"
         };
     }
 }

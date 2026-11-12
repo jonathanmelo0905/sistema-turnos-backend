@@ -1,5 +1,6 @@
 using AgendaApp.Context;
 using AgendaApp.Dtos;
+using AgendaApp.Services.Contabilidad;
 using Microsoft.EntityFrameworkCore;
 
 namespace AgendaApp.Services
@@ -14,9 +15,11 @@ namespace AgendaApp.Services
         private readonly INotificationService _notify;
         private readonly IValleyService _valley;
         private readonly ICorreoCitasService _correos;
+        private readonly IPeriodosCerrados _periodos;
 
-        public AppointmentService(AgendaProDbContext context, AvailabilityService availabilityService, ILogger<AppointmentService> logger, INotificationService notify, IValleyService valley, ICorreoCitasService correos)
+        public AppointmentService(AgendaProDbContext context, AvailabilityService availabilityService, ILogger<AppointmentService> logger, INotificationService notify, IValleyService valley, ICorreoCitasService correos, IPeriodosCerrados periodos)
         {
+            _periodos = periodos;
             _context = context;
             _availabilityService = availabilityService;
             _logger = logger;
@@ -190,6 +193,9 @@ namespace AgendaApp.Services
             if (a == null) return ServiceResult<AppointmentDto>.NotFound("Turno no encontrado.");
             if (AppointmentStatus.IsClosed(a.Status) || a.Status == AppointmentStatus.InProgress)
                 return ServiceResult<AppointmentDto>.BadRequest("Este turno ya no se puede reprogramar.");
+            var bloqueoR = await _periodos.BloqueoAsync(businessId, a.DateTimeStart)
+                           ?? await _periodos.BloqueoAsync(businessId, dto.Start, "La nueva fecha");
+            if (bloqueoR != null) return ServiceResult<AppointmentDto>.Conflict(bloqueoR);
 
             var newUserId = dto.UserId ?? a.UserId;
             if (newUserId != a.UserId)
@@ -406,6 +412,8 @@ namespace AgendaApp.Services
                 .Where(x => x.AppointmentId == id && x.BusinessId == businessId)
                 .Select(x => new { x.UserId, x.DateTimeStart }).FirstOrDefaultAsync();
             if (ref0 == null) return ServiceResult<AppointmentDto>.NotFound("Turno no encontrado.");
+            var bloqueoS = await _periodos.BloqueoAsync(businessId, ref0.DateTimeStart);
+            if (bloqueoS != null) return ServiceResult<AppointmentDto>.Conflict(bloqueoS);
 
             // 🔒 Bloquea los turnos del colaborador ese día y recalcula el plan con datos frescos
             await using var tx = await _context.Database.BeginTransactionAsync();
@@ -500,6 +508,9 @@ namespace AgendaApp.Services
         {
             var a = await _context.Appointments.FirstOrDefaultAsync(x => x.AppointmentId == id && x.BusinessId == businessId);
             if (a == null) return ServiceResult<AppointmentDto>.NotFound("Turno no encontrado.");
+
+            var bloqueoE = await _periodos.BloqueoAsync(businessId, a.DateTimeStart);
+            if (bloqueoE != null) return ServiceResult<AppointmentDto>.Conflict(bloqueoE);
 
             var to = dto.Status;
             if (!AppointmentStatus.CanMove(a.Status, to))
@@ -770,7 +781,8 @@ namespace AgendaApp.Services
             ReminderSentAt = a.ReminderSentAt,
             ReminderChannel = a.ReminderChannel,
             Reminder2hSentAt = a.Reminder2hSentAt,
-            ClientConfirmedAt = a.ClientConfirmedAt
+            ClientConfirmedAt = a.ClientConfirmedAt,
+            PaidAmount = a.Payments.Where(p => p.VoidedAt == null).Sum(p => (decimal?)p.Amount) ?? 0
         };
     }
 }

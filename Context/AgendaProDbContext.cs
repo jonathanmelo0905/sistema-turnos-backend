@@ -28,6 +28,16 @@ namespace AgendaApp.Context
         public DbSet<TimeOffRequest> TimeOffRequests { get; set; }
         public DbSet<AppointmentHistory> AppointmentHistory { get; set; }
         public DbSet<StaffNotification> StaffNotifications { get; set; }
+        public DbSet<AppointmentPayment> AppointmentPayments { get; set; }
+        public DbSet<ExpenseCategory> ExpenseCategories { get; set; }
+        public DbSet<Expense> Expenses { get; set; }
+        public DbSet<CashDay> CashDays { get; set; }
+        public DbSet<WorkerPayProfile> WorkerPayProfiles { get; set; }
+        public DbSet<WorkerServiceRate> WorkerServiceRates { get; set; }
+        public DbSet<WorkerAdvance> WorkerAdvances { get; set; }
+        public DbSet<PayClosure> PayClosures { get; set; }
+        public DbSet<PayClosureWorker> PayClosureWorkers { get; set; }
+        public DbSet<PayClosureLine> PayClosureLines { get; set; }
         public DbSet<Review> Reviews { get; set; }
         public DbSet<ValleyConfig> ValleyConfigs { get; set; }
         public DbSet<EmailOutbox> EmailOutbox { get; set; }
@@ -211,6 +221,41 @@ namespace AgendaApp.Context
                 .WithMany(c => c.Services)
                 .HasForeignKey(s => s.CategoryId)
                 .OnDelete(DeleteBehavior.SetNull);
+
+            // ── Contabilidad: Guid con la collation de las tablas heredadas
+            void Col<T>(System.Linq.Expressions.Expression<Func<T, Guid>> p) where T : class =>
+                modelBuilder.Entity<T>().Property(p).HasCharSet("utf8mb4").UseCollation("utf8mb4_0900_ai_ci");
+            void ColN<T>(System.Linq.Expressions.Expression<Func<T, Guid?>> p) where T : class =>
+                modelBuilder.Entity<T>().Property(p).HasCharSet("utf8mb4").UseCollation("utf8mb4_0900_ai_ci");
+            Col<AppointmentPayment>(x => x.PaymentId); Col<AppointmentPayment>(x => x.BusinessId); Col<AppointmentPayment>(x => x.AppointmentId);
+            ColN<AppointmentPayment>(x => x.RecordedByUserId); ColN<AppointmentPayment>(x => x.VoidedByUserId);
+            modelBuilder.Entity<AppointmentPayment>().HasOne(x => x.Appointment).WithMany(a => a.Payments).HasForeignKey(x => x.AppointmentId);
+            modelBuilder.Entity<AppointmentPayment>().HasIndex(x => new { x.BusinessId, x.PaidOn }).HasDatabaseName("IX_AppointmentPayments_Business_PaidOn");
+            Col<ExpenseCategory>(x => x.CategoryId); Col<ExpenseCategory>(x => x.BusinessId);
+            modelBuilder.Entity<ExpenseCategory>().HasIndex(x => x.BusinessId);
+            Col<Expense>(x => x.ExpenseId); Col<Expense>(x => x.BusinessId); Col<Expense>(x => x.CategoryId);
+            ColN<Expense>(x => x.RecordedByUserId); ColN<Expense>(x => x.VoidedByUserId);
+            modelBuilder.Entity<Expense>().HasIndex(x => new { x.BusinessId, x.Date }).HasDatabaseName("IX_Expenses_Business_Date");
+            Col<CashDay>(x => x.CashDayId); Col<CashDay>(x => x.BusinessId); ColN<CashDay>(x => x.ClosedByUserId);
+            modelBuilder.Entity<CashDay>().HasIndex(x => new { x.BusinessId, x.Date }).IsUnique().HasDatabaseName("IX_CashDays_Business_Date");
+            Col<WorkerPayProfile>(x => x.UserId); Col<WorkerPayProfile>(x => x.BusinessId); ColN<WorkerPayProfile>(x => x.UpdatedByUserId);
+            modelBuilder.Entity<WorkerPayProfile>().Property(x => x.Scheme).HasDefaultValue(PaySchemes.None);
+            modelBuilder.Entity<WorkerPayProfile>().HasOne(x => x.User).WithOne().HasForeignKey<WorkerPayProfile>(x => x.UserId);
+            modelBuilder.Entity<WorkerServiceRate>().HasKey(x => new { x.UserId, x.ServiceId });
+            Col<WorkerServiceRate>(x => x.UserId); Col<WorkerServiceRate>(x => x.ServiceId);
+            modelBuilder.Entity<WorkerServiceRate>().HasOne(x => x.Profile).WithMany(p => p.ServiceRates).HasForeignKey(x => x.UserId).OnDelete(DeleteBehavior.Cascade);
+            Col<WorkerAdvance>(x => x.AdvanceId); Col<WorkerAdvance>(x => x.BusinessId); Col<WorkerAdvance>(x => x.UserId);
+            ColN<WorkerAdvance>(x => x.RecordedByUserId); ColN<WorkerAdvance>(x => x.ClosureId);
+            modelBuilder.Entity<WorkerAdvance>().HasIndex(x => new { x.BusinessId, x.UserId, x.Date }).HasDatabaseName("IX_WorkerAdvances_Business_User_Date");
+            Col<PayClosure>(x => x.ClosureId); Col<PayClosure>(x => x.BusinessId); ColN<PayClosure>(x => x.CreatedByUserId); ColN<PayClosure>(x => x.VoidedByUserId);
+            modelBuilder.Entity<PayClosure>().HasIndex(x => new { x.BusinessId, x.Number }).IsUnique().HasDatabaseName("IX_PayClosures_Business_Number");
+            modelBuilder.Entity<PayClosure>().HasIndex(x => new { x.BusinessId, x.From, x.To }).HasDatabaseName("IX_PayClosures_Business_Range");
+            Col<PayClosureWorker>(x => x.ClosureWorkerId); Col<PayClosureWorker>(x => x.ClosureId); Col<PayClosureWorker>(x => x.BusinessId); Col<PayClosureWorker>(x => x.UserId);
+            modelBuilder.Entity<PayClosureWorker>().HasOne(x => x.Closure).WithMany(c => c.Workers).HasForeignKey(x => x.ClosureId).OnDelete(DeleteBehavior.Cascade);
+            modelBuilder.Entity<PayClosureWorker>().HasIndex(x => new { x.BusinessId, x.UserId }).HasDatabaseName("IX_PayClosureWorkers_Business_User");
+            Col<PayClosureLine>(x => x.LineId); Col<PayClosureLine>(x => x.ClosureWorkerId); Col<PayClosureLine>(x => x.AppointmentId);
+            modelBuilder.Entity<PayClosureLine>().HasOne(x => x.Worker).WithMany(w => w.Lines).HasForeignKey(x => x.ClosureWorkerId).OnDelete(DeleteBehavior.Cascade);
+            modelBuilder.Entity<Business>().Property(b => b.TipsPaidInClosure).HasDefaultValue(true);
 
             // 🔒 Índices para que el SELECT ... FOR UPDATE de no-solapamiento (CU-04) bloquee
             // solo el rango de fechas relevante por colaborador/cliente, no toda su historia.
