@@ -28,6 +28,7 @@ namespace AgendaApp.Dtos
         public bool ValleyOnReschedule { get; set; }
         public bool AutoReminder24h { get; set; }
         public bool AutoReminder2h { get; set; }
+        public bool TeamEditsPublicProfile { get; set; }
         public int PlanId { get; set; }
         public DateTime CreatedAt { get; set; }
 

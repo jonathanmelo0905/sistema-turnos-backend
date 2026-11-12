@@ -129,6 +129,10 @@ namespace AgendaApp.Context
         // si no, solo quien tiene flexibility.approve (Fase 9 T7).
         public bool CollaboratorApprovesOutOfHours { get; set; } = false;
 
+        // Si es true, cada persona del equipo cambia en Mi perfil su nombre y su foto (los que ven los clientes);
+        // si no, solo el dueño los cambia desde Equipo. Teléfono, correo y contraseña los cambia siempre cada uno.
+        public bool TeamEditsPublicProfile { get; set; } = true;
+
         // Propietario principal (quien registró la empresa): ningún otro Owner lo desactiva ni le quita el rol.
         public Guid? OwnerUserId { get; set; }
 

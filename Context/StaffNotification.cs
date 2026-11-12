@@ -45,5 +45,7 @@ namespace AgendaApp.Context
         public const string NewReview = "NewReview";
         public const string Reminder = "Reminder";
         public const string ClientConfirmed = "ClientConfirmed";
+        // Alguien del equipo cambió su nombre o su foto en Mi perfil (aviso a los dueños)
+        public const string ProfileChanged = "ProfileChanged";
     }
 }

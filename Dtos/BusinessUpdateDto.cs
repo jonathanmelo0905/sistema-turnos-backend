@@ -56,6 +56,8 @@ namespace AgendaApp.Dtos
         // Recordatorio automático por correo al cliente (Fase 10 T2). null = se conserva el valor actual
         public bool? AutoReminder24h { get; set; }
         public bool? AutoReminder2h { get; set; }
+        // null = no cambia (clientes anteriores)
+        public bool? TeamEditsPublicProfile { get; set; }
     }
 
     public class BusinessVisibilityDto

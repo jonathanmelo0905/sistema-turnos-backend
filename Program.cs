@@ -108,6 +108,7 @@ builder.Services.AddScoped<IReminderService, ReminderService>();
 builder.Services.AddSingleton<IEnlaceFirmado, EnlaceFirmado>();
 builder.Services.AddScoped<IConfirmacionAsistencia, ConfirmacionAsistencia>();
 builder.Services.AddScoped<IUserPhotoService, UserPhotoService>();
+builder.Services.AddScoped<IPerfilService, PerfilService>();
 builder.Services.AddScoped<IBusinessImageService, BusinessImageService>();
 builder.Services.AddScoped<IPlatformService, PlatformService>();
 builder.Services.AddScoped<ISitioService, SitioService>();

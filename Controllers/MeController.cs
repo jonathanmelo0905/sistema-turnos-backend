@@ -3,7 +3,9 @@ using AgendaApp.Context;
 using AgendaApp.Dtos;
 using AgendaApp.Services;
 using Microsoft.AspNetCore.Authorization;
+using AgendaApp.Middleware;
 using Microsoft.AspNetCore.Mvc;
+using Microsoft.AspNetCore.RateLimiting;
 using Microsoft.EntityFrameworkCore;
 
 namespace AgendaApp.Controllers
@@ -17,12 +19,14 @@ namespace AgendaApp.Controllers
         private readonly AgendaProDbContext _context;
         private readonly IPermissionService _permissionService;
         private readonly ITenantGuard _tenant;
+        private readonly IPerfilService _perfil;
 
-        public MeController(AgendaProDbContext context, IPermissionService permissionService, ITenantGuard tenant)
+        public MeController(AgendaProDbContext context, IPermissionService permissionService, ITenantGuard tenant, IPerfilService perfil)
         {
             _context = context;
             _permissionService = permissionService;
             _tenant = tenant;
+            _perfil = perfil;
         }
 
         [HttpGet]
@@ -55,6 +59,11 @@ namespace AgendaApp.Controllers
                 Username = user.Username,
                 Email = user.Email,
                 Role = user.Role,
+                Phone = user.Phone,
+                PhotoUrl = user.PhotoUrl,
+                IsWorker = user.IsWorker,
+                IsPrincipal = user.Business.OwnerUserId == user.UserId,
+                CanEditPublicProfile = user.Role == Roles.Owner || user.Role == Roles.PlatformAdmin || user.Business.TeamEditsPublicProfile,
                 Permissions = permissions,
                 PausedFrom = user.Business.PausedFrom,
                 PlanId = plan?.PlanId,
@@ -63,5 +72,41 @@ namespace AgendaApp.Controllers
                     : await _context.SiteSettings.AsNoTracking().Select(s => s.WhatsApp).FirstOrDefaultAsync()
             });
         }
+    
+        // PUT api/me — Mi perfil: nombre (si la empresa lo permite), teléfono y correo
+        [HttpPut]
+        public async Task<IActionResult> Actualizar(ActualizarPerfilDto dto) =>
+            Responder(await _perfil.ActualizarAsync(_tenant.UserId, dto));
+
+        // POST api/me/photo — multipart "file" (JPG, PNG o WEBP, máx. 2 MB)
+        [HttpPost("photo")]
+        [RequestSizeLimit(UserPhotoService.TamanoMaximo + 64 * 1024)]
+        public async Task<IActionResult> SubirFoto(IFormFile file)
+        {
+            var result = await _perfil.SubirFotoAsync(_tenant.UserId, file);
+            return result.ErrorType == ServiceErrorType.None ? Ok(new { photoUrl = result.Data }) : Responder(result);
+        }
+
+        // DELETE api/me/photo
+        [HttpDelete("photo")]
+        public async Task<IActionResult> QuitarFoto() =>
+            Responder(await _perfil.QuitarFotoAsync(_tenant.UserId));
+
+        // POST api/me/password — con la contraseña actual; cierra las demás sesiones.
+        // Mismo límite por IP que el login: con una sesión robada no se puede adivinar la contraseña a la fuerza.
+        [HttpPost("password")]
+        [EnableRateLimiting(RateLimitPolicies.Acceso)]
+        public async Task<IActionResult> CambiarClave(CambiarClaveDto dto) =>
+            Responder(await _perfil.CambiarClaveAsync(_tenant.UserId, dto));
+
+        private IActionResult Responder<T>(ServiceResult<T> result) => result.ErrorType switch
+        {
+            ServiceErrorType.None => NoContent(),
+            ServiceErrorType.BadRequest => BadRequest(result.Error),
+            ServiceErrorType.NotFound => NotFound(result.Error),
+            ServiceErrorType.Conflict => Conflict(result.Error),
+            ServiceErrorType.Unauthorized => StatusCode(403, new { message = result.Error }),
+            _ => BadRequest(result.Error)
+        };
     }
 }

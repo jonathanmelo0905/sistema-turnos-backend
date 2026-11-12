@@ -96,6 +96,7 @@ namespace AgendaApp.Services
             business.ValleyOnReschedule = dto.ValleyOnReschedule;
             if (dto.AutoReminder24h.HasValue) business.AutoReminder24h = dto.AutoReminder24h.Value;
             if (dto.AutoReminder2h.HasValue) business.AutoReminder2h = dto.AutoReminder2h.Value;
+            if (dto.TeamEditsPublicProfile.HasValue) business.TeamEditsPublicProfile = dto.TeamEditsPublicProfile.Value;
 
             if (!string.IsNullOrWhiteSpace(dto.Slug))
             {
@@ -142,6 +143,7 @@ namespace AgendaApp.Services
             ValleyOnReschedule = business.ValleyOnReschedule,
             AutoReminder24h = business.AutoReminder24h,
             AutoReminder2h = business.AutoReminder2h,
+            TeamEditsPublicProfile = business.TeamEditsPublicProfile,
             PlanId = business.PlanId,
             CreatedAt = business.CreatedAt,
             Users = business.Users.Select(u => new UserResponseDto

@@ -320,6 +320,9 @@ namespace AgendaApp.Migrations
                         .HasColumnType("varchar(20)")
                         .HasDefaultValue("Approved");
 
+                    b.Property<bool>("TeamEditsPublicProfile")
+                        .HasColumnType("tinyint(1)");
+
                     b.Property<DateTime?>("TermsAcceptedAt")
                         .HasColumnType("datetime(6)");
 

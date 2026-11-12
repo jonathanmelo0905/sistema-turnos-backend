@@ -309,7 +309,7 @@ namespace AgendaApp.Services
             return new JwtSecurityTokenHandler().WriteToken(token);
         }
 
-        private static string HashToken(string? token) =>
+        internal static string HashToken(string? token) =>
             Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(token ?? ""))).ToLowerInvariant();
 
         // En la base queda solo el hash; el valor (32 bytes aleatorios) se entrega una vez al cliente
