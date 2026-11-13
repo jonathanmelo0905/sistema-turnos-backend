@@ -71,6 +71,15 @@ namespace AgendaApp.Controllers
             return Map(await _public.BookAsync(slug, token, dto));
         }
 
+        // Pista al salir del campo correo en Reservar (ya tiene reservas y los 4 últimos dígitos de su WhatsApp)
+        [HttpPost("businesses/{slug}/contact-hint")]
+        [EnableRateLimiting(RateLimitPolicies.PublicoEscritura)]
+        public async Task<ActionResult<PublicContactHintResultDto>> ContactHint(string slug, [FromBody] PublicContactHintDto dto)
+        {
+            if (!ModelState.IsValid) return BadRequest(ModelState);
+            return Ok(await _public.ContactHintAsync(slug, dto.Email));
+        }
+
         // Mis turnos con el código que guarda el navegador
         [HttpGet("businesses/{slug}/me")]
         public async Task<ActionResult<PublicMyAppointmentsDto>> Me(string slug, [FromHeader(Name = "X-Client-Token")] string? token)

@@ -106,6 +106,27 @@ namespace AgendaApp.Dtos
         // si es correcto, se abre la sesión y se reserva en la misma llamada
         [MaxLength(6)]
         public string? AccessCode { get; set; }
+
+        // Correo ya registrado: usar el WhatsApp guardado (el cliente solo vio los 4 últimos dígitos)
+        public bool UsePhoneOnFile { get; set; }
+
+        // Contraseña opcional al reservar la primera vez (solo se guarda en un cliente creado en esta
+        // reserva, o con sesión o código; nunca sobre una cuenta ajena sin verificar)
+        [MinLength(8), MaxLength(100)]
+        public string? Password { get; set; }
+    }
+
+    // Pista al salir del campo correo en Reservar: si ya tiene reservas y los 4 últimos dígitos de su WhatsApp
+    public class PublicContactHintDto
+    {
+        [Required, MaxLength(150)]
+        public string Email { get; set; } = null!;
+    }
+
+    public class PublicContactHintResultDto
+    {
+        public bool Known { get; set; }
+        public string? PhoneHint { get; set; }   // "••• ••• 4567"
     }
 
     public class PublicAppointmentDto
@@ -133,8 +154,8 @@ namespace AgendaApp.Dtos
     public class PublicBookResultDto
     {
         // Si la reserva no se hizo porque falta un paso:
-        //  "Codigo": ese correo ya tiene cuenta en la empresa y no hay sesión; se envió un código a CodeSentTo
-        //            y hay que repetir la reserva con AccessCode.
+        //  "Codigo": ya no se usa al reservar (desde 2026-11-13 un correo registrado reserva sin código,
+        //            sin sesión y con CanSignIn). Se conserva por compatibilidad.
         //  "ConfirmarDatos": con sesión, lo escrito difiere de lo guardado (ver Saved). Si la sesión se acaba
         //            de abrir con el código, AccessToken ya viene: guardarlo y repetir con él.
         public string? Requires { get; set; }
@@ -144,6 +165,10 @@ namespace AgendaApp.Dtos
         // Reservado para un cliente que ya existía con ese WhatsApp y sin correo: no se abre sesión
         // (el correo escrito no se le asigna solo). El negocio le puede enviar su enlace de acceso.
         public bool NoAccess { get; set; }
+
+        // Reservó con un correo ya registrado sin código: no se abre sesión, pero puede entrar con el
+        // código que se le envía a CodeSentTo (se ofrece en la pantalla final, es opcional)
+        public bool CanSignIn { get; set; }
 
         public PublicAppointmentDto? Appointment { get; set; }
         public string? AccessToken { get; set; }

@@ -10,6 +10,7 @@ namespace AgendaApp.Services
     {
         Task<PublicBusinessDto?> GetBusinessAsync(string slug);
         Task<ServiceResult<PublicBookResultDto>> BookAsync(string slug, string? accessToken, PublicBookDto dto);
+        Task<PublicContactHintResultDto> ContactHintAsync(string slug, string email);
         Task<ServiceResult<PublicMyAppointmentsDto>> MyAppointmentsAsync(string slug, string accessToken);
         Task<ServiceResult<PublicInsightsDto>> InsightsAsync(string slug, string accessToken);
         Task<ServiceResult<PublicMyAppointmentsDto>> LookupAsync(string slug, PublicLookupDto dto);
@@ -179,8 +180,6 @@ namespace AgendaApp.Services
             // En la web se piden los dos (cuenta fácil): WhatsApp para avisos y correo para entrar sin contraseña
             var digits = Telefonos.Digitos(dto.Client.Phone);
             var correo = dto.Client.Email?.Trim().ToLowerInvariant() ?? "";
-            if (!Telefonos.Valido(digits))
-                return ServiceResult<PublicBookResultDto>.BadRequest("Escribe tu WhatsApp (10 dígitos) para avisarte si cambia algo de tu cita.");
             if (!NombreUsuario.CorreoValido(correo))
                 return ServiceResult<PublicBookResultDto>.BadRequest("Escribe tu correo: ahí te llega la confirmación y con él vuelves a entrar, sin contraseña.");
             if (dto.Start < DateTime.Now.AddMinutes(b.MinAdvanceMinutes))
@@ -188,32 +187,40 @@ namespace AgendaApp.Services
             if (dto.Start.Date > DateTime.Today.AddDays(b.MaxDaysAhead - 1))
                 return ServiceResult<PublicBookResultDto>.BadRequest($"Solo se puede reservar hasta {b.MaxDaysAhead} días adelante.");
 
-            // Quién reserva (cuenta fácil T2). La cuenta es el correo: sin sesión, un correo que ya existe en la
-            // empresa solo se usa con el código que se le envía (si no, cualquiera reservaría a nombre de otro y
-            // vería sus turnos). El WhatsApp puede repetirse entre personas (alguien que reserva para un familiar).
+            // Quién reserva. La cuenta es el correo. Sin sesión, un correo que ya existe en la empresa reserva
+            // para ese cliente sin código, pero sin abrir sesión (con solo saber un correo no se ven los turnos
+            // de otra persona); entrar es opcional y se ofrece al final (CanSignIn). Con el código, sí se abre.
+            // El WhatsApp puede repetirse entre personas (alguien que reserva para un familiar).
             var nombre = dto.Client.Name.Trim();
-            var tel = digits;
             var email = correo;
             var propio = await ClienteDeSesionAsync(b.BusinessId, accessToken);
             string? sesionNueva = null;          // token abierto aquí con el código (se entrega una sola vez)
             Guid? clienteSinAcceso = null;       // cliente anterior solo con WhatsApp: se reserva sin abrir sesión
+            Client? sinVerificar = null;         // correo ya registrado y sin código: se reserva sin abrir sesión
             var nuevoConEseWhatsApp = false;     // otra persona con un WhatsApp ya registrado: cliente nuevo
 
             var delCorreo = await _context.Clients.Where(c => c.BusinessId == b.BusinessId && c.Email == email)
                 .OrderBy(c => c.CreatedAt).ToListAsync();
+
+            // "Usar mi WhatsApp registrado": el cliente solo vio los 4 últimos dígitos (contact-hint)
+            var duenoCorreo = propio ?? delCorreo.FirstOrDefault();
+            var tel = dto.UsePhoneOnFile && !string.IsNullOrEmpty(duenoCorreo?.Phone) ? duenoCorreo!.Phone! : digits;
+            if (!Telefonos.Valido(tel))
+                return ServiceResult<PublicBookResultDto>.BadRequest("Escribe tu WhatsApp (10 dígitos) para avisarte si cambia algo de tu cita.");
+
             if (propio != null)
             {
                 if (delCorreo.Any(c => c.ClientId != propio.ClientId))
                     return ServiceResult<PublicBookResultDto>.BadRequest(
                         "Ese correo ya es de otra persona en este negocio. Usa el tuyo, o toca \"No soy yo\" para entrar con ese correo.");
             }
+            else if (delCorreo.Count > 0 && string.IsNullOrWhiteSpace(dto.AccessCode))
+            {
+                sinVerificar = delCorreo[0];
+                if (sinVerificar.Blocked) return ServiceResult<PublicBookResultDto>.BadRequest(ClienteBloqueado);
+            }
             else if (delCorreo.Count > 0)
             {
-                if (string.IsNullOrWhiteSpace(dto.AccessCode))
-                {
-                    await EnviarCodigoAsync(b, delCorreo[0]);
-                    return ServiceResult<PublicBookResultDto>.Ok(new PublicBookResultDto { Requires = "Codigo", CodeSentTo = Enmascarar(email) });
-                }
                 var (verificado, error) = await VerificarCodigoAsync(delCorreo, dto.AccessCode);
                 if (verificado == null) return ServiceResult<PublicBookResultDto>.Unauthorized(error!);
                 propio = verificado;
@@ -281,7 +288,8 @@ namespace AgendaApp.Services
             // Con sesión (o código) se usa ese cliente; el anterior sin correo, sin sesión; si no, se crea.
             // Si el WhatsApp ya es de otra persona, se crea solo con el correo y después se le pone el WhatsApp
             // (ResolveClientAsync reutilizaría al dueño de ese número).
-            var clientId = propio?.ClientId ?? clienteSinAcceso;
+            var clientId = propio?.ClientId ?? clienteSinAcceso ?? sinVerificar?.ClientId;
+            var clienteNuevo = clientId == null;
 
             var result = await _appointments.BookAsync(b.BusinessId, null, "Web", new AppointmentBookDto
             {
@@ -305,10 +313,25 @@ namespace AgendaApp.Services
 
             var client = await _context.Clients.FirstAsync(c => c.ClientId == result.Data!.ClientId);
             if (nuevoConEseWhatsApp) client.Phone = tel;
-            // Con sesión se conserva el mismo token; con código, el que se abrió; sin acceso, ninguno;
-            // si no, se abre una sesión nueva en este navegador
+
+            // Correo registrado sin código y otro WhatsApp: se actualiza (decisión del usuario) y el correo de
+            // confirmación, que llega al dueño del correo, lo avisa. El nombre guardado se conserva.
+            string? aviso = null;
+            if (sinVerificar != null && client.Phone != tel)
+            {
+                var habia = client.Phone != null;
+                client.Phone = tel;
+                if (habia) aviso = $"Actualizamos tu WhatsApp a {PistaCelular(tel)}. Si no fuiste tú, avísale a {b.Name}.";
+            }
+
+            // Contraseña opcional: solo en un cliente creado aquí o ya verificado (sesión o código) sin contraseña
+            if (!string.IsNullOrEmpty(dto.Password) && (clienteNuevo || (propio != null && client.PasswordHash == null)))
+                client.PasswordHash = BCrypt.Net.BCrypt.HashPassword(dto.Password);
+
+            // Con sesión se conserva el mismo token; con código, el que se abrió; sin acceso o sin verificar,
+            // ninguno; si no, se abre una sesión nueva en este navegador
             var token = sesionNueva ?? (propio != null ? accessToken!.Trim()
-                : clienteSinAcceso != null ? null : NuevaSesion(client.ClientId));
+                : clienteSinAcceso != null || sinVerificar != null ? null : NuevaSesion(client.ClientId));
             client.CreatedAt ??= DateTime.UtcNow;
             client.TermsAcceptedAt = DateTime.UtcNow;
             await _context.SaveChangesAsync();
@@ -316,14 +339,31 @@ namespace AgendaApp.Services
             _logger.LogInformation("Reserva web {Id} en {Slug} para cliente {ClientId}.", result.Data!.AppointmentId, slug, client.ClientId);
 
             var id = result.Data.AppointmentId;
-            await _correos.EnviarAsync(id, TipoCorreoCita.Confirmacion);
+            await _correos.EnviarAsync(id, TipoCorreoCita.Confirmacion, aviso);
             var a = (await LoadAsync(b.BusinessId, b.CancelLimitHours, x => x.AppointmentId == id)).First();
             return ServiceResult<PublicBookResultDto>.Ok(new PublicBookResultDto
             {
                 Appointment = a, AccessToken = token, ClientName = client.Name ?? "",
-                HasPassword = token != null && client.PasswordHash != null, NoAccess = token == null
+                HasPassword = token != null && client.PasswordHash != null, NoAccess = token == null,
+                CanSignIn = sinVerificar != null, CodeSentTo = sinVerificar != null ? Enmascarar(email) : null
             });
         }
+
+        // Pista al salir del campo correo: si ya tiene reservas aquí y los 4 últimos dígitos de su WhatsApp.
+        // Nunca el número completo ni el nombre. Un cliente bloqueado no se reconoce (al reservar ve el aviso).
+        public async Task<PublicContactHintResultDto> ContactHintAsync(string slug, string email)
+        {
+            var b = await FindBusinessAsync(slug);
+            var correo = email.Trim().ToLowerInvariant();
+            if (b == null || !NombreUsuario.CorreoValido(correo)) return new PublicContactHintResultDto();
+            var c = await _context.Clients.Where(x => x.BusinessId == b.BusinessId && x.Email == correo && !x.Blocked)
+                .OrderBy(x => x.CreatedAt).Select(x => new { x.Phone }).FirstOrDefaultAsync();
+            return c == null ? new PublicContactHintResultDto()
+                : new PublicContactHintResultDto { Known = true, PhoneHint = string.IsNullOrEmpty(c.Phone) ? null : PistaCelular(c.Phone) };
+        }
+
+        // ••• ••• 4567
+        private static string PistaCelular(string tel) => "••• ••• " + (tel.Length > 4 ? tel[^4..] : tel);
 
         public async Task<ServiceResult<PublicMyAppointmentsDto>> MyAppointmentsAsync(string slug, string accessToken)
         {
