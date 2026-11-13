@@ -125,6 +125,16 @@ namespace AgendaApp.Controllers
             return Map(await _public.VerifyAccessCodeAsync(slug, dto));
         }
 
+        // Entrar con el enlace de acceso (correo de turnos, correo del código o WhatsApp del negocio).
+        // Es POST a propósito: los lectores de correo abren los enlaces y no deben abrir sesiones.
+        [HttpPost("businesses/{slug}/access/link")]
+        [EnableRateLimiting(RateLimitPolicies.PublicoEscritura)]
+        public async Task<ActionResult<PublicMyAppointmentsDto>> AccessLink(string slug, [FromBody] PublicConfirmRequestDto dto)
+        {
+            if (!ModelState.IsValid) return BadRequest(ModelState);
+            return Map(await _public.AccessWithLinkAsync(slug, dto.Token));
+        }
+
         // Entrar con correo o celular + contraseña (opcional, creada desde Mis turnos)
         [HttpPost("businesses/{slug}/access/password")]
         [EnableRateLimiting(RateLimitPolicies.PublicoEscritura)]

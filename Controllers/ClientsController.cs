@@ -17,9 +17,11 @@ namespace AgendaApp.Controllers
         private readonly IClientService _clientService;
         private readonly ITenantGuard _tenant;
         private readonly AgendaProDbContext _context;
+        private readonly IEnlaceAccesoCliente _acceso;
 
-        public ClientsController(IClientService clientService, ITenantGuard tenant, AgendaProDbContext context)
+        public ClientsController(IClientService clientService, ITenantGuard tenant, AgendaProDbContext context, IEnlaceAccesoCliente acceso)
         {
+            _acceso = acceso;
             _clientService = clientService;
             _tenant = tenant;
             _context = context;
@@ -64,6 +66,31 @@ namespace AgendaApp.Controllers
         {
             var r = await _clientService.BloquearAsync(_tenant.BusinessId, clientId, false, null);
             return r.ErrorType == ServiceErrorType.NotFound ? NotFound(r.Error) : NoContent();
+        }
+
+        // POST /api/clients/{id}/access-link — enlace para que el cliente entre a "Mis turnos" sin escribir
+        // nada (vale 48 h). El panel lo manda por WhatsApp asistido: sirve para clientes sin correo.
+        [HttpPost("{clientId:guid}/access-link")]
+        [Authorize(Policy = "clients.contacts.view")]
+        public async Task<ActionResult<EnlaceAccesoDto>> AccessLink(Guid clientId)
+        {
+            var c = await _context.Clients.AsNoTracking()
+                .Where(x => x.ClientId == clientId && x.BusinessId == _tenant.BusinessId)
+                .Select(x => new { x.Name, x.Phone, x.Blocked, x.Business.Slug, Empresa = x.Business.Name })
+                .FirstOrDefaultAsync();
+            if (c == null) return NotFound("No se encontró el cliente.");
+            if (string.IsNullOrWhiteSpace(c.Slug)) return BadRequest("La empresa aún no tiene dirección pública.");
+
+            var vence = DateTime.UtcNow + EnlaceAccesoCliente.Vigencia;
+            return Ok(new EnlaceAccesoDto
+            {
+                Url = _acceso.Url(c.Slug, clientId, vence),
+                ExpiresAt = vence,
+                ClientName = c.Name,
+                Phone = c.Phone,
+                Business = c.Empresa,
+                Blocked = c.Blocked
+            });
         }
 
         // GET /api/clients/search?q= — para reservar en mostrador (todo el personal).

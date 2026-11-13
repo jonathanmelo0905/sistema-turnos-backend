@@ -15,6 +15,7 @@ namespace AgendaApp.Services
         Task<ServiceResult<PublicMyAppointmentsDto>> LookupAsync(string slug, PublicLookupDto dto);
         Task<string?> RequestAccessCodeAsync(string slug, string contact);
         Task<ServiceResult<PublicMyAppointmentsDto>> VerifyAccessCodeAsync(string slug, PublicAccessVerifyDto dto);
+        Task<ServiceResult<PublicMyAppointmentsDto>> AccessWithLinkAsync(string slug, string token);
         Task<ServiceResult<PublicMyAppointmentsDto>> AccessWithPasswordAsync(string slug, PublicAccessPasswordDto dto);
         Task<ServiceResult<bool>> SetPasswordAsync(string slug, string accessToken, string password);
         Task<ServiceResult<PublicAppointmentDto>> CancelAsync(string slug, string accessToken, Guid appointmentId, PublicCancelDto dto);
@@ -33,8 +34,11 @@ namespace AgendaApp.Services
         private readonly IValleyService _valley;
         private readonly ICorreoCitasService _correos;
 
-        public PublicService(AgendaProDbContext context, IAppointmentService appointments, AvailabilityService availability, ILogger<PublicService> logger, INotificationService notify, IValleyService valley, ICorreoCitasService correos)
+        private readonly IEnlaceAccesoCliente _acceso;
+
+        public PublicService(AgendaProDbContext context, IAppointmentService appointments, AvailabilityService availability, ILogger<PublicService> logger, INotificationService notify, IValleyService valley, ICorreoCitasService correos, IEnlaceAccesoCliente acceso)
         {
+            _acceso = acceso;
             _context = context;
             _appointments = appointments;
             _availability = availability;
@@ -415,6 +419,23 @@ namespace AgendaApp.Services
             var token = NuevaSesion(client.ClientId);
             await _context.SaveChangesAsync();
             return ServiceResult<PublicMyAppointmentsDto>.Ok(await BuildMyAsync(b, client, token));
+        }
+
+        // Enlace de acceso (correos y WhatsApp del negocio): abre una sesión nueva en este navegador
+        public async Task<ServiceResult<PublicMyAppointmentsDto>> AccessWithLinkAsync(string slug, string token)
+        {
+            const string Vencido = "Este enlace ya venció o no es válido. Entra con tu correo o pídele uno nuevo al negocio.";
+            var b = await FindBusinessAsync(slug);
+            if (b == null) return ServiceResult<PublicMyAppointmentsDto>.NotFound("Empresa no encontrada.");
+            var clientId = _acceso.Validar(token);
+            var client = clientId == null ? null
+                : await _context.Clients.FirstOrDefaultAsync(c => c.ClientId == clientId && c.BusinessId == b.BusinessId);
+            if (client == null) return ServiceResult<PublicMyAppointmentsDto>.Unauthorized(Vencido);
+
+            var sesion = NuevaSesion(client.ClientId);
+            await _context.SaveChangesAsync();
+            _logger.LogInformation("Cliente {ClientId} entró con enlace de acceso en {Slug}.", client.ClientId, slug);
+            return ServiceResult<PublicMyAppointmentsDto>.Ok(await BuildMyAsync(b, client, sesion));
         }
 
         // Genera y envía un código nuevo al correo del cliente (como máximo uno por minuto)

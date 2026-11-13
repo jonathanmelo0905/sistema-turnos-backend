@@ -109,6 +109,7 @@ builder.Services.AddHostedService<EmailOutboxJob>();
 builder.Services.AddScoped<ICorreoCitasService, CorreoCitasService>();
 builder.Services.AddScoped<IReminderService, ReminderService>();
 builder.Services.AddSingleton<IEnlaceFirmado, EnlaceFirmado>();
+builder.Services.AddSingleton<IEnlaceAccesoCliente, EnlaceAccesoCliente>();
 builder.Services.AddScoped<IConfirmacionAsistencia, ConfirmacionAsistencia>();
 builder.Services.AddScoped<IUserPhotoService, UserPhotoService>();
 builder.Services.AddScoped<IPerfilService, PerfilService>();

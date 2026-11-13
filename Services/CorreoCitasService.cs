@@ -28,9 +28,11 @@ namespace AgendaApp.Services
         private readonly IConfiguration _config;
         private readonly ILogger<CorreoCitasService> _logger;
         private readonly IEnlaceFirmado _enlaces;
+        private readonly IEnlaceAccesoCliente _acceso;
 
-        public CorreoCitasService(AgendaProDbContext context, IEmailService email, IConfiguration config, ILogger<CorreoCitasService> logger, IEnlaceFirmado enlaces)
+        public CorreoCitasService(AgendaProDbContext context, IEmailService email, IConfiguration config, ILogger<CorreoCitasService> logger, IEnlaceFirmado enlaces, IEnlaceAccesoCliente acceso)
         {
+            _acceso = acceso;
             _enlaces = enlaces;
             _context = context;
             _email = email;
@@ -77,7 +79,8 @@ namespace AgendaApp.Services
                           <p style="margin:0 0 8px">Hola {H(nombre)},</p>
                           <p style="margin:0 0 16px">Usa este código para ver y gestionar tus turnos en {H(b.Name)}. Vence en {minutos} minutos.</p>
                           <p style="margin:0 0 16px;text-align:center;font-size:32px;font-weight:700;letter-spacing:8px;color:#312e81">{codigo}</p>
-                          <p style="margin:0;color:#6b7280;font-size:13px">Si no pediste este código, ignora este correo: nadie puede entrar sin él.</p>
+                          {(string.IsNullOrWhiteSpace(b.Slug) ? "" : $"""<p style="margin:0 0 16px;text-align:center"><a href="{H(_acceso.Url(b.Slug, client.ClientId, DateTime.UtcNow + EnlaceAccesoCliente.Vigencia))}" style="display:inline-block;padding:12px 22px;border-radius:8px;text-decoration:none;font-weight:600;background:#4f46e5;color:#fff">Entrar a mis turnos</a></p>""")}
+                          <p style="margin:0;color:#6b7280;font-size:13px">Si no pediste este código, ignora este correo: nadie puede entrar sin él ni sin este botón.</p>
                         </div>
                       </div>
                     </div>
@@ -137,7 +140,9 @@ namespace AgendaApp.Services
             var hora = a.DateTimeStart.ToString("h:mm tt", Es);
 
             var clienteUrl = (_config["App:ClienteUrl"] ?? "http://localhost:4400").TrimEnd('/');
-            var enlace = string.IsNullOrWhiteSpace(b.Slug) ? null : $"{clienteUrl}/{b.Slug}/mis-turnos?turno={a.AppointmentId}";
+            // "Gestionar mi cita" entra directo a Mis turnos (enlace de acceso firmado, cuenta fácil T3)
+            var enlace = string.IsNullOrWhiteSpace(b.Slug) ? null
+                : _acceso.Url(b.Slug, a.ClientId, EnlaceAccesoCliente.VenceParaTurno(a.DateTimeStart), a.AppointmentId);
 
             string Fila(string etiqueta, string? valor) => string.IsNullOrWhiteSpace(valor) ? "" :
                 $"""<tr><td style="padding:6px 0;color:#6b7280;width:110px">{etiqueta}</td><td style="padding:6px 0;font-weight:600">{H(valor)}</td></tr>""";

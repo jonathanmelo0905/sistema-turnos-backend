@@ -95,4 +95,15 @@ namespace AgendaApp.Dtos
         [System.ComponentModel.DataAnnotations.MaxLength(250)]
         public string? Reason { get; set; }
     }
+
+    // Enlace de acceso que el negocio manda por WhatsApp (cuenta fácil T3)
+    public class EnlaceAccesoDto
+    {
+        public string Url { get; set; } = null!;
+        public DateTime ExpiresAt { get; set; }
+        public string? ClientName { get; set; }
+        public string? Phone { get; set; }
+        public string Business { get; set; } = null!;
+        public bool Blocked { get; set; }
+    }
 }
