@@ -97,15 +97,23 @@ namespace AgendaApp.Controllers
             return Map(await _public.LookupAsync(slug, dto));
         }
 
-        // Pide un código de acceso por correo. Siempre 200: no revela si el correo es de un cliente
+        // Pide un código de acceso con el correo o el WhatsApp; el código siempre llega al correo.
+        // Siempre 200 y el mismo texto: no revela si el contacto es de un cliente ni cuál es su correo.
         [HttpPost("businesses/{slug}/access/request")]
         [EnableRateLimiting(RateLimitPolicies.PublicoEscritura)]
         [Captcha]
         public async Task<IActionResult> AccessRequest(string slug, [FromBody] PublicAccessRequestDto dto)
         {
             if (!ModelState.IsValid) return BadRequest(ModelState);
-            await _public.RequestAccessCodeAsync(slug, dto.Email);
-            return Ok(new { message = "Si ese correo tiene turnos aquí, te enviamos un código." });
+            var contacto = (dto.Contact ?? dto.Email ?? "").Trim();
+            if (contacto.Length == 0) return BadRequest("Escribe tu correo o tu WhatsApp.");
+            await _public.RequestAccessCodeAsync(slug, contacto);
+            return Ok(new
+            {
+                message = contacto.Contains('@')
+                    ? "Si ese correo tiene turnos aquí, te enviamos un código."
+                    : "Si ese WhatsApp tiene turnos aquí, te enviamos un código al correo con el que reservaste."
+            });
         }
 
         // Verifica el código y devuelve mis turnos con el AccessToken del cliente

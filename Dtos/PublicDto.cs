@@ -70,7 +70,8 @@ namespace AgendaApp.Dtos
         [Required, MinLength(2), MaxLength(150)]
         public string Name { get; set; } = null!;
 
-        // Correo o WhatsApp: al menos uno
+        // En la web los dos son obligatorios (cuenta fácil T2): WhatsApp para avisos, correo para entrar.
+        // Opcionales aquí porque "Saved" (datos guardados) puede traer clientes viejos sin uno de los dos.
         [MaxLength(30)]
         public string? Phone { get; set; }
 
@@ -100,6 +101,11 @@ namespace AgendaApp.Dtos
 
         // Con sesión y datos distintos a los guardados: true los actualiza, false los conserva, null pregunta
         public bool? UpdateMyData { get; set; }
+
+        // Código de 6 números que llegó al correo cuando la reserva respondió Requires = "Codigo":
+        // si es correcto, se abre la sesión y se reserva en la misma llamada
+        [MaxLength(6)]
+        public string? AccessCode { get; set; }
     }
 
     public class PublicAppointmentDto
@@ -126,10 +132,18 @@ namespace AgendaApp.Dtos
 
     public class PublicBookResultDto
     {
-        // Si la reserva no se hizo porque falta un paso: "Acceso" (ese correo o WhatsApp ya tiene cuenta:
-        // entrar primero) o "ConfirmarDatos" (con sesión, lo escrito difiere de lo guardado: ver Saved)
+        // Si la reserva no se hizo porque falta un paso:
+        //  "Codigo": ese correo ya tiene cuenta en la empresa y no hay sesión; se envió un código a CodeSentTo
+        //            y hay que repetir la reserva con AccessCode.
+        //  "ConfirmarDatos": con sesión, lo escrito difiere de lo guardado (ver Saved). Si la sesión se acaba
+        //            de abrir con el código, AccessToken ya viene: guardarlo y repetir con él.
         public string? Requires { get; set; }
         public PublicClientDto? Saved { get; set; }
+        public string? CodeSentTo { get; set; }      // correo enmascarado: j***@gmail.com
+
+        // Reservado para un cliente que ya existía con ese WhatsApp y sin correo: no se abre sesión
+        // (el correo escrito no se le asigna solo). El negocio le puede enviar su enlace de acceso.
+        public bool NoAccess { get; set; }
 
         public PublicAppointmentDto? Appointment { get; set; }
         public string? AccessToken { get; set; }
@@ -147,17 +161,24 @@ namespace AgendaApp.Dtos
         public string Code { get; set; } = null!;      // código de cualquiera de sus reservas
     }
 
-    // Acceso con código por correo
+    // Acceso con código por correo. Contact = correo o WhatsApp (con WhatsApp, el código va al correo
+    // guardado de ese cliente). Email se acepta por compatibilidad con el front anterior.
     public class PublicAccessRequestDto
     {
-        [Required, EmailAddress, MaxLength(150)]
-        public string Email { get; set; } = null!;
+        [MaxLength(150)]
+        public string? Contact { get; set; }
+
+        [MaxLength(150)]
+        public string? Email { get; set; }
     }
 
     public class PublicAccessVerifyDto
     {
-        [Required, EmailAddress, MaxLength(150)]
-        public string Email { get; set; } = null!;
+        [MaxLength(150)]
+        public string? Contact { get; set; }
+
+        [MaxLength(150)]
+        public string? Email { get; set; }
 
         [Required, MinLength(6), MaxLength(6)]
         public string Code { get; set; } = null!;
