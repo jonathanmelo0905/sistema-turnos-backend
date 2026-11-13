@@ -48,22 +48,29 @@ namespace AgendaApp.Services
             if (client.BusinessId == Guid.Empty)
                 return ServiceResult<ClientsDto>.BadRequest("El BusinessId es obligatorio.");
 
-            var exists = await _context.Clients
-                .AnyAsync(c => c.BusinessId == client.BusinessId && c.Phone == client.Phone);
+            // Misma regla que la web y el panel: celular normalizado (Telefonos), correo en minúsculas
+            var telefono = Telefonos.Normalizar(client.Phone);
+            var email = string.IsNullOrWhiteSpace(client.Email) ? null : client.Email.Trim().ToLowerInvariant();
+            if (telefono == null && email == null)
+                return ServiceResult<ClientsDto>.BadRequest("Deja al menos un celular o un correo.");
+            if (telefono != null && !Telefonos.Valido(telefono))
+                return ServiceResult<ClientsDto>.BadRequest("El celular debe tener entre 7 y 15 dígitos.");
 
-            if (exists)
+            if (telefono != null && await _context.Clients.AnyAsync(c => c.BusinessId == client.BusinessId && c.Phone == telefono))
             {
-                _logger.LogWarning("Intento de crear cliente duplicado (teléfono {Phone}) en negocio {BusinessId}.", client.Phone, client.BusinessId);
+                _logger.LogWarning("Intento de crear cliente duplicado (teléfono) en negocio {BusinessId}.", client.BusinessId);
                 return ServiceResult<ClientsDto>.Conflict("Ya existe un cliente con ese número de teléfono en este negocio.");
             }
+            if (email != null && await _context.Clients.AnyAsync(c => c.BusinessId == client.BusinessId && c.Email == email))
+                return ServiceResult<ClientsDto>.Conflict("Ya existe un cliente con ese correo en este negocio.");
 
             var cliente = new Client
             {
                 ClientId = Guid.NewGuid(),
                 BusinessId = client.BusinessId,
-                Email = client.Email,
-                Name = client.Name,
-                Phone = client.Phone,
+                Email = email,
+                Name = client.Name?.Trim(),
+                Phone = telefono,
                 Notes = client.Notes,
                 CreatedAt = DateTime.UtcNow
             };
@@ -95,17 +102,16 @@ namespace AgendaApp.Services
 
             // Igual que la reserva web: celular solo en dígitos, correo en minúsculas; al menos uno de los dos
             var nombre = client.Name?.Trim();
-            var tel = new string((client.Phone ?? "").Where(char.IsDigit).ToArray());
+            var telefono = Telefonos.Normalizar(client.Phone);
             var correo = client.Email?.Trim().ToLowerInvariant();
             if (string.IsNullOrEmpty(nombre) || nombre.Length < 2)
                 return ServiceResult.BadRequest("Escribe el nombre del cliente.");
-            if (tel.Length == 0 && string.IsNullOrEmpty(correo))
+            if (telefono == null && string.IsNullOrEmpty(correo))
                 return ServiceResult.BadRequest("Deja al menos un celular o un correo.");
-            if (tel.Length > 0 && (tel.Length < 7 || tel.Length > 15))
+            if (telefono != null && !Telefonos.Valido(telefono))
                 return ServiceResult.BadRequest("El celular debe tener entre 7 y 15 dígitos.");
             if (!string.IsNullOrEmpty(correo) && !NombreUsuario.CorreoValido(correo))
                 return ServiceResult.BadRequest("El correo no es válido.");
-            var telefono = tel.Length == 0 ? null : tel;
             var email = string.IsNullOrEmpty(correo) ? null : correo;
 
             // Antes comparaba también los teléfonos vacíos (null == null) y chocaba con cualquier cliente sin celular
@@ -251,7 +257,7 @@ namespace AgendaApp.Services
             var texto = SinTildes(f.Q?.Trim());
             if (texto.Length > 0)
             {
-                var digitos = new string(texto.Where(char.IsDigit).ToArray());
+                var digitos = Telefonos.Digitos(texto);
                 q = q.Where(c => SinTildes(c.Name).Contains(texto) || (c.Email ?? "").Contains(texto)
                     || (digitos.Length >= 3 && (c.Phone ?? "").Contains(digitos)));
             }

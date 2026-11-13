@@ -213,6 +213,16 @@ using (var scope = app.Services.CreateScope())
     await SlugHelper.BackfillAsync(scope.ServiceProvider.GetRequiredService<AgendaProDbContext>());
 }
 
+// Clientes con el celular y el correo en la regla única, y repetidos fusionados (idempotente).
+// "revisar-clientes" solo cuenta lo que haría y termina.
+using (var scope = app.Services.CreateScope())
+{
+    var soloRevisar = args.Contains("revisar-clientes");
+    await ClientesFusion.RunAsync(scope.ServiceProvider.GetRequiredService<AgendaProDbContext>(),
+        scope.ServiceProvider.GetRequiredService<ILoggerFactory>().CreateLogger("Clientes"), escribir: !soloRevisar);
+    if (soloRevisar) return;
+}
+
 // Solo desarrollo: "dotnet run -- seed-historial" genera historial demo y termina
 if (args.Contains("seed-historial") && app.Environment.IsDevelopment())
 {

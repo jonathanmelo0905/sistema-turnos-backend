@@ -77,7 +77,7 @@ namespace AgendaApp.Controllers
             if (texto.Length < 2) return Ok(new List<ClientSearchDto>());
 
             var veContactos = await _tenant.HasPermissionAsync(PermissionCodes.ClientsContactsView);
-            var digitos = new string(texto.Where(char.IsDigit).ToArray());
+            var digitos = Telefonos.Digitos(texto);
 
             var lista = await _context.Clients.AsNoTracking()
                 .Where(c => c.BusinessId == _tenant.BusinessId &&

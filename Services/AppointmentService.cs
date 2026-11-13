@@ -666,10 +666,13 @@ namespace AgendaApp.Services
             if (string.IsNullOrWhiteSpace(dto.NewClient.Phone) && string.IsNullOrWhiteSpace(dto.NewClient.Email))
                 return ServiceResult<Guid>.BadRequest("Para un cliente nuevo indica al menos su teléfono o su correo.");
 
-            var phone = dto.NewClient.Phone?.Trim();
-            var email = dto.NewClient.Email?.Trim().ToLowerInvariant();
+            // Celular con la regla única (Telefonos): "+57 300 123 4567" y "3001234567" son el mismo cliente
+            var phone = Telefonos.Normalizar(dto.NewClient.Phone);
+            var email = string.IsNullOrWhiteSpace(dto.NewClient.Email) ? null : dto.NewClient.Email.Trim().ToLowerInvariant();
+            if (phone != null && !Telefonos.Valido(phone))
+                return ServiceResult<Guid>.BadRequest("El celular debe tener entre 7 y 15 dígitos.");
             var existing = await _context.Clients.FirstOrDefaultAsync(c => c.BusinessId == businessId &&
-                ((phone != null && phone != "" && c.Phone == phone) || (email != null && email != "" && c.Email == email)));
+                ((phone != null && c.Phone == phone) || (email != null && c.Email == email)));
             if (existing != null && !actualizarContacto)
                 return ServiceResult<Guid>.Ok(existing.ClientId);
             if (existing != null)

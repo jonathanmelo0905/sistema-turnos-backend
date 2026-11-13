@@ -172,11 +172,11 @@ namespace AgendaApp.Services
 
             if (!dto.AcceptTerms)
                 return ServiceResult<PublicBookResultDto>.BadRequest("Acepta los términos y la política de privacidad para reservar.");
-            var digits = new string((dto.Client.Phone ?? "").Where(char.IsDigit).ToArray());
+            var digits = Telefonos.Digitos(dto.Client.Phone);
             var correo = dto.Client.Email?.Trim().ToLowerInvariant();
             if (digits.Length == 0 && string.IsNullOrEmpty(correo))
                 return ServiceResult<PublicBookResultDto>.BadRequest("Escribe tu correo o tu WhatsApp para poder avisarte de tu cita.");
-            if (digits.Length > 0 && digits.Length < 7) return ServiceResult<PublicBookResultDto>.BadRequest("Escribe un WhatsApp válido.");
+            if (digits.Length > 0 && !Telefonos.Valido(digits)) return ServiceResult<PublicBookResultDto>.BadRequest("Escribe un WhatsApp válido.");
             if (dto.Start < DateTime.Now.AddMinutes(b.MinAdvanceMinutes))
                 return ServiceResult<PublicBookResultDto>.BadRequest($"Esta empresa recibe reservas con al menos {TextoAntelacion(b.MinAdvanceMinutes)} de anticipación. Elige una hora más adelante.");
             if (dto.Start.Date > DateTime.Today.AddDays(b.MaxDaysAhead - 1))
@@ -289,7 +289,7 @@ namespace AgendaApp.Services
             if (b == null) return ServiceResult<PublicMyAppointmentsDto>.NotFound("Empresa no encontrada.");
 
             var contacto = dto.Contact.Trim().ToLowerInvariant();
-            var digitos = Telefono(contacto);
+            var digitos = Telefonos.Digitos(contacto);
             var codigo = dto.Code.Trim().ToLowerInvariant();
 
             // Comparación exacta del correo o del celular normalizado (antes bastaba con que lo contuviera)
@@ -400,7 +400,7 @@ namespace AgendaApp.Services
             if (b == null) return ServiceResult<PublicMyAppointmentsDto>.NotFound("Empresa no encontrada.");
 
             var contacto = dto.Contact.Trim().ToLowerInvariant();
-            var candidatos = await ClientesPorContactoAsync(b.BusinessId, contacto, Telefono(contacto), soloConClave: true);
+            var candidatos = await ClientesPorContactoAsync(b.BusinessId, contacto, Telefonos.Digitos(contacto), soloConClave: true);
 
             var client = candidatos.FirstOrDefault(c => BCrypt.Net.BCrypt.Verify(dto.Password, c.PasswordHash));
             if (client == null)
@@ -785,24 +785,15 @@ namespace AgendaApp.Services
         private static string HashToken(string token) =>
             Convert.ToHexString(SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(token))).ToLowerInvariant();
 
-        // Solo dígitos, sin el indicativo 57 de Colombia (3001234567 y +57 300 123 4567 son el mismo)
-        private static string Telefono(string? texto)
-        {
-            var d = new string((texto ?? "").Where(char.IsDigit).ToArray());
-            return d.Length == 12 && d.StartsWith("57") ? d[2..] : d;
-        }
-
-        // Clientes de la empresa con ese correo exacto o ese celular exacto (normalizado)
+        // Clientes de la empresa con ese correo exacto o ese celular exacto (normalizado con Telefonos)
         private async Task<List<Client>> ClientesPorContactoAsync(Guid businessId, string contacto, string digitos, bool soloConClave)
         {
             var esCorreo = contacto.Contains('@');
-            if (!esCorreo && digitos.Length < 7) return new();
-            var cola = esCorreo ? "" : digitos[^7..];
+            if (!esCorreo && !Telefonos.Valido(digitos)) return new();
             var q = _context.Clients.Where(c => c.BusinessId == businessId &&
-                (esCorreo ? c.Email == contacto : c.Phone != null && c.Phone.EndsWith(cola)));
+                (esCorreo ? c.Email == contacto : c.Phone == digitos));
             if (soloConClave) q = q.Where(c => c.PasswordHash != null);
-            var lista = await q.ToListAsync();
-            return esCorreo ? lista : lista.Where(c => Telefono(c.Phone) == digitos).ToList();
+            return await q.ToListAsync();
         }
     }
 }
