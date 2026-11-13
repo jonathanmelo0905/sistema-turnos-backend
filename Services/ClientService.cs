@@ -162,7 +162,7 @@ namespace AgendaApp.Services
         {
             var clientes = await _context.Clients.AsNoTracking()
                 .Where(c => c.BusinessId == businessId && (soloCliente == null || c.ClientId == soloCliente))
-                .Select(c => new { c.ClientId, c.Name, c.Phone, c.Email, c.CreatedAt, Cuenta = c.PasswordHash != null, c.Blocked })
+                .Select(c => new { c.ClientId, c.Name, c.Phone, c.Email, c.CreatedAt, Cuenta = c.Email != null || c.PasswordHash != null, c.Blocked })
                 .ToListAsync();
             var turnos = await _context.Appointments.AsNoTracking()
                 .Where(a => a.BusinessId == businessId && (soloCliente == null || a.ClientId == soloCliente))
@@ -288,7 +288,7 @@ namespace AgendaApp.Services
             var resumen = items.FirstOrDefault() ?? new ClienteListaItemDto
             {
                 ClientId = cliente.ClientId, Name = cliente.Name, Phone = cliente.Phone, Email = cliente.Email,
-                Since = cliente.CreatedAt, HasAccount = cliente.PasswordHash != null, Blocked = cliente.Blocked
+                Since = cliente.CreatedAt, HasAccount = cliente.Email != null || cliente.PasswordHash != null, Blocked = cliente.Blocked
             };
 
             var servicios = await _context.Services.AsNoTracking().Where(s => s.BusinessId == businessId)

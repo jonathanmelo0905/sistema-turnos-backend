@@ -21,6 +21,7 @@ namespace AgendaApp.Dtos
         public string? Phone { get; set; }
         public string? Email { get; set; }
         public DateTime? Since { get; set; }
+        // Con acceso web (cuenta fácil): tiene correo (entra con un código) o contraseña
         public bool HasAccount { get; set; }
         public bool Blocked { get; set; }
         public bool IsNew { get; set; }
