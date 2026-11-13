@@ -129,7 +129,7 @@ namespace AgendaApp.Services
                       <p>Usa este botón para elegir una contraseña nueva. El enlace sirve una sola vez y vence en 24 horas.</p>
                       <p style="margin:22px 0"><a href="{enlace}" style="background:#4f46e5;color:#fff;text-decoration:none;padding:12px 22px;border-radius:10px;font-weight:600">Elegir contraseña nueva</a></p>
                       <p style="font-size:13px;color:#64748b">Si no lo pediste, ignora este correo: tu contraseña actual sigue funcionando.</p>
-                      <p style="margin:24px 0 0;font-size:12px;color:#64748b">Turnos · agenda en línea para negocios de servicios</p>
+                      <p style="margin:24px 0 0;font-size:12px;color:#64748b">Azuenda · Agenda en línea para tu negocio</p>
                     </div>
                     """, replyTo: _config["Plataforma:CorreoOperador"]);
                 return true;

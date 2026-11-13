@@ -88,7 +88,7 @@ namespace AgendaApp.Services
             var from = smtp["From"] ?? "no-responder@turnos.local";
 
             var msg = new MimeMessage();
-            msg.From.Add(new MailboxAddress(fromName ?? "Turnos", from));
+            msg.From.Add(new MailboxAddress(fromName ?? "Azuenda", from));
             msg.To.Add(MailboxAddress.Parse(to));
             // Las respuestas del cliente le llegan a la empresa, no al remitente del sistema
             if (!string.IsNullOrWhiteSpace(replyTo)) msg.ReplyTo.Add(MailboxAddress.Parse(replyTo));

@@ -348,7 +348,7 @@ namespace AgendaApp.Services
         {
             var a = await _context.SiteSettings.AsNoTracking().FirstOrDefaultAsync(x => x.Id == 1);
             if (a == null)
-                return new SiteSettingsDto { BrandName = "Turnos", HeroTitle = "Tu agenda llena, sin llamadas ni mensajes perdidos" };
+                return new SiteSettingsDto { BrandName = "Azuenda", HeroTitle = "Tu agenda llena, sin llamadas ni mensajes perdidos" };
             return new SiteSettingsDto
             {
                 BrandName = a.BrandName,

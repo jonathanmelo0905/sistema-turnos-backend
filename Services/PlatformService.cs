@@ -262,7 +262,7 @@ namespace AgendaApp.Services
                     <div style="font-family:Segoe UI,Arial,sans-serif;max-width:520px;margin:0 auto;padding:28px;color:#0f172a">
                       <h2 style="margin:0 0 12px;color:#4f46e5">{titulo}</h2>
                       {cuerpo}
-                      <p style="margin:24px 0 0;font-size:12px;color:#64748b">Turnos · agenda en línea para negocios de servicios</p>
+                      <p style="margin:24px 0 0;font-size:12px;color:#64748b">Azuenda · Agenda en línea para tu negocio</p>
                     </div>
                     """, replyTo: _config["Plataforma:CorreoOperador"]);
             }
@@ -297,7 +297,7 @@ namespace AgendaApp.Services
                     <div style="font-family:Segoe UI,Arial,sans-serif;max-width:520px;margin:0 auto;padding:28px;color:#0f172a">
                       <h2 style="margin:0 0 12px;color:#4f46e5">{titulo}</h2>
                       {cuerpo}
-                      <p style="margin:24px 0 0;font-size:12px;color:#64748b">Turnos · agenda en línea para negocios de servicios</p>
+                      <p style="margin:24px 0 0;font-size:12px;color:#64748b">Azuenda · Agenda en línea para tu negocio</p>
                     </div>
                     """, replyTo: _config["Plataforma:CorreoOperador"]);
             }
