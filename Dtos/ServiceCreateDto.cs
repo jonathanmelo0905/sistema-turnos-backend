@@ -11,7 +11,7 @@ namespace AgendaApp.Dtos
         [MaxLength(100)]
         public string Name { get; set; } = string.Empty; // Nombre del servicio
 
-        [MaxLength(250)]
+        [MaxLength(500)]
         public string? Description { get; set; } // Descripción opcional del servicio
 
         [Required]

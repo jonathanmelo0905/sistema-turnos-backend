@@ -44,6 +44,10 @@ namespace AgendaApp.Context
         // Si no (administrativo), gestiona sin atender y cuenta en Plan.MaxStaff. Ver CuposService.
         public bool IsWorker { get; set; } = true;
 
+        // Visible en la página web de la empresa: si es false sigue activo (entra al panel, atiende y recibe turnos
+        // desde el panel, ocupa cupo) pero no sale en la web ni se le puede reservar en línea.
+        public bool ShowOnWeb { get; set; } = true;
+
         // Bloqueo por intentos fallidos de login: desde el 5.º, espera creciente (LockedUntil en UTC).
         public int FailedLogins { get; set; }
         public DateTime? LockedUntil { get; set; }

@@ -44,6 +44,9 @@ namespace AgendaApp.Context
         // true = la empresa no atiende los festivos de Colombia (FestivosColombia)
         public bool ClosedOnHolidays { get; set; } = false;
 
+        // Festivos puntuales que se apartan de ClosedOnHolidays (abre uno aunque cierre todos, o al revés). Ver FestivosEmpresa
+        public ICollection<BusinessHolidayOverride> HolidayOverrides { get; set; } = new List<BusinessHolidayOverride>();
+
         // Recordatorio automático por correo al cliente (Fase 10 T2): 24 h antes y, opcional, 2 h antes
         public bool AutoReminder24h { get; set; } = true;
 
@@ -132,6 +135,10 @@ namespace AgendaApp.Context
         // Si es true, cada persona del equipo cambia en Mi perfil su nombre y su foto (los que ven los clientes);
         // si no, solo el dueño los cambia desde Equipo. Teléfono, correo y contraseña los cambia siempre cada uno.
         public bool TeamEditsPublicProfile { get; set; } = true;
+
+        // Contacto protegido: si es true, solo el dueño y quien tiene clients.contacts.view ven el teléfono y el correo
+        // de los clientes (quien atiende el turno deja de verlos). Ver ContactoCliente.
+        public bool ProtectClientContact { get; set; } = false;
 
         // Contabilidad: NIT o documento que sale en los comprobantes y si las propinas se entregan en el cierre
         // (true: se suman al pago del trabajador; false: ya se le entregaron al momento y solo se informan)

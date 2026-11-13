@@ -76,7 +76,31 @@ namespace AgendaApp.Services
             _context.BusinessSchedules.AddRange(newSchedule);
 
             var business = await _context.Businesses.FirstAsync(b => b.BusinessId == businessId);
+            var reglaCambio = dto.ClosedOnHolidays.HasValue && dto.ClosedOnHolidays.Value != business.ClosedOnHolidays;
             if (dto.ClosedOnHolidays.HasValue) business.ClosedOnHolidays = dto.ClosedOnHolidays.Value;
+
+            // Festivos puntuales (solo desde hoy: los pasados quedan como estaban)
+            if (dto.Holidays != null || reglaCambio)
+            {
+                var hoy = DateTime.Today;
+                foreach (var h in dto.Holidays ?? new())
+                    if (FestivosColombia.De(h.Date) == null)
+                        return ServiceResult<BusinessScheduleResponseDto>.BadRequest($"El {h.Date:dd/MM/yyyy} no es festivo en Colombia.");
+
+                var futuras = await _context.BusinessHolidayOverrides
+                    .Where(o => o.BusinessId == businessId && o.Date >= hoy).ToListAsync();
+                _context.BusinessHolidayOverrides.RemoveRange(futuras);
+                // Solo se guardan las diferencias con la regla general
+                foreach (var h in (dto.Holidays ?? new()).Where(h => h.Date.Date >= hoy && h.Open == business.ClosedOnHolidays)
+                             .GroupBy(h => h.Date.Date).Select(g => g.Last()))
+                    _context.BusinessHolidayOverrides.Add(new BusinessHolidayOverride
+                    {
+                        OverrideId = Guid.NewGuid(),
+                        BusinessId = businessId,
+                        Date = h.Date.Date,
+                        Open = h.Open
+                    });
+            }
 
             await _context.SaveChangesAsync();
 
@@ -93,7 +117,8 @@ namespace AgendaApp.Services
                         IsOpen = d.IsOpen,
                         OpenTime = d.OpenTime,
                         CloseTime = d.CloseTime
-                    }).ToList()
+                    }).ToList(),
+                ClosedOnHolidays = business.ClosedOnHolidays
             });
         }
     }

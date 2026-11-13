@@ -13,8 +13,46 @@ namespace AgendaApp.Dtos
         public bool Active { get; set; }
         public bool IsPrincipal { get; set; }   // propietario principal de la empresa
         public bool IsWorker { get; set; }      // atiende clientes; si no, administrativo
+        public bool ShowOnWeb { get; set; }     // sale en la página web y recibe reservas en línea
         // Solo al crear: no había cupo en el plan y quedó desactivado (con el motivo)
         public string? InactiveReason { get; set; }
         public DateTime CreatedAt { get; set; }
+    }
+
+    // Turno abierto de una persona (antes de desactivarla hay que cederlo, reprogramarlo o terminarlo)
+    public class OpenAppointmentDto
+    {
+        public Guid AppointmentId { get; set; }
+        public DateTime DateTimeStart { get; set; }
+        public DateTime DateTimeEnd { get; set; }
+        public string Status { get; set; } = "";
+        public string? ClientName { get; set; }
+        public Guid ServiceId { get; set; }
+        public string? ServiceName { get; set; }
+        // Ya pasó o está en atención: no se puede ceder, hay que cerrarlo (atendido, no asistió o cancelado)
+        public bool MustClose { get; set; }
+    }
+
+    public class TransferOpenDto
+    {
+        // null = a quien esté libre a esa hora y preste el servicio (el de menos turnos ese día)
+        public Guid? ToUserId { get; set; }
+    }
+
+    public class TransferOpenResultDto
+    {
+        public int Transferred { get; set; }
+        public List<TransferFailDto> Failed { get; set; } = new();
+    }
+
+    public class TransferFailDto
+    {
+        public Guid AppointmentId { get; set; }
+        public string Reason { get; set; } = "";
+    }
+
+    public class ShowOnWebDto
+    {
+        public bool ShowOnWeb { get; set; }
     }
 }

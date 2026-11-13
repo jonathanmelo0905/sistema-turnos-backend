@@ -105,6 +105,7 @@ namespace AgendaApp.Services.Contabilidad
                     UserId = u.UserId,
                     Name = u.Name,
                     PhotoUrl = u.PhotoUrl,
+                    Active = u.Active,
                     DocumentNumber = perfil?.DocumentNumber,
                     PaymentAccount = perfil?.PaymentAccount,
                     Scheme = esquema.Tipo,
@@ -254,7 +255,7 @@ namespace AgendaApp.Services.Contabilidad
                 ByWorker = equipo.Where(e => e.Services > 0 || e.Cost > 0)
                     .Select(e => new PersonaContableDto
                     {
-                        UserId = e.UserId, Name = e.Name, PhotoUrl = e.PhotoUrl, Services = e.Services, Production = e.Production, Cost = e.Cost,
+                        UserId = e.UserId, Name = e.Name, PhotoUrl = e.PhotoUrl, Active = e.Active, Services = e.Services, Production = e.Production, Cost = e.Cost,
                         Share = totalProd > 0 ? Math.Round(e.Production * 100 / totalProd, 1) : 0
                     })
                     .OrderByDescending(e => e.Production).ToList(),

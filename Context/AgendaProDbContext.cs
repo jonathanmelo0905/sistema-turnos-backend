@@ -46,6 +46,7 @@ namespace AgendaApp.Context
         public DbSet<ContactRequest> ContactRequests { get; set; }
         public DbSet<SiteAddon> SiteAddons { get; set; }
         public DbSet<SubscriptionPayment> SubscriptionPayments { get; set; }
+        public DbSet<BusinessHolidayOverride> BusinessHolidayOverrides { get; set; }
 
         protected override void OnModelCreating(ModelBuilder modelBuilder)
         {
@@ -256,6 +257,12 @@ namespace AgendaApp.Context
             Col<PayClosureLine>(x => x.LineId); Col<PayClosureLine>(x => x.ClosureWorkerId); Col<PayClosureLine>(x => x.AppointmentId);
             modelBuilder.Entity<PayClosureLine>().HasOne(x => x.Worker).WithMany(w => w.Lines).HasForeignKey(x => x.ClosureWorkerId).OnDelete(DeleteBehavior.Cascade);
             modelBuilder.Entity<Business>().Property(b => b.TipsPaidInClosure).HasDefaultValue(true);
+
+            // Festivos a elección, contacto protegido y visibilidad en la web
+            Col<BusinessHolidayOverride>(x => x.OverrideId); Col<BusinessHolidayOverride>(x => x.BusinessId);
+            modelBuilder.Entity<BusinessHolidayOverride>().HasIndex(x => new { x.BusinessId, x.Date }).IsUnique().HasDatabaseName("IX_BusinessHolidayOverrides_Business_Date");
+            modelBuilder.Entity<BusinessHolidayOverride>().HasOne(x => x.Business).WithMany(b => b.HolidayOverrides).HasForeignKey(x => x.BusinessId).OnDelete(DeleteBehavior.Cascade);
+            modelBuilder.Entity<User>().Property(u => u.ShowOnWeb).HasDefaultValue(true);
 
             // 🔒 Índices para que el SELECT ... FOR UPDATE de no-solapamiento (CU-04) bloquee
             // solo el rango de fechas relevante por colaborador/cliente, no toda su historia.

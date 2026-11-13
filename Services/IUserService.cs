@@ -9,5 +9,6 @@ namespace AgendaApp.Services
         Task<ServiceResult<UserResponseDto>> CreateUserAsync(CreateUserDto dto);
         Task<ServiceResult<bool>> UpdateUserAsync(Guid id, UpdateUserDto dto);
         Task<bool> DeleteUserAsync(Guid id);
+        Task<int> TurnosAbiertosAsync(Guid userId);
     }
 }

@@ -18,7 +18,7 @@ namespace AgendaApp.Controllers
             _availabilityService = availabilityService;
         }
 
-        // GET /api/availability?userId={guid}&serviceId={guid?}&startDate={date}&endDate={date}
+        // GET /api/availability?userId={guid}&serviceId={guid?}&startDate={date}&endDate={date}&excludeAppointmentId={guid?}
         // Público: el cliente sin cuenta necesita consultar disponibilidad antes de agendar (igual que ServicesController.GetServices)
         [HttpGet]
         [AllowAnonymous]
@@ -27,11 +27,12 @@ namespace AgendaApp.Controllers
             [FromQuery] Guid userId,
             [FromQuery] Guid? serviceId,
             [FromQuery] DateTime startDate,
-            [FromQuery] DateTime endDate)
+            [FromQuery] DateTime endDate,
+            [FromQuery] Guid? excludeAppointmentId)
         {
             // Sin sesión = cliente: se aplican antelación mínima y días hacia adelante
             var publico = User.Identity?.IsAuthenticated != true;
-            var result = await _availabilityService.GetAvailableSlotsAsync(userId, serviceId, startDate, endDate, publico);
+            var result = await _availabilityService.GetAvailableSlotsAsync(userId, serviceId, startDate, endDate, publico, excludeAppointmentId);
 
             return result.ErrorType switch
             {
@@ -41,16 +42,16 @@ namespace AgendaApp.Controllers
             };
         }
 
-        // GET /api/availability/service?businessId=&serviceId=&date=
+        // GET /api/availability/service?businessId=&serviceId=&date=&excludeAppointmentId= (el turno que se reprograma no se cuenta como ocupado)
         // Quién presta el servicio y a qué horas puede empezar ese día (reserva con "cualquiera")
         [HttpGet("service")]
         [AllowAnonymous]
         [EnableRateLimiting(RateLimitPolicies.PublicoLectura)]
         public async Task<ActionResult<List<StaffAvailabilityDto>>> GetServiceAvailability(
-            [FromQuery] Guid businessId, [FromQuery] Guid serviceId, [FromQuery] DateTime date)
+            [FromQuery] Guid businessId, [FromQuery] Guid serviceId, [FromQuery] DateTime date, [FromQuery] Guid? excludeAppointmentId)
         {
             var publico = User.Identity?.IsAuthenticated != true;
-            var result = await _availabilityService.GetServiceAvailabilityAsync(businessId, serviceId, date, publico);
+            var result = await _availabilityService.GetServiceAvailabilityAsync(businessId, serviceId, date, publico, excludeAppointmentId);
             return result.ErrorType == ServiceErrorType.NotFound ? NotFound(result.Error) : Ok(result.Data);
         }
     }

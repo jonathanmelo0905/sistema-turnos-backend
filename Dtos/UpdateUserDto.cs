@@ -11,6 +11,8 @@ namespace AgendaApp.Dtos
         public bool Active { get; set; } = true;
         // null = no cambia. Activar o cambiar de tipo exige cupo en el plan (CuposService)
         public bool? IsWorker { get; set; }
+        // null = no cambia. false = sigue activo pero no sale en la página web ni recibe reservas en línea
+        public bool? ShowOnWeb { get; set; }
 
         // Opcional: el dueño asigna una contraseña nueva (mínimo 6 caracteres)
         public string? NewPassword { get; set; }

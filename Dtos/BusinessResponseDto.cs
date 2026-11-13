@@ -29,6 +29,7 @@ namespace AgendaApp.Dtos
         public bool AutoReminder24h { get; set; }
         public bool AutoReminder2h { get; set; }
         public bool TeamEditsPublicProfile { get; set; }
+        public bool ProtectClientContact { get; set; }
         public int PlanId { get; set; }
         public DateTime CreatedAt { get; set; }
 

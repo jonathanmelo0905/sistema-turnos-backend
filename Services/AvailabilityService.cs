@@ -92,7 +92,9 @@ namespace AgendaApp.Services
         /// Si no se indica, devuelve los huecos crudos sin filtrar por duración (caso colaborador viendo su agenda).
         /// </summary>
         /// <param name="publico">Reserva sin sesión: aplica la antelación mínima y los días hacia adelante de la empresa.</param>
-        public async Task<ServiceResult<AvailabilityResponseDto>> GetAvailableSlotsAsync(Guid userId, Guid? serviceId, DateTime startDate, DateTime endDate, bool publico = false)
+        /// <param name="excludeAppointmentId">Turno que se está reprogramando: su propio horario cuenta como libre
+        /// (así se puede correr 15 min dentro de su misma franja). Solo aplica si el turno es de la misma empresa.</param>
+        public async Task<ServiceResult<AvailabilityResponseDto>> GetAvailableSlotsAsync(Guid userId, Guid? serviceId, DateTime startDate, DateTime endDate, bool publico = false, Guid? excludeAppointmentId = null)
         {
             startDate = startDate.Date;
             endDate = endDate.Date;
@@ -106,6 +108,9 @@ namespace AgendaApp.Services
             var user = await _context.Users.AsNoTracking().FirstOrDefaultAsync(u => u.UserId == userId);
             if (user == null || !user.Active)
                 return ServiceResult<AvailabilityResponseDto>.NotFound("El colaborador no existe o está inactivo.");
+            // Oculto en la web: no se le reserva en línea (sí se reprograma un turno que ya tiene con él)
+            if (publico && !user.ShowOnWeb && excludeAppointmentId == null)
+                return ServiceResult<AvailabilityResponseDto>.NotFound("Esta persona no recibe reservas en línea.");
 
             int? durationMin = null;
 
@@ -123,6 +128,10 @@ namespace AgendaApp.Services
 
                 durationMin = service.DurationMin;
             }
+
+            if (excludeAppointmentId.HasValue &&
+                !await _context.Appointments.AnyAsync(a => a.AppointmentId == excludeAppointmentId.Value && a.BusinessId == user.BusinessId))
+                excludeAppointmentId = null;
 
             var politica = await _context.Businesses.AsNoTracking().Where(b => b.BusinessId == user.BusinessId)
                 .Select(b => new { b.MinAdvanceMinutes, b.BufferMinutes, b.MaxDaysAhead }).FirstAsync();
@@ -148,6 +157,7 @@ namespace AgendaApp.Services
                 // Restar citas existentes de ese día
                 var appointments = await _context.Appointments
                     .Where(a => a.UserId == userId
+                        && a.AppointmentId != excludeAppointmentId
                         && !AppointmentFreeStatus.All.Contains(a.Status)
                         && a.DateTimeStart < date.AddDays(1) && a.DateTimeEnd > date)
                     .ToListAsync();
@@ -200,7 +210,7 @@ namespace AgendaApp.Services
         /// <summary>
         /// Para reservar: quién presta el servicio y a qué horas puede empezar ese día.
         /// </summary>
-        public async Task<ServiceResult<List<StaffAvailabilityDto>>> GetServiceAvailabilityAsync(Guid businessId, Guid serviceId, DateTime date, bool publico = false)
+        public async Task<ServiceResult<List<StaffAvailabilityDto>>> GetServiceAvailabilityAsync(Guid businessId, Guid serviceId, DateTime date, bool publico = false, Guid? excludeAppointmentId = null)
         {
             var service = await _context.Services.AsNoTracking()
                 .FirstOrDefaultAsync(s => s.ServiceId == serviceId && s.BusinessId == businessId && s.Active);
@@ -208,7 +218,8 @@ namespace AgendaApp.Services
                 return ServiceResult<List<StaffAvailabilityDto>>.NotFound("El servicio no existe o está desactivado.");
 
             var staff = await _context.UserServices.AsNoTracking()
-                .Where(us => us.ServiceId == serviceId && us.User.Active && us.User.IsWorker && us.User.BusinessId == businessId)
+                .Where(us => us.ServiceId == serviceId && us.User.Active && us.User.IsWorker && us.User.BusinessId == businessId
+                    && (!publico || us.User.ShowOnWeb))
                 .Select(us => new { us.UserId, us.User.Name })
                 .OrderBy(u => u.Name)
                 .ToListAsync();
@@ -216,7 +227,7 @@ namespace AgendaApp.Services
             var result = new List<StaffAvailabilityDto>();
             foreach (var u in staff)
             {
-                var day = await GetAvailableSlotsAsync(u.UserId, serviceId, date.Date, date.Date, publico);
+                var day = await GetAvailableSlotsAsync(u.UserId, serviceId, date.Date, date.Date, publico, excludeAppointmentId);
                 var d = day.Data?.Days.FirstOrDefault();
                 result.Add(new StaffAvailabilityDto
                 {
@@ -260,8 +271,7 @@ namespace AgendaApp.Services
             if (businessSchedule == null || !businessSchedule.IsOpen)
                 return new List<(TimeSpan, TimeSpan)>();
 
-            if (FestivosColombia.De(date) != null
-                && await _context.Businesses.AnyAsync(b => b.BusinessId == businessId && b.ClosedOnHolidays))
+            if (await FestivosEmpresa.CerradoAsync(_context, businessId, date) != null)
                 return new List<(TimeSpan, TimeSpan)>();
 
             if (!TimeSpan.TryParse(businessSchedule.OpenTime, out var businessOpen) ||
@@ -363,6 +373,137 @@ namespace AgendaApp.Services
                 .FirstOrDefaultAsync();
             if (t == null) return null;
             return t.IsPartial ? $"{t.Type} {t.StartTime}-{t.EndTime}" : t.Type;
+        }
+
+        /// <summary>
+        /// Franjas de un día en que cada colaborador no recibe turnos (empresa cerrada, fuera de su jornada,
+        /// pausa, bloqueos puntuales y ausencias aprobadas). Misma lógica que GetDayIntervalsAsync, pero
+        /// conservando el porqué de cada franja para pintarla en la agenda.
+        /// </summary>
+        /// <param name="conMotivo">Usuarios de los que se puede mostrar el motivo libre (ausencias y bloqueos).</param>
+        public async Task<List<AgendaUserBlocksDto>> GetAgendaBlocksAsync(Guid businessId, DateTime date, List<Guid>? userIds, Func<Guid, bool> conMotivo)
+        {
+            date = date.Date;
+            // Sin lista: todo el equipo que atiende clientes
+            userIds ??= await _context.Users.AsNoTracking()
+                .Where(u => u.BusinessId == businessId && u.Active && u.IsWorker).Select(u => u.UserId).ToListAsync();
+            var dia = TimeSpan.Zero;
+            var finDia = TimeSpan.FromHours(24);
+            AgendaBlockDto Bloque(TimeSpan ini, TimeSpan fin, string kind, string label, string? reason = null, string? tipo = null, bool completo = false) =>
+                new() { Start = date + ini, End = date + fin, Kind = kind, Label = label, Reason = reason, TimeOffType = tipo, FullDay = completo };
+
+            var dow = (int)date.DayOfWeek;
+            if (dow == 0) dow = 7;
+            var bs = await _context.BusinessSchedules.AsNoTracking()
+                .FirstOrDefaultAsync(x => x.BusinessId == businessId && x.DayOfWeek == dow);
+            var festivo = await FestivosEmpresa.CerradoAsync(_context, businessId, date);
+            var cierraFestivos = festivo != null;
+
+            var abierto = bs != null && bs.IsOpen && !cierraFestivos
+                && TimeSpan.TryParse(bs.OpenTime, out _) && TimeSpan.TryParse(bs.CloseTime, out _);
+            TimeSpan.TryParse(bs?.OpenTime, out var abre);
+            TimeSpan.TryParse(bs?.CloseTime, out var cierra);
+            if (abierto && abre >= cierra) abierto = false;
+
+            if (!abierto)
+            {
+                var label = cierraFestivos ? $"Festivo: {festivo!.Nombre}" : "La empresa no atiende";
+                return userIds.Select(u => new AgendaUserBlocksDto
+                {
+                    UserId = u,
+                    Blocks = { Bloque(dia, finDia, AgendaBlockKinds.Closed, label, completo: true) }
+                }).ToList();
+            }
+
+            var horarios = await _context.UserSchedules.AsNoTracking()
+                .Where(s => userIds.Contains(s.UserId) && s.DayOfWeek == dow && s.IsAvailable).ToListAsync();
+            var excepciones = await _context.UserScheduleExceptions.AsNoTracking()
+                .Where(e => userIds.Contains(e.UserId) && e.Date == date).ToListAsync();
+            var ausencias = await _context.TimeOffRequests.AsNoTracking()
+                .Where(t => userIds.Contains(t.UserId) && t.Status == TimeOffStatus.Approved && t.StartDate <= date && t.EndDate >= date)
+                .ToListAsync();
+
+            var resultado = new List<AgendaUserBlocksDto>();
+            foreach (var userId in userIds)
+            {
+                var motivo = conMotivo(userId);
+                var r = new AgendaUserBlocksDto { UserId = userId };
+                resultado.Add(r);
+
+                // Antes de abrir y después de cerrar la empresa (por si la agenda se amplía por un turno fuera de hora)
+                if (abre > dia) r.Blocks.Add(Bloque(dia, abre, AgendaBlockKinds.Closed, "Empresa cerrada"));
+                if (cierra < finDia) r.Blocks.Add(Bloque(cierra, finDia, AgendaBlockKinds.Closed, "Empresa cerrada"));
+
+                // Ausencia aprobada de día completo: todo el horario de la empresa
+                var completa = ausencias.FirstOrDefault(t => t.UserId == userId && !t.IsPartial);
+                if (completa != null)
+                {
+                    r.Blocks.Add(Bloque(abre, cierra, AgendaBlockKinds.TimeOff, completa.Type, motivo ? completa.Reason : null, completa.Type, true));
+                    continue;
+                }
+
+                var exUsuario = excepciones.Where(e => e.UserId == userId).ToList();
+                var exDiaCompleto = exUsuario.FirstOrDefault(e => !e.IsAvailable && string.IsNullOrWhiteSpace(e.StartTime) && string.IsNullOrWhiteSpace(e.EndTime));
+                if (exDiaCompleto != null)
+                {
+                    r.Blocks.Add(Bloque(abre, cierra, AgendaBlockKinds.Exception, "No trabaja hoy", motivo ? exDiaCompleto.Reason : null, completo: true));
+                    continue;
+                }
+
+                // Jornada: empresa ∩ colaborador, más las horas extra de ese día
+                var h = horarios.FirstOrDefault(s => s.UserId == userId);
+                var trabaja = new List<(TimeSpan Start, TimeSpan End)>();
+                (TimeSpan Start, TimeSpan End)? pausa = null;
+                if (h != null && TimeSpan.TryParse(h.StartTime, out var uIni) && TimeSpan.TryParse(h.EndTime, out var uFin) && uIni < uFin)
+                {
+                    var ini = abre > uIni ? abre : uIni;
+                    var fin = cierra < uFin ? cierra : uFin;
+                    if (ini < fin)
+                    {
+                        trabaja.Add((ini, fin));
+                        if (TimeSpan.TryParse(h.BreakStart, out var pIni) && TimeSpan.TryParse(h.BreakEnd, out var pFin) && pIni < pFin)
+                        {
+                            var a = pIni > ini ? pIni : ini;
+                            var b = pFin < fin ? pFin : fin;
+                            if (a < b) pausa = (a, b);
+                        }
+                    }
+                }
+                foreach (var ex in exUsuario.Where(e => e.IsAvailable))
+                    if (TimeSpan.TryParse(ex.StartTime, out var eIni) && TimeSpan.TryParse(ex.EndTime, out var eFin))
+                    {
+                        var a = eIni > abre ? eIni : abre;
+                        var b = eFin < cierra ? eFin : cierra;
+                        if (a < b) trabaja.Add((a, b));
+                    }
+                trabaja = MergeIntervals(trabaja);
+
+                // Fuera de jornada = horario de la empresa menos lo que trabaja
+                var fuera = new List<(TimeSpan Start, TimeSpan End)> { (abre, cierra) };
+                foreach (var t in trabaja) fuera = SubtractInterval(fuera, t.Start, t.End);
+                var etiquetaFuera = trabaja.Count == 0 ? "Día libre" : "Fuera de horario";
+                foreach (var f in fuera)
+                    r.Blocks.Add(Bloque(f.Start, f.End, AgendaBlockKinds.OutOfSchedule, etiquetaFuera, completo: trabaja.Count == 0));
+
+                if (pausa is { } p)
+                {
+                    // Una hora extra encima de la pausa la deja libre
+                    var resto = new List<(TimeSpan Start, TimeSpan End)> { p };
+                    foreach (var ex in exUsuario.Where(e => e.IsAvailable))
+                        if (TimeSpan.TryParse(ex.StartTime, out var eIni) && TimeSpan.TryParse(ex.EndTime, out var eFin))
+                            resto = SubtractInterval(resto, eIni, eFin);
+                    foreach (var x in resto) r.Blocks.Add(Bloque(x.Start, x.End, AgendaBlockKinds.Break, "Pausa"));
+                }
+
+                foreach (var ex in exUsuario.Where(e => !e.IsAvailable))
+                    if (TimeSpan.TryParse(ex.StartTime, out var eIni) && TimeSpan.TryParse(ex.EndTime, out var eFin) && eIni < eFin)
+                        r.Blocks.Add(Bloque(eIni, eFin, AgendaBlockKinds.Exception, "Bloqueado", motivo ? ex.Reason : null));
+
+                foreach (var t in ausencias.Where(t => t.UserId == userId && t.IsPartial))
+                    if (TimeSpan.TryParse(t.StartTime, out var tIni) && TimeSpan.TryParse(t.EndTime, out var tFin) && tIni < tFin)
+                        r.Blocks.Add(Bloque(tIni, tFin, AgendaBlockKinds.TimeOff, t.Type, motivo ? t.Reason : null, t.Type));
+            }
+            return resultado;
         }
 
         // Redondea hacia arriba al siguiente múltiplo de SlotStepMin (10:07 pasa a 10:15)

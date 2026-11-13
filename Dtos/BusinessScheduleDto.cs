@@ -21,6 +21,16 @@ namespace AgendaApp.Dtos
 
         // null = se conserva el valor actual
         public bool? ClosedOnHolidays { get; set; }
+
+        // Festivos puntuales que se apartan de la regla general. null = no se tocan (si cambia la regla general,
+        // se borran los futuros: "cerrar todos" o "abrir todos" vale para todos); lista = reemplaza los futuros.
+        public List<HolidayOverrideDto>? Holidays { get; set; }
+    }
+
+    public class HolidayOverrideDto
+    {
+        public DateTime Date { get; set; }
+        public bool Open { get; set; }
     }
 
     public class BusinessScheduleResponseDto
@@ -34,5 +44,8 @@ namespace AgendaApp.Dtos
     {
         public DateTime Date { get; set; }
         public string Name { get; set; } = null!;
+        // Solo en GET holidays del panel: si la empresa lo atiende y si es una excepción a la regla general
+        public bool Open { get; set; }
+        public bool Custom { get; set; }
     }
 }

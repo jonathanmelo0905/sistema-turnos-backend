@@ -1,6 +1,7 @@
 using AgendaApp.Context;
 using AgendaApp.Dtos;
 using AgendaApp.Services.Contabilidad;
+using System.Globalization;
 using Microsoft.EntityFrameworkCore;
 
 namespace AgendaApp.Services
@@ -113,7 +114,7 @@ namespace AgendaApp.Services
                 if (validacion.Reason == AvailabilityReason.OutOfSchedule && business.AllowOutOfHoursBooking)
                     outOfHours = true;
                 else if (validacion.Reason == AvailabilityReason.OverlapsAppointment)
-                    return ServiceResult<AppointmentDto>.Conflict("El colaborador ya tiene un turno en ese horario.");
+                    return ServiceResult<AppointmentDto>.Conflict(await ChoqueColaboradorAsync(dto.UserId, start, end, null));
                 else
                     return ServiceResult<AppointmentDto>.BadRequest(validacion.Mensaje);
             }
@@ -218,7 +219,9 @@ namespace AgendaApp.Services
                 if (validacion.Reason == AvailabilityReason.OutOfSchedule && business.AllowOutOfHoursBooking && !porCliente)
                     outOfHours = true;
                 else if (validacion.Reason == AvailabilityReason.OverlapsAppointment)
-                    return ServiceResult<AppointmentDto>.Conflict("El colaborador ya tiene un turno en ese horario.");
+                    return ServiceResult<AppointmentDto>.Conflict(porCliente
+                        ? "El colaborador ya tiene un turno en ese horario."
+                        : await ChoqueColaboradorAsync(newUserId, start, end, id));
                 else if (porCliente)
                     return ServiceResult<AppointmentDto>.BadRequest("Esa hora no está disponible. Elige otra.");
                 else
@@ -698,6 +701,40 @@ namespace AgendaApp.Services
 
         public const string ClienteOcupado = "El cliente ya tiene un turno en ese horario.";
 
+        // Los choques del cliente siempre empiezan igual (la API pública los traduce a su propio texto)
+        public static bool EsClienteOcupado(string? error) => error != null && error.StartsWith("El cliente ya tiene");
+
+        private static readonly CultureInfo Es = new("es-CO");
+        private static string Rango(DateTime ini, DateTime fin) => $"de {ini.ToString("h:mm tt", Es)} a {fin.ToString("h:mm tt", Es)}";
+        // "… a 3:00 p. m." ya termina en punto: no se agrega otro
+        private static string ConPunto(string texto) => texto.EndsWith('.') ? texto : texto + ".";
+
+        // Mensaje del choque con otro turno del colaborador: con qué horas y si es solo por el margen entre turnos
+        private async Task<string> ChoqueColaboradorAsync(Guid userId, DateTime start, DateTime end, Guid? excludeId)
+        {
+            const string generico = "El colaborador ya tiene un turno en ese horario.";
+            var exclude = excludeId ?? Guid.Empty;
+            var u = await _context.Users.AsNoTracking().Where(x => x.UserId == userId)
+                .Select(x => new { x.Name, x.BusinessId }).FirstOrDefaultAsync();
+            if (u == null) return generico;
+            var margen = await _context.Businesses.AsNoTracking().Where(b => b.BusinessId == u.BusinessId)
+                .Select(b => b.BufferMinutes).FirstOrDefaultAsync();
+            var ini = start.AddMinutes(-margen);
+            var fin = end.AddMinutes(margen);
+            var otro = await _context.Appointments.AsNoTracking()
+                .Where(a => a.UserId == userId && a.AppointmentId != exclude
+                    && a.Status != "Cancelled" && a.Status != "RejectedOutOfHours"
+                    && a.DateTimeStart < fin && a.DateTimeEnd > ini)
+                .OrderBy(a => a.DateTimeStart)
+                .Select(a => new { a.DateTimeStart, a.DateTimeEnd })
+                .FirstOrDefaultAsync();
+            if (otro == null) return generico;
+            var soloMargen = !(otro.DateTimeStart < end && otro.DateTimeEnd > start);
+            return soloMargen
+                ? $"{u.Name} ya tiene un turno {Rango(otro.DateTimeStart, otro.DateTimeEnd)} y la empresa deja {margen} min entre turnos."
+                : ConPunto($"{u.Name} ya tiene un turno {Rango(otro.DateTimeStart, otro.DateTimeEnd)}");
+        }
+
         private async Task<string?> LockConflictsAsync(Guid userId, Guid clientId, Guid serviceId, DateTime start, DateTime end, Guid? excludeId)
         {
             var exclude = excludeId ?? Guid.Empty;
@@ -712,15 +749,40 @@ namespace AgendaApp.Services
                     FOR UPDATE")
                 .ToListAsync();
 
-            if (locked.Any(a => a.UserId == userId)) return "El colaborador ya tiene un turno en ese horario.";
+            var delColaborador = locked.Where(a => a.UserId == userId).OrderBy(a => a.DateTimeStart).FirstOrDefault();
+            if (delColaborador != null)
+            {
+                var nombre = await _context.Users.AsNoTracking().Where(u => u.UserId == userId).Select(u => u.Name).FirstOrDefaultAsync();
+                return nombre == null
+                    ? "El colaborador ya tiene un turno en ese horario."
+                    : ConPunto($"{nombre} ya tiene un turno {Rango(delColaborador.DateTimeStart, delColaborador.DateTimeEnd)}");
+            }
 
-            // El cliente solo puede estar en dos turnos a la vez si son servicios distintos y todos permiten simultaneidad
-            var delCliente = locked.Where(a => a.ClientId == clientId).Select(a => a.serviceId).ToList();
+            // El cliente solo puede estar en dos turnos a la vez si son servicios distintos y todos permiten
+            // simultaneidad (pueden empezar a horas distintas). El mensaje dice con cuál choca y por qué.
+            var delCliente = locked.Where(a => a.ClientId == clientId).OrderBy(a => a.DateTimeStart).ToList();
             if (delCliente.Count == 0) return null;
-            if (delCliente.Contains(serviceId)) return ClienteOcupado;
-            var ids = delCliente.Append(serviceId).Distinct().ToList();
-            var permitidos = await _context.Services.AsNoTracking().CountAsync(s => ids.Contains(s.ServiceId) && s.AllowsSimultaneous);
-            return permitidos == ids.Count ? null : ClienteOcupado;
+            var ids = delCliente.Select(a => a.serviceId).Append(serviceId).Distinct().ToList();
+            var servicios = await _context.Services.AsNoTracking().Where(s => ids.Contains(s.ServiceId))
+                .ToDictionaryAsync(s => s.ServiceId, s => new { s.Name, s.AllowsSimultaneous });
+            var colaboradores = delCliente.Select(a => a.UserId).Distinct().ToList();
+            var nombres = await _context.Users.AsNoTracking().Where(u => colaboradores.Contains(u.UserId))
+                .ToDictionaryAsync(u => u.UserId, u => u.Name);
+            var nuevo = servicios.GetValueOrDefault(serviceId);
+
+            foreach (var a in delCliente)
+            {
+                var otro = servicios.GetValueOrDefault(a.serviceId);
+                string? porque =
+                    a.serviceId == serviceId ? "No puede tomar el mismo servicio dos veces al mismo tiempo."
+                    : nuevo is { AllowsSimultaneous: false } ? $"{nuevo.Name} no está marcado como \"se puede hacer al mismo tiempo\" (Servicios)."
+                    : otro is { AllowsSimultaneous: false } ? $"{otro.Name} no está marcado como \"se puede hacer al mismo tiempo\" (Servicios)."
+                    : null;
+                if (porque == null) continue;
+                var con = nombres.TryGetValue(a.UserId, out var n) ? $" con {n}" : "";
+                return $"El cliente ya tiene {otro?.Name ?? "un turno"} {Rango(a.DateTimeStart, a.DateTimeEnd)}{con}. {porque}";
+            }
+            return null;
         }
 
         // Turno movido a otra hora: los recordatorios y la confirmación del cliente eran de la hora anterior

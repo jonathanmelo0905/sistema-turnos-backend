@@ -4,6 +4,7 @@ using AgendaApp.Dtos;
 using AgendaApp.Services;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
+using Microsoft.EntityFrameworkCore;
 
 namespace AgendaApp.Controllers
 {
@@ -19,9 +20,16 @@ namespace AgendaApp.Controllers
         private readonly ITenantGuard _tenant;
         private readonly IReminderService _reminders;
         private readonly IWebHostEnvironment _env;
+        private readonly AvailabilityService _availability;
+        private readonly AgendaProDbContext _context;
+        private readonly INotificationService _notifications;
 
-        public AppointmentsController(IAppointmentService appointments, ITenantGuard tenant, IReminderService reminders, IWebHostEnvironment env)
+        public AppointmentsController(IAppointmentService appointments, ITenantGuard tenant, IReminderService reminders, IWebHostEnvironment env, AvailabilityService availability,
+            AgendaProDbContext context, INotificationService notifications)
         {
+            _context = context;
+            _notifications = notifications;
+            _availability = availability;
             _appointments = appointments;
             _tenant = tenant;
             _reminders = reminders;
@@ -78,6 +86,19 @@ namespace AgendaApp.Controllers
             if (hasta < desde) return BadRequest("La fecha final no puede ser anterior a la inicial.");
 
             return Ok(await _appointments.ListAsync(_tenant.BusinessId, desde, hasta, userId, status));
+        }
+
+        // GET /api/appointments/agenda-blocks?date= — franjas en que cada colaborador no recibe turnos
+        // (empresa cerrada, fuera de jornada, pausa, bloqueos y ausencias aprobadas) para sombrear la agenda.
+        // Quien gestiona el equipo ve a todos y sus motivos; el resto, solo lo suyo.
+        [HttpGet("agenda-blocks")]
+        public async Task<ActionResult<List<AgendaUserBlocksDto>>> AgendaBlocks([FromQuery] DateTime? date)
+        {
+            var gestiona = await GestionaEquipo();
+            var yo = _tenant.UserId;
+            var usuarios = gestiona ? null : new List<Guid> { yo };
+            return Ok(await _availability.GetAgendaBlocksAsync(_tenant.BusinessId, date ?? DateTime.Today, usuarios,
+                u => gestiona || u == yo));
         }
 
         [HttpGet("{id:guid}")]
@@ -188,7 +209,11 @@ namespace AgendaApp.Controllers
         [HttpGet("to-contact")]
         public async Task<ActionResult<List<AppointmentDto>>> ToContact()
         {
-            Guid? userId = await GestionaEquipo() ? null : _tenant.UserId;
+            // Con el contacto protegido, quien tiene el permiso de ver contactos también avisa por el equipo
+            var deTodos = await GestionaEquipo()
+                || (await _tenant.HasPermissionAsync(PermissionCodes.ClientsContactsView)
+                    && await _context.Businesses.AnyAsync(b => b.BusinessId == _tenant.BusinessId && b.ProtectClientContact));
+            Guid? userId = deTodos ? null : _tenant.UserId;
             return Ok(await _appointments.ToContactAsync(_tenant.BusinessId, userId));
         }
 
@@ -198,8 +223,44 @@ namespace AgendaApp.Controllers
         {
             var actual = await _appointments.GetDetailAsync(_tenant.BusinessId, id);
             if (actual == null) return NotFound();
-            if (await SinPermisoSobre(actual.UserId) is { } prohibido) return prohibido;
+            // Quien ve los contactos (y avisa por el equipo con el contacto protegido) también lo marca
+            if (!await _tenant.HasPermissionAsync(PermissionCodes.ClientsContactsView)
+                && await SinPermisoSobre(actual.UserId) is { } prohibido) return prohibido;
             return Map(await _appointments.MarkContactedAsync(_tenant.BusinessId, id, _tenant.UserId, dto?.Note));
+        }
+
+        // POST /api/appointments/{id}/request-contact { reason, note } — quien no ve el contacto del cliente pide
+        // a quienes sí pueden (dueños y clients.contacts.view) que le avisen. Una solicitud por turno cada 30 min.
+        [HttpPost("{id:guid}/request-contact")]
+        public async Task<ActionResult<object>> RequestContact(Guid id, [FromBody] AppointmentRequestContactDto dto)
+        {
+            var turno = await _appointments.GetDetailAsync(_tenant.BusinessId, id);
+            if (turno == null) return NotFound();
+            if (turno.UserId != _tenant.UserId && !await GestionaEquipo()) return Forbid();
+
+            var destinatarios = (await _notifications.WithPermissionAsync(_tenant.BusinessId, PermissionCodes.ClientsContactsView))
+                .Where(u => u != _tenant.UserId).ToList();
+            if (destinatarios.Count == 0)
+                return Conflict("No hay nadie más en el equipo que pueda contactar al cliente. Pídele al dueño que dé el permiso \"Ver contactos de clientes\".");
+
+            var hace30 = DateTime.UtcNow.AddMinutes(-30);
+            if (await _context.StaffNotifications.AnyAsync(n => n.AppointmentId == id && n.Type == NotificationTypes.ContactRequested && n.CreatedAt >= hace30))
+                return Conflict("Ya se pidió avisar a este cliente hace menos de 30 minutos. Espera a que alguien lo haga.");
+
+            var motivo = dto.Reason switch
+            {
+                "Recordar" => "Recordarle su turno",
+                "Reprogramado" => "Avisarle el cambio de su turno",
+                _ => "Contactarlo"
+            };
+            var quien = await _context.Users.Where(u => u.UserId == _tenant.UserId).Select(u => u.Name).FirstOrDefaultAsync() ?? "Alguien del equipo";
+            var nota = string.IsNullOrWhiteSpace(dto.Note) ? "" : $" Nota: {dto.Note.Trim()}";
+            await _notifications.NotifyAsync(_tenant.BusinessId, destinatarios, NotificationTypes.ContactRequested,
+                $"{quien.Split(' ')[0]} pide avisar a {turno.ClientName ?? "un cliente"}",
+                $"{motivo}: {turno.ServiceName} el {turno.DateTimeStart:dd/MM} a las {turno.DateTimeStart:h:mm tt}.{nota}",
+                $"turnos?fecha={turno.DateTimeStart:yyyy-MM-dd}", id);
+            await _context.SaveChangesAsync();
+            return Ok(new { sentTo = destinatarios.Count });
         }
 
         // POST /api/appointments/{id}/reminder { channel: "WhatsApp" | "Email" } — recordatorio del día anterior
@@ -208,7 +269,8 @@ namespace AgendaApp.Controllers
         {
             var actual = await _appointments.GetDetailAsync(_tenant.BusinessId, id);
             if (actual == null) return NotFound();
-            if (await SinPermisoSobre(actual.UserId) is { } prohibido) return prohibido;
+            if (!await _tenant.HasPermissionAsync(PermissionCodes.ClientsContactsView)
+                && await SinPermisoSobre(actual.UserId) is { } prohibido) return prohibido;
             return Map(await _reminders.RecordarAsync(_tenant.BusinessId, id, _tenant.UserId, dto.Channel));
         }
 

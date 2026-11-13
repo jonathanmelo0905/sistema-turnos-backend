@@ -439,7 +439,11 @@ namespace AgendaApp.Services.Contabilidad
                 .ToDictionaryAsync(x => x.Key, x => x.Total);
 
             return usuarios
-                .Where(u => u.Active || perfiles.ContainsKey(u.UserId))
+                // Un inactivo sigue saliendo si tiene esquema, producción este mes o anticipos pendientes:
+                // desactivar no borra lo que trabajó (sigue en los cierres y en el resumen)
+                .Where(u => u.Active || perfiles.ContainsKey(u.UserId)
+                    || (liquidacion.TryGetValue(u.UserId, out var lq) && (lq.Services > 0 || lq.Total != 0))
+                    || anticipos.ContainsKey(u.UserId))
                 .Select(u =>
                 {
                     perfiles.TryGetValue(u.UserId, out var p);

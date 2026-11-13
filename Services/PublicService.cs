@@ -62,12 +62,12 @@ namespace AgendaApp.Services
                     Price = s.Price,
                     CategoryId = s.Category != null && s.Category.Active ? s.CategoryId : null,
                     AllowsSimultaneous = s.AllowsSimultaneous,
-                    StaffIds = s.UserServices.Where(us => us.User.Active && us.User.IsWorker).Select(us => us.UserId).ToList()
+                    StaffIds = s.UserServices.Where(us => us.User.Active && us.User.IsWorker && us.User.ShowOnWeb).Select(us => us.UserId).ToList()
                 })
                 .ToListAsync();
 
             var staff = await _context.Users.AsNoTracking()
-                .Where(u => u.BusinessId == b.BusinessId && u.Active && u.IsWorker && u.UserServices.Any(us => us.Service.Active))
+                .Where(u => u.BusinessId == b.BusinessId && u.Active && u.IsWorker && u.ShowOnWeb && u.UserServices.Any(us => us.Service.Active))
                 .OrderBy(u => u.Name)
                 .Select(u => new PublicStaffDto
                 {
@@ -121,6 +121,10 @@ namespace AgendaApp.Services
                 }
                 : null;
 
+            // Solo los festivos que la empresa no atiende (regla general + festivos puntuales)
+            var festivosCerrados = (await FestivosEmpresa.DelPeriodoAsync(_context, b.BusinessId, DateTime.Today, DateTime.Today.AddDays(b.MaxDaysAhead - 1)))
+                .Where(f => !f.Abre).Select(f => new HolidayDto { Date = f.Fecha, Name = f.Nombre }).ToList();
+
             return new PublicBusinessDto
             {
                 RatingAverage = Math.Round(ratingAvg, 1),
@@ -141,10 +145,7 @@ namespace AgendaApp.Services
                 TikTok = b.TikTok,
                 CancelLimitHours = b.CancelLimitHours,
                 MaxDaysAhead = b.MaxDaysAhead,
-                ClosedHolidays = b.ClosedOnHolidays
-                    ? FestivosColombia.Entre(DateTime.Today, DateTime.Today.AddDays(b.MaxDaysAhead - 1))
-                        .Select(f => new HolidayDto { Date = f.Fecha, Name = f.Nombre }).ToList()
-                    : new List<HolidayDto>(),
+                ClosedHolidays = festivosCerrados,
                 MinAdvanceMinutes = b.MinAdvanceMinutes,
                 Schedule = schedule,
                 // Servicio pausado: se muestra la empresa (contacto, horario, reseñas) pero no lo que se reserva
@@ -214,6 +215,10 @@ namespace AgendaApp.Services
                 }
             }
 
+            // Una persona oculta en la web no recibe reservas en línea (sí desde el panel)
+            if (dto.UserId is Guid elegido && !await _context.Users.AnyAsync(u => u.UserId == elegido && u.BusinessId == b.BusinessId && u.ShowOnWeb))
+                return ServiceResult<PublicBookResultDto>.BadRequest("Esta persona no recibe reservas en línea. Elige otra o reserva con cualquier profesional.");
+
             // "Cualquiera": quien tenga libre esa hora y menos turnos ese día
             var userId = dto.UserId;
             if (userId == null)
@@ -245,7 +250,7 @@ namespace AgendaApp.Services
             if (!result.Success)
                 return result.ErrorType switch
                 {
-                    ServiceErrorType.Conflict when result.Error == AppointmentService.ClienteOcupado =>
+                    ServiceErrorType.Conflict when AppointmentService.EsClienteOcupado(result.Error) =>
                         ServiceResult<PublicBookResultDto>.Conflict("Ya tienes un turno a esa hora que no se puede combinar con este servicio. Elige otra hora."),
                     ServiceErrorType.Conflict => ServiceResult<PublicBookResultDto>.Conflict("Esa hora acaba de ser tomada. Elige otra."),
                     ServiceErrorType.NotFound => ServiceResult<PublicBookResultDto>.NotFound(result.Error!),
@@ -484,7 +489,7 @@ namespace AgendaApp.Services
                 new AppointmentRescheduleDto { Start = dto.Start, Note = "Reprogramado por el cliente." });
             if (!r.Success)
                 return r.ErrorType == ServiceErrorType.Conflict
-                    ? ServiceResult<PublicAppointmentDto>.Conflict(r.Error == AppointmentService.ClienteOcupado
+                    ? ServiceResult<PublicAppointmentDto>.Conflict(AppointmentService.EsClienteOcupado(r.Error)
                         ? "Ya tienes un turno a esa hora que no se puede combinar con este servicio. Elige otra hora."
                         : "Esa hora acaba de ser tomada. Elige otra.")
                     : ServiceResult<PublicAppointmentDto>.BadRequest(r.Error!);
@@ -585,7 +590,7 @@ namespace AgendaApp.Services
                 {
                     a.AppointmentId, a.Status, a.DateTimeStart, a.serviceId, a.UserId,
                     ServiceName = a.Service.Name, ServiceActive = a.Service.Active,
-                    StaffName = a.User.Name, StaffActive = a.User.Active, a.User.PhotoUrl,
+                    StaffName = a.User.Name, StaffActive = a.User.Active && a.User.ShowOnWeb, a.User.PhotoUrl,
                     Presta = a.User.UserServices.Any(us => us.ServiceId == a.serviceId),
                     Calificado = _context.Reviews.Any(r => r.AppointmentId == a.AppointmentId)
                 })
@@ -669,7 +674,7 @@ namespace AgendaApp.Services
         {
             var ultimo = await _context.Appointments.AsNoTracking()
                 .Where(a => a.ClientId == clientId && a.Status == AppointmentStatus.Completed
-                    && a.Service.Active && a.User.Active
+                    && a.Service.Active && a.User.Active && a.User.ShowOnWeb
                     && a.User.UserServices.Any(us => us.ServiceId == a.serviceId))
                 .OrderByDescending(a => a.DateTimeStart)
                 .Select(a => new { a.serviceId, ServiceName = a.Service.Name, a.UserId, StaffName = a.User.Name })

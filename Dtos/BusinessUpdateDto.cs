@@ -58,6 +58,8 @@ namespace AgendaApp.Dtos
         public bool? AutoReminder2h { get; set; }
         // null = no cambia (clientes anteriores)
         public bool? TeamEditsPublicProfile { get; set; }
+        // Contacto protegido (null = no cambia)
+        public bool? ProtectClientContact { get; set; }
     }
 
     public class BusinessVisibilityDto

@@ -37,6 +37,7 @@ namespace AgendaApp.Services
                     Active = u.Active,
                     IsPrincipal = u.Business.OwnerUserId == u.UserId,
                     IsWorker = u.IsWorker,
+                    ShowOnWeb = u.ShowOnWeb,
                     CreatedAt = u.CreatedAt
                 })
                 .ToListAsync();
@@ -118,6 +119,10 @@ namespace AgendaApp.Services
             var roleChanged = user.Role != dto.Role;
             var deactivated = user.Active && !dto.Active;
 
+            // No se desactiva a quien tiene turnos abiertos: primero se ceden, reprograman o terminan
+            if (deactivated && await TurnosAbiertosAsync(id) is int abiertos && abiertos > 0)
+                return ServiceResult.Conflict(MensajeTurnosAbiertos(user.Name, abiertos));
+
             // Activar a alguien o cambiarle el tipo estando activo ocupa un cupo del plan
             var esTrabajador = dto.IsWorker ?? user.IsWorker;
             if (dto.Active && (!user.Active || esTrabajador != user.IsWorker)
@@ -135,6 +140,7 @@ namespace AgendaApp.Services
             user.Phone = string.IsNullOrWhiteSpace(dto.Phone) ? null : dto.Phone.Trim();
             user.Role = dto.Role;
             user.Active = dto.Active;
+            if (dto.ShowOnWeb.HasValue) user.ShowOnWeb = dto.ShowOnWeb.Value;
 
             var passwordChanged = !string.IsNullOrEmpty(dto.NewPassword);
             if (passwordChanged)
@@ -161,6 +167,7 @@ namespace AgendaApp.Services
             if (user == null)
                 return false;
 
+            if (await TurnosAbiertosAsync(id) > 0) return false;
             user.Active = false;
             await RevokeSessionsAsync(id);
             await _context.SaveChangesAsync();
@@ -169,6 +176,16 @@ namespace AgendaApp.Services
             _logger.LogInformation("Usuario {UserId} desactivado.", id);
             return true;
         }
+
+        // Pendientes, confirmados, en atención o fuera de horario por aprobar, de cualquier fecha
+        public Task<int> TurnosAbiertosAsync(Guid userId) =>
+            _context.Appointments.CountAsync(a => a.UserId == userId && (a.Status == AppointmentStatus.Pending
+                || a.Status == AppointmentStatus.Confirmed || a.Status == AppointmentStatus.InProgress
+                || a.Status == AppointmentStatus.PendingOutOfHours));
+
+        public static string MensajeTurnosAbiertos(string nombre, int abiertos) =>
+            $"{nombre.Split(' ')[0]} tiene {abiertos} {(abiertos == 1 ? "turno abierto" : "turnos abiertos")}. "
+            + "Cédelos a otra persona, reprográmalos o termínalos antes de desactivarlo: lo que ya atendió se conserva.";
 
         // Formato del usuario y del correo, y que no los tenga otra persona (en todo el sistema).
         private async Task<(string mensaje, bool conflicto)?> ValidarAccesoAsync(string? username, string? email, Guid? excepto)
@@ -203,6 +220,7 @@ namespace AgendaApp.Services
             Active = user.Active,
             IsPrincipal = user.Business != null && user.Business.OwnerUserId == user.UserId,
             IsWorker = user.IsWorker,
+            ShowOnWeb = user.ShowOnWeb,
             CreatedAt = user.CreatedAt
         };
     }

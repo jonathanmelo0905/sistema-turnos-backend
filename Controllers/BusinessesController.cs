@@ -1,4 +1,5 @@
 using AgendaApp.Authorization;
+using AgendaApp.Context;
 using AgendaApp.Dtos;
 using AgendaApp.Services;
 using Microsoft.AspNetCore.Authorization;
@@ -14,9 +15,11 @@ namespace AgendaApp.Controllers
         private readonly IBusinessScheduleService _businessScheduleService;
         private readonly ITenantGuard _tenant;
         private readonly IBusinessImageService _imagenes;
+        private readonly AgendaProDbContext _context;
 
-        public BusinessesController(IBusinessService businessService, IBusinessScheduleService businessScheduleService, ITenantGuard tenant, IBusinessImageService imagenes)
+        public BusinessesController(IBusinessService businessService, IBusinessScheduleService businessScheduleService, ITenantGuard tenant, IBusinessImageService imagenes, AgendaProDbContext context)
         {
+            _context = context;
             _businessService = businessService;
             _businessScheduleService = businessScheduleService;
             _tenant = tenant;
@@ -130,14 +133,14 @@ namespace AgendaApp.Controllers
         // GET: api/businesses/{id}/holidays?from=yyyy-MM-dd&days=365 — festivos de Colombia del periodo
         [HttpGet("{businessId:guid}/holidays")]
         [Authorize]
-        public ActionResult<List<HolidayDto>> GetHolidays(Guid businessId, [FromQuery] DateTime? from, [FromQuery] int days = 365)
+        public async Task<ActionResult<List<HolidayDto>>> GetHolidays(Guid businessId, [FromQuery] DateTime? from, [FromQuery] int days = 365)
         {
             if (!_tenant.IsOwnBusiness(businessId))
                 return Forbid();
 
             var desde = (from ?? DateTime.Today).Date;
-            return Ok(FestivosColombia.Entre(desde, desde.AddDays(Math.Clamp(days, 1, 730)))
-                .Select(f => new HolidayDto { Date = f.Fecha, Name = f.Nombre }).ToList());
+            var festivos = await FestivosEmpresa.DelPeriodoAsync(_context, businessId, desde, desde.AddDays(Math.Clamp(days, 1, 730)));
+            return Ok(festivos.Select(f => new HolidayDto { Date = f.Fecha, Name = f.Nombre, Open = f.Abre, Custom = f.Personalizado }).ToList());
         }
 
         [HttpGet("{businessId:guid}/schedule")]

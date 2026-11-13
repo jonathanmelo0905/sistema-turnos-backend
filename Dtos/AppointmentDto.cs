@@ -172,6 +172,26 @@ namespace AgendaApp.Dtos
         public int ShiftMinutes { get; set; }
     }
 
+    // Pedir a quien puede contactar al cliente que le avise (contacto protegido)
+    public class AppointmentRequestContactDto
+    {
+        // Recordar | Reprogramado | Otro
+        [Required, MaxLength(20)]
+        public string Reason { get; set; } = "Otro";
+
+        [MaxLength(200)]
+        public string? Note { get; set; }
+    }
+
+    // Personas del equipo que pueden ver el contacto de los clientes y avisarles
+    public class ContactHandlerDto
+    {
+        public Guid UserId { get; set; }
+        public string Name { get; set; } = "";
+        public string? PhotoUrl { get; set; }
+        public string Role { get; set; } = "";
+    }
+
     public class AppointmentStatusDto
     {
         [Required, MaxLength(30)]

@@ -317,6 +317,8 @@ namespace AgendaApp.Dtos
         public Guid UserId { get; set; }
         public string Name { get; set; } = "";
         public string? PhotoUrl { get; set; }
+        // false = desactivado en el equipo (lo que trabajó sigue contando)
+        public bool Active { get; set; } = true;
         public string? DocumentNumber { get; set; }
         public string? PaymentAccount { get; set; }
         public string Scheme { get; set; } = "None";
@@ -471,6 +473,7 @@ namespace AgendaApp.Dtos
         public Guid UserId { get; set; }
         public string Name { get; set; } = "";
         public string? PhotoUrl { get; set; }
+        public bool Active { get; set; } = true;
         public int Services { get; set; }
         public decimal Production { get; set; }
         public decimal Cost { get; set; }

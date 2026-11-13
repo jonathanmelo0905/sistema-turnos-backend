@@ -47,7 +47,7 @@ namespace AgendaApp.Services
                 Horario = await _context.BusinessSchedules.AnyAsync(s => s.BusinessId == businessId && s.IsOpen),
                 Categorias = await _context.Categories.AnyAsync(c => c.BusinessId == businessId && c.Active),
                 Servicios = await _context.Services.AnyAsync(s => s.BusinessId == businessId && s.Active),
-                Equipo = await _context.UserServices.AnyAsync(us => us.User.BusinessId == businessId && us.User.Active && us.User.IsWorker && us.Service.Active),
+                Equipo = await _context.UserServices.AnyAsync(us => us.User.BusinessId == businessId && us.User.Active && us.User.IsWorker && us.User.ShowOnWeb && us.Service.Active),
                 Publicada = b.IsPublished
             });
         }
@@ -97,6 +97,7 @@ namespace AgendaApp.Services
             if (dto.AutoReminder24h.HasValue) business.AutoReminder24h = dto.AutoReminder24h.Value;
             if (dto.AutoReminder2h.HasValue) business.AutoReminder2h = dto.AutoReminder2h.Value;
             if (dto.TeamEditsPublicProfile.HasValue) business.TeamEditsPublicProfile = dto.TeamEditsPublicProfile.Value;
+            if (dto.ProtectClientContact.HasValue) business.ProtectClientContact = dto.ProtectClientContact.Value;
 
             if (!string.IsNullOrWhiteSpace(dto.Slug))
             {
@@ -144,6 +145,7 @@ namespace AgendaApp.Services
             AutoReminder24h = business.AutoReminder24h,
             AutoReminder2h = business.AutoReminder2h,
             TeamEditsPublicProfile = business.TeamEditsPublicProfile,
+            ProtectClientContact = business.ProtectClientContact,
             PlanId = business.PlanId,
             CreatedAt = business.CreatedAt,
             Users = business.Users.Select(u => new UserResponseDto
