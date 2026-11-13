@@ -847,7 +847,9 @@ namespace AgendaApp.Services
             ReminderChannel = a.ReminderChannel,
             Reminder2hSentAt = a.Reminder2hSentAt,
             ClientConfirmedAt = a.ClientConfirmedAt,
-            PaidAmount = a.Payments.Where(p => p.VoidedAt == null).Sum(p => (decimal?)p.Amount) ?? 0
+            PaidAmount = a.Payments.Where(p => p.VoidedAt == null).Sum(p => (decimal?)p.Amount) ?? 0,
+            ExtrasTotal = a.Extras.Where(x => x.VoidedAt == null).Sum(x => (decimal?)(x.UnitPrice * x.Quantity)) ?? 0,
+            ExtrasCount = a.Extras.Count(x => x.VoidedAt == null)
         };
     }
 }

@@ -134,6 +134,85 @@ namespace AgendaApp.Migrations
                     b.ToTable("Appointments");
                 });
 
+            modelBuilder.Entity("AgendaApp.Context.AppointmentExtra", b =>
+                {
+                    b.Property<Guid>("AppointmentExtraId")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("char(36)")
+                        .UseCollation("utf8mb4_0900_ai_ci");
+
+                    MySqlPropertyBuilderExtensions.HasCharSet(b.Property<Guid>("AppointmentExtraId"), "utf8mb4");
+
+                    b.Property<Guid?>("AddedByUserId")
+                        .HasColumnType("char(36)")
+                        .UseCollation("utf8mb4_0900_ai_ci");
+
+                    MySqlPropertyBuilderExtensions.HasCharSet(b.Property<Guid?>("AddedByUserId"), "utf8mb4");
+
+                    b.Property<Guid>("AppointmentId")
+                        .HasColumnType("char(36)")
+                        .UseCollation("utf8mb4_0900_ai_ci");
+
+                    MySqlPropertyBuilderExtensions.HasCharSet(b.Property<Guid>("AppointmentId"), "utf8mb4");
+
+                    b.Property<Guid>("BusinessId")
+                        .HasColumnType("char(36)")
+                        .UseCollation("utf8mb4_0900_ai_ci");
+
+                    MySqlPropertyBuilderExtensions.HasCharSet(b.Property<Guid>("BusinessId"), "utf8mb4");
+
+                    b.Property<string>("CommissionMode")
+                        .IsRequired()
+                        .HasMaxLength(20)
+                        .HasColumnType("varchar(20)");
+
+                    b.Property<decimal?>("CommissionPct")
+                        .HasColumnType("decimal(5,2)");
+
+                    b.Property<DateTime>("CreatedAt")
+                        .HasColumnType("datetime(6)");
+
+                    b.Property<Guid?>("ExtraId")
+                        .HasColumnType("char(36)")
+                        .UseCollation("utf8mb4_0900_ai_ci");
+
+                    MySqlPropertyBuilderExtensions.HasCharSet(b.Property<Guid?>("ExtraId"), "utf8mb4");
+
+                    b.Property<decimal>("ListPrice")
+                        .HasColumnType("decimal(10,2)");
+
+                    b.Property<string>("Name")
+                        .IsRequired()
+                        .HasMaxLength(80)
+                        .HasColumnType("varchar(80)");
+
+                    b.Property<string>("PriceNote")
+                        .HasMaxLength(120)
+                        .HasColumnType("varchar(120)");
+
+                    b.Property<int>("Quantity")
+                        .HasColumnType("int");
+
+                    b.Property<decimal>("UnitPrice")
+                        .HasColumnType("decimal(10,2)");
+
+                    b.Property<DateTime?>("VoidedAt")
+                        .HasColumnType("datetime(6)");
+
+                    b.Property<Guid?>("VoidedByUserId")
+                        .HasColumnType("char(36)")
+                        .UseCollation("utf8mb4_0900_ai_ci");
+
+                    MySqlPropertyBuilderExtensions.HasCharSet(b.Property<Guid?>("VoidedByUserId"), "utf8mb4");
+
+                    b.HasKey("AppointmentExtraId");
+
+                    b.HasIndex("AppointmentId")
+                        .HasDatabaseName("IX_AppointmentExtras_Appointment");
+
+                    b.ToTable("AppointmentExtras");
+                });
+
             modelBuilder.Entity("AgendaApp.Context.AppointmentHistory", b =>
                 {
                     b.Property<Guid>("HistoryId")
@@ -937,6 +1016,81 @@ namespace AgendaApp.Migrations
                     b.HasIndex("BusinessId");
 
                     b.ToTable("ExpenseCategories");
+                });
+
+            modelBuilder.Entity("AgendaApp.Context.Extra", b =>
+                {
+                    b.Property<Guid>("ExtraId")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("char(36)")
+                        .UseCollation("utf8mb4_0900_ai_ci");
+
+                    MySqlPropertyBuilderExtensions.HasCharSet(b.Property<Guid>("ExtraId"), "utf8mb4");
+
+                    b.Property<bool>("Active")
+                        .HasColumnType("tinyint(1)");
+
+                    b.Property<bool>("AllCategories")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("tinyint(1)")
+                        .HasDefaultValue(true);
+
+                    b.Property<Guid>("BusinessId")
+                        .HasColumnType("char(36)")
+                        .UseCollation("utf8mb4_0900_ai_ci");
+
+                    MySqlPropertyBuilderExtensions.HasCharSet(b.Property<Guid>("BusinessId"), "utf8mb4");
+
+                    b.Property<string>("CommissionMode")
+                        .IsRequired()
+                        .HasMaxLength(20)
+                        .HasColumnType("varchar(20)");
+
+                    b.Property<decimal?>("CommissionPct")
+                        .HasColumnType("decimal(5,2)");
+
+                    b.Property<DateTime>("CreatedAt")
+                        .HasColumnType("datetime(6)");
+
+                    b.Property<string>("Description")
+                        .HasMaxLength(200)
+                        .HasColumnType("varchar(200)");
+
+                    b.Property<string>("Name")
+                        .IsRequired()
+                        .HasMaxLength(80)
+                        .HasColumnType("varchar(80)");
+
+                    b.Property<decimal>("Price")
+                        .HasColumnType("decimal(10,2)");
+
+                    b.HasKey("ExtraId");
+
+                    b.HasIndex("BusinessId")
+                        .HasDatabaseName("IX_Extras_Business");
+
+                    b.ToTable("Extras");
+                });
+
+            modelBuilder.Entity("AgendaApp.Context.ExtraCategory", b =>
+                {
+                    b.Property<Guid>("ExtraId")
+                        .HasColumnType("char(36)")
+                        .UseCollation("utf8mb4_0900_ai_ci");
+
+                    MySqlPropertyBuilderExtensions.HasCharSet(b.Property<Guid>("ExtraId"), "utf8mb4");
+
+                    b.Property<Guid>("CategoryId")
+                        .HasColumnType("char(36)")
+                        .UseCollation("utf8mb4_0900_ai_ci");
+
+                    MySqlPropertyBuilderExtensions.HasCharSet(b.Property<Guid>("CategoryId"), "utf8mb4");
+
+                    b.HasKey("ExtraId", "CategoryId");
+
+                    b.HasIndex("CategoryId");
+
+                    b.ToTable("ExtraCategories");
                 });
 
             modelBuilder.Entity("AgendaApp.Context.PasswordResetToken", b =>
@@ -2290,6 +2444,17 @@ namespace AgendaApp.Migrations
                     b.Navigation("User");
                 });
 
+            modelBuilder.Entity("AgendaApp.Context.AppointmentExtra", b =>
+                {
+                    b.HasOne("AgendaApp.Context.Appointment", "Appointment")
+                        .WithMany("Extras")
+                        .HasForeignKey("AppointmentId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+
+                    b.Navigation("Appointment");
+                });
+
             modelBuilder.Entity("AgendaApp.Context.AppointmentHistory", b =>
                 {
                     b.HasOne("AgendaApp.Context.Appointment", "Appointment")
@@ -2402,6 +2567,36 @@ namespace AgendaApp.Migrations
                         .IsRequired();
 
                     b.Navigation("Category");
+                });
+
+            modelBuilder.Entity("AgendaApp.Context.Extra", b =>
+                {
+                    b.HasOne("AgendaApp.Context.Business", "Business")
+                        .WithMany()
+                        .HasForeignKey("BusinessId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+
+                    b.Navigation("Business");
+                });
+
+            modelBuilder.Entity("AgendaApp.Context.ExtraCategory", b =>
+                {
+                    b.HasOne("AgendaApp.Context.Category", "Category")
+                        .WithMany()
+                        .HasForeignKey("CategoryId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+
+                    b.HasOne("AgendaApp.Context.Extra", "Extra")
+                        .WithMany("Categories")
+                        .HasForeignKey("ExtraId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+
+                    b.Navigation("Category");
+
+                    b.Navigation("Extra");
                 });
 
             modelBuilder.Entity("AgendaApp.Context.PasswordResetToken", b =>
@@ -2621,6 +2816,8 @@ namespace AgendaApp.Migrations
 
             modelBuilder.Entity("AgendaApp.Context.Appointment", b =>
                 {
+                    b.Navigation("Extras");
+
                     b.Navigation("History");
 
                     b.Navigation("Payments");
@@ -2647,6 +2844,11 @@ namespace AgendaApp.Migrations
             modelBuilder.Entity("AgendaApp.Context.Client", b =>
                 {
                     b.Navigation("Appointments");
+                });
+
+            modelBuilder.Entity("AgendaApp.Context.Extra", b =>
+                {
+                    b.Navigation("Categories");
                 });
 
             modelBuilder.Entity("AgendaApp.Context.PayClosure", b =>

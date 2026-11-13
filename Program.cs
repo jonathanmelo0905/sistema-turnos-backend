@@ -100,6 +100,7 @@ builder.Services.AddScoped<IStatsService, StatsService>();
 builder.Services.AddScoped<AgendaApp.Services.Contabilidad.IPeriodosCerrados, AgendaApp.Services.Contabilidad.PeriodosCerrados>();
 builder.Services.AddScoped<AgendaApp.Services.Contabilidad.ICierresService, AgendaApp.Services.Contabilidad.CierresService>();
 builder.Services.AddScoped<AgendaApp.Services.Contabilidad.IContabilidadService, AgendaApp.Services.Contabilidad.ContabilidadService>();
+builder.Services.AddScoped<AgendaApp.Services.Contabilidad.IAdicionalesService, AgendaApp.Services.Contabilidad.AdicionalesService>();
 builder.Services.AddScoped<IValleyService, ValleyService>();
 builder.Services.AddScoped<IEmailService, EmailService>();
 builder.Services.AddScoped<IEnvioCorreo, EnvioSmtp>();

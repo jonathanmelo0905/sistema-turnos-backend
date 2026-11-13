@@ -80,6 +80,9 @@ namespace AgendaApp.Context
         // Cobros del turno (Contabilidad; se anulan, no se borran)
         public ICollection<AppointmentPayment> Payments { get; set; } = new List<AppointmentPayment>();
 
+        // Adicionales vendidos en el turno (se anulan, no se borran)
+        public ICollection<AppointmentExtra> Extras { get; set; } = new List<AppointmentExtra>();
+
         // 🔗 Relaciones
         [ForeignKey("BusinessId")]
         public Business Business { get; set; } = null!;

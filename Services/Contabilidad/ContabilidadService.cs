@@ -69,6 +69,11 @@ namespace AgendaApp.Services.Contabilidad
 
         // ──────────────────────────────────────────── Cobros
 
+        // Adicionales vigentes del turno (se suman al precio del servicio para cobrar)
+        private async Task<decimal> ExtrasAsync(Guid appointmentId) =>
+            await _context.AppointmentExtras.Where(x => x.AppointmentId == appointmentId && x.VoidedAt == null)
+                .SumAsync(x => (decimal?)(x.UnitPrice * x.Quantity)) ?? 0;
+
         private async Task<bool> PuedeCobrarAsync(Appointment a, Guid callerId, bool puedeGestionar) =>
             puedeGestionar || a.UserId == callerId || await _context.Users.AnyAsync(u => u.UserId == callerId &&
                 (u.Role == Roles.Owner || u.UserPermissions.Any(p => p.Permission.Code == PermissionCodes.CollaboratorsManage)));
@@ -91,12 +96,16 @@ namespace AgendaApp.Services.Contabilidad
                 .ToListAsync();
 
             var cierre = await _periodos.CierreEnAsync(businessId, a.DateTimeStart);
-            var precio = a.Price ?? a.Service.Price;
+            var precioServicio = a.Price ?? a.Service.Price;
+            var extras = await ExtrasAsync(appointmentId);
+            var precio = precioServicio + extras;
             var pagado = pagos.Where(p => p.VoidedAt == null).Sum(p => p.Amount);
             var abierto = cierre == null && await _periodos.CierreEnAsync(businessId, FechaColombia.Hoy) == null;
             return ServiceResult<CobrosTurnoDto>.Ok(new CobrosTurnoDto
             {
                 Price = precio,
+                ServicePrice = precioServicio,
+                ExtrasTotal = extras,
                 Paid = pagado,
                 Tips = pagos.Where(p => p.VoidedAt == null).Sum(p => p.Tip),
                 Pending = Math.Max(0, precio - pagado),
@@ -129,13 +138,13 @@ namespace AgendaApp.Services.Contabilidad
                 if (i.Amount < 0 || i.Tip < 0 || i.Amount + i.Tip <= 0) return ServiceResult<CobrosTurnoDto>.BadRequest("Cada medio de pago debe tener un monto mayor a cero.");
             }
 
-            var precio = a.Price ?? a.Service.Price;
+            var precio = (a.Price ?? a.Service.Price) + await ExtrasAsync(appointmentId);
             var pagado = await _context.AppointmentPayments.Where(p => p.AppointmentId == appointmentId && p.VoidedAt == null)
                 .SumAsync(p => (decimal?)p.Amount) ?? 0;
             var nuevo = dto.Items.Sum(i => i.Amount);
             if (pagado + nuevo > precio)
                 return ServiceResult<CobrosTurnoDto>.BadRequest(
-                    $"El cobro supera el precio del turno ({CalculoPago.Pesos(precio)}; ya cobrado {CalculoPago.Pesos(pagado)}). Si el cliente dejó más, regístralo como propina.");
+                    $"El cobro supera el total del turno ({CalculoPago.Pesos(precio)}; ya cobrado {CalculoPago.Pesos(pagado)}). Si el cliente dejó más, regístralo como propina.");
 
             var hoy = FechaColombia.Hoy;
             foreach (var i in dto.Items)

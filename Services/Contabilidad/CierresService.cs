@@ -37,15 +37,23 @@ namespace AgendaApp.Services.Contabilidad
         }
 
         private record Fila(Guid AppointmentId, Guid UserId, DateTime Fecha, string Cliente, Guid ServiceId, string Servicio,
-            decimal Precio, decimal Propina, decimal Pagado);
+            decimal Precio, decimal Propina, decimal Pagado)
+        {
+            // Adicionales vigentes del turno (se cargan aparte)
+            public List<FilaAdicional> Adicionales { get; init; } = new();
+            public decimal TotalAdicionales => Adicionales.Sum(x => x.Total);
+            public decimal Total => Precio + TotalAdicionales;
+        }
+
+        private record FilaAdicional(Guid AppointmentId, string Nombre, int Cantidad, decimal Total, string Modo, decimal? Pct);
 
         // ──────────────────────────────────────────── Carga
 
-        private Task<List<Fila>> ProduccionAsync(Guid businessId, DateTime from, DateTime to, Guid? userId = null)
+        private async Task<List<Fila>> ProduccionAsync(Guid businessId, DateTime from, DateTime to, Guid? userId = null)
         {
             var desde = from.Date;
             var hasta = to.Date.AddDays(1);
-            return _context.Appointments.AsNoTracking()
+            var filas = await _context.Appointments.AsNoTracking()
                 .Where(a => a.BusinessId == businessId && a.Status == AppointmentStatus.Completed
                             && a.DateTimeStart >= desde && a.DateTimeStart < hasta
                             && (userId == null || a.UserId == userId))
@@ -54,6 +62,17 @@ namespace AgendaApp.Services.Contabilidad
                     a.Payments.Where(p => p.VoidedAt == null).Sum(p => (decimal?)p.Tip) ?? 0,
                     a.Payments.Where(p => p.VoidedAt == null).Sum(p => (decimal?)p.Amount) ?? 0))
                 .ToListAsync();
+
+            var adicionales = await _context.AppointmentExtras.AsNoTracking()
+                .Where(x => x.BusinessId == businessId && x.VoidedAt == null && x.Appointment.Status == AppointmentStatus.Completed
+                            && x.Appointment.DateTimeStart >= desde && x.Appointment.DateTimeStart < hasta
+                            && (userId == null || x.Appointment.UserId == userId))
+                .OrderBy(x => x.CreatedAt)
+                .Select(x => new FilaAdicional(x.AppointmentId, x.Name, x.Quantity, x.UnitPrice * x.Quantity, x.CommissionMode, x.CommissionPct))
+                .ToListAsync();
+            if (adicionales.Count == 0) return filas;
+            var porTurno = adicionales.GroupBy(x => x.AppointmentId).ToDictionary(g => g.Key, g => g.ToList());
+            return filas.Select(f => porTurno.TryGetValue(f.AppointmentId, out var l) ? f with { Adicionales = l } : f).ToList();
         }
 
         private async Task<List<LiquidacionDto>> LiquidarInternoAsync(Guid businessId, DateTime from, DateTime to,
@@ -92,7 +111,9 @@ namespace AgendaApp.Services.Contabilidad
                 perfiles.TryGetValue(u.UserId, out var perfil);
                 var esquema = esquemaForzado ?? CalculoPago.DesdePerfil(perfil);
                 var lineas = filas.Where(f => f.UserId == u.UserId)
-                    .Select(f => new CalculoPago.Linea(f.AppointmentId, f.Fecha, f.Cliente, f.ServiceId, f.Servicio, f.Precio, f.Propina))
+                    .SelectMany(f => new[] { new CalculoPago.Linea(f.AppointmentId, f.Fecha, f.Cliente, f.ServiceId, f.Servicio, f.Precio, f.Propina) }
+                        .Concat(f.Adicionales.Select(x => new CalculoPago.Linea(f.AppointmentId, f.Fecha, f.Cliente, f.ServiceId,
+                            (x.Cantidad > 1 ? $"+ {x.Cantidad} × " : "+ ") + x.Nombre, x.Total, 0, x.Modo, x.Pct))))
                     .ToList();
                 var susAjustes = (ajustes ?? Array.Empty<AjusteDto>()).Where(a => a.UserId == u.UserId)
                     .Select(a => new CalculoPago.Ajuste(a.Type, a.Amount, a.Reason.Trim())).ToList();
@@ -175,7 +196,7 @@ namespace AgendaApp.Services.Contabilidad
             var gastosTotal = gastos.Sum(g => g.Amount);
             var costo = equipo.Sum(e => e.Cost);
             var utilidad = recaudo - gastosTotal - costo;
-            var produccion = filas.Sum(f => f.Precio);
+            var produccion = filas.Sum(f => f.Total);
 
             var totales = new TotalesCierreDto
             {
@@ -189,13 +210,16 @@ namespace AgendaApp.Services.Contabilidad
                 Margin = recaudo > 0 ? Math.Round(utilidad * 100 / recaudo, 1) : 0,
                 Appointments = filas.Count,
                 UnpaidAppointments = filas.Count(f => f.Pagado <= 0),
-                UnpaidAmount = filas.Sum(f => Math.Max(0, f.Precio - f.Pagado))
+                UnpaidAmount = filas.Sum(f => Math.Max(0, f.Total - f.Pagado))
             };
 
             var desglose = new DesgloseCierreDto
             {
                 ByService = filas.GroupBy(f => new { f.ServiceId, f.Servicio })
                     .Select(g => new ConceptoMontoDto { Key = g.Key.ServiceId.ToString(), Name = g.Key.Servicio, Count = g.Count(), Amount = g.Sum(x => x.Precio) })
+                    .Concat(filas.Any(f => f.Adicionales.Count > 0)
+                        ? new[] { new ConceptoMontoDto { Key = "adicionales", Name = "Adicionales", Count = filas.Sum(f => f.Adicionales.Sum(x => x.Cantidad)), Amount = filas.Sum(f => f.TotalAdicionales) } }
+                        : Array.Empty<ConceptoMontoDto>())
                     .OrderByDescending(x => x.Amount).ThenByDescending(x => x.Count).ToList(),
                 ByCategory = gastos.GroupBy(g => new { g.CategoryId, g.Name, g.Icon })
                     .Select(g => new ConceptoMontoDto { Key = g.Key.CategoryId.ToString(), Name = g.Key.Name, Icon = g.Key.Icon, Count = g.Count(), Amount = g.Sum(x => x.Amount) })
@@ -279,7 +303,8 @@ namespace AgendaApp.Services.Contabilidad
                 .Select(e => new { e.Date, e.Amount }).ToListAsync();
             var prod = await _context.Appointments.AsNoTracking()
                 .Where(a => a.BusinessId == businessId && a.Status == AppointmentStatus.Completed && a.DateTimeStart >= inicio && a.DateTimeStart < fin)
-                .Select(a => new { a.DateTimeStart, Precio = a.Price ?? a.Service.Price }).ToListAsync();
+                .Select(a => new { a.DateTimeStart, Precio = (a.Price ?? a.Service.Price)
+                    + (a.Extras.Where(x => x.VoidedAt == null).Sum(x => (decimal?)(x.UnitPrice * x.Quantity)) ?? 0) }).ToListAsync();
 
             var meses = new List<MesContableDto>();
             for (var m = inicio; m < fin; m = m.AddMonths(1))

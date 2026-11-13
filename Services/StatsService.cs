@@ -132,7 +132,12 @@ namespace AgendaApp.Services
             if (userId.HasValue) q = q.Where(a => a.UserId == userId.Value);
 
             return await q.Select(a => new Fila(a.AppointmentId, a.UserId, a.User.Name, a.ClientId, a.serviceId, a.Service.Name,
-                    a.DateTimeStart, a.DateTimeEnd, a.Status, a.Price ?? a.Service.Price, a.Source, a.ListPrice, a.ValleyDiscountPct))
+                    a.DateTimeStart, a.DateTimeEnd, a.Status,
+                    // Los adicionales suman al ingreso del turno (también a ListPrice, para que el descuento de valle no cambie)
+                    (a.Price ?? a.Service.Price) + (a.Extras.Where(x => x.VoidedAt == null).Sum(x => (decimal?)(x.UnitPrice * x.Quantity)) ?? 0),
+                    a.Source,
+                    a.ListPrice + (a.Extras.Where(x => x.VoidedAt == null).Sum(x => (decimal?)(x.UnitPrice * x.Quantity)) ?? 0),
+                    a.ValleyDiscountPct))
                 .ToListAsync();
         }
 
@@ -184,7 +189,12 @@ namespace AgendaApp.Services
                     && a.Status != AppointmentStatus.Cancelled && a.Status != AppointmentStatus.RejectedOutOfHours);
             if (userId.HasValue) q = q.Where(a => a.UserId == userId.Value);
             return await q.Select(a => new Fila(a.AppointmentId, a.UserId, a.User.Name, a.ClientId, a.serviceId, a.Service.Name,
-                    a.DateTimeStart, a.DateTimeEnd, a.Status, a.Price ?? a.Service.Price, a.Source, a.ListPrice, a.ValleyDiscountPct))
+                    a.DateTimeStart, a.DateTimeEnd, a.Status,
+                    // Los adicionales suman al ingreso del turno (también a ListPrice, para que el descuento de valle no cambie)
+                    (a.Price ?? a.Service.Price) + (a.Extras.Where(x => x.VoidedAt == null).Sum(x => (decimal?)(x.UnitPrice * x.Quantity)) ?? 0),
+                    a.Source,
+                    a.ListPrice + (a.Extras.Where(x => x.VoidedAt == null).Sum(x => (decimal?)(x.UnitPrice * x.Quantity)) ?? 0),
+                    a.ValleyDiscountPct))
                 .ToListAsync();
         }
 

@@ -67,7 +67,10 @@ namespace AgendaApp.Dtos
 
     public class CobrosTurnoDto
     {
+        // Total a cobrar: precio del servicio + adicionales
         public decimal Price { get; set; }
+        public decimal ServicePrice { get; set; }
+        public decimal ExtrasTotal { get; set; }
         public decimal Paid { get; set; }
         public decimal Tips { get; set; }
         public decimal Pending { get; set; }

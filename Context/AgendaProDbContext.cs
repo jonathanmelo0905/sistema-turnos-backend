@@ -29,6 +29,9 @@ namespace AgendaApp.Context
         public DbSet<AppointmentHistory> AppointmentHistory { get; set; }
         public DbSet<StaffNotification> StaffNotifications { get; set; }
         public DbSet<AppointmentPayment> AppointmentPayments { get; set; }
+        public DbSet<Extra> Extras { get; set; }
+        public DbSet<ExtraCategory> ExtraCategories { get; set; }
+        public DbSet<AppointmentExtra> AppointmentExtras { get; set; }
         public DbSet<ExpenseCategory> ExpenseCategories { get; set; }
         public DbSet<Expense> Expenses { get; set; }
         public DbSet<CashDay> CashDays { get; set; }
@@ -263,6 +266,19 @@ namespace AgendaApp.Context
             modelBuilder.Entity<BusinessHolidayOverride>().HasIndex(x => new { x.BusinessId, x.Date }).IsUnique().HasDatabaseName("IX_BusinessHolidayOverrides_Business_Date");
             modelBuilder.Entity<BusinessHolidayOverride>().HasOne(x => x.Business).WithMany(b => b.HolidayOverrides).HasForeignKey(x => x.BusinessId).OnDelete(DeleteBehavior.Cascade);
             modelBuilder.Entity<User>().Property(u => u.ShowOnWeb).HasDefaultValue(true);
+
+            // Adicionales (productos o comodidades que se suman al turno)
+            Col<Extra>(x => x.ExtraId); Col<Extra>(x => x.BusinessId);
+            modelBuilder.Entity<Extra>().HasIndex(x => x.BusinessId).HasDatabaseName("IX_Extras_Business");
+            modelBuilder.Entity<Extra>().Property(x => x.AllCategories).HasDefaultValue(true);
+            modelBuilder.Entity<ExtraCategory>().HasKey(x => new { x.ExtraId, x.CategoryId });
+            Col<ExtraCategory>(x => x.ExtraId); Col<ExtraCategory>(x => x.CategoryId);
+            modelBuilder.Entity<ExtraCategory>().HasOne(x => x.Extra).WithMany(e => e.Categories).HasForeignKey(x => x.ExtraId).OnDelete(DeleteBehavior.Cascade);
+            modelBuilder.Entity<ExtraCategory>().HasOne(x => x.Category).WithMany().HasForeignKey(x => x.CategoryId).OnDelete(DeleteBehavior.Cascade);
+            Col<AppointmentExtra>(x => x.AppointmentExtraId); Col<AppointmentExtra>(x => x.BusinessId); Col<AppointmentExtra>(x => x.AppointmentId);
+            ColN<AppointmentExtra>(x => x.ExtraId); ColN<AppointmentExtra>(x => x.AddedByUserId); ColN<AppointmentExtra>(x => x.VoidedByUserId);
+            modelBuilder.Entity<AppointmentExtra>().HasOne(x => x.Appointment).WithMany(a => a.Extras).HasForeignKey(x => x.AppointmentId).OnDelete(DeleteBehavior.Cascade);
+            modelBuilder.Entity<AppointmentExtra>().HasIndex(x => x.AppointmentId).HasDatabaseName("IX_AppointmentExtras_Appointment");
 
             // 🔒 Índices para que el SELECT ... FOR UPDATE de no-solapamiento (CU-04) bloquee
             // solo el rango de fechas relevante por colaborador/cliente, no toda su historia.
