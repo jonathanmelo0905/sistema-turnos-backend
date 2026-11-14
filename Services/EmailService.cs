@@ -9,14 +9,14 @@ namespace AgendaApp.Services
     public interface IEmailService
     {
         // Encola el correo (Fase 10 T1): vuelve al instante y EmailOutboxJob lo envía con reintentos.
-        // Solo lanza si no se pudo guardar en la cola.
-        Task SendAsync(string to, string subject, string html, string? fromName = null, string? replyTo = null);
+        // Solo lanza si no se pudo guardar en la cola. remitente: EmailSenders (null = Citas).
+        Task SendAsync(string to, string subject, string html, string? fromName = null, string? replyTo = null, string? remitente = null);
     }
 
     // Envío real de un correo. Hoy SMTP; para enviar por HTTPS (p. ej. Brevo) basta otra implementación.
     public interface IEnvioCorreo
     {
-        Task EnviarAsync(string to, string subject, string html, string? fromName, string? replyTo, CancellationToken ct = default);
+        Task EnviarAsync(string to, string subject, string html, string? fromName, string? replyTo, string? remitente = null, CancellationToken ct = default);
     }
 
     // Despierta a EmailOutboxJob cuando entra un correo nuevo (así no espera al siguiente ciclo de 1 hora)
@@ -46,7 +46,7 @@ namespace AgendaApp.Services
             _senal = senal;
         }
 
-        public async Task SendAsync(string to, string subject, string html, string? fromName = null, string? replyTo = null)
+        public async Task SendAsync(string to, string subject, string html, string? fromName = null, string? replyTo = null, string? remitente = null)
         {
             // Contexto propio: encolar no debe guardar de paso los cambios pendientes de quien llama
             await using var db = new AgendaProDbContext(_opciones);
@@ -59,6 +59,7 @@ namespace AgendaApp.Services
                 Html = html,
                 FromName = string.IsNullOrWhiteSpace(fromName) ? null : Cortar(fromName, 150),
                 ReplyTo = string.IsNullOrWhiteSpace(replyTo) ? null : Cortar(replyTo.Trim(), 150),
+                Sender = remitente == EmailSenders.Plataforma ? EmailSenders.Plataforma : null,
                 CreatedAt = ahora,
                 NextAttemptAt = ahora
             });
@@ -82,10 +83,17 @@ namespace AgendaApp.Services
             _env = env;
         }
 
-        public async Task EnviarAsync(string to, string subject, string html, string? fromName, string? replyTo, CancellationToken ct = default)
+        public async Task EnviarAsync(string to, string subject, string html, string? fromName, string? replyTo, string? remitente = null, CancellationToken ct = default)
         {
             var smtp = _config.GetSection("Smtp");
             var from = smtp["From"] ?? "no-responder@turnos.local";
+            // Correos de la plataforma (aprobaciones, contraseñas, planes…): su propia dirección y, si no se
+            // indicó a quién responder, Smtp:ReplyToPlataforma. Sin configurar, salen como los de citas.
+            if (remitente == EmailSenders.Plataforma)
+            {
+                if (!string.IsNullOrWhiteSpace(smtp["FromPlataforma"])) from = smtp["FromPlataforma"]!;
+                if (string.IsNullOrWhiteSpace(replyTo)) replyTo = smtp["ReplyToPlataforma"];
+            }
 
             var msg = new MimeMessage();
             msg.From.Add(new MailboxAddress(fromName ?? "Azuenda", from));
@@ -186,7 +194,7 @@ namespace AgendaApp.Services
             {
                 try
                 {
-                    await envio.EnviarAsync(e.To, e.Subject, e.Html ?? "", e.FromName, e.ReplyTo, ct);
+                    await envio.EnviarAsync(e.To, e.Subject, e.Html ?? "", e.FromName, e.ReplyTo, e.Sender, ct);
                     e.Status = EmailOutboxStatus.Sent;
                     e.SentAt = DateTime.UtcNow;
                     e.Attempts++;

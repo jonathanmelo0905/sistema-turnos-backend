@@ -264,7 +264,7 @@ namespace AgendaApp.Services
                       {cuerpo}
                       <p style="margin:24px 0 0;font-size:12px;color:#64748b">Azuenda · Agenda en línea para tu negocio</p>
                     </div>
-                    """, replyTo: _config["Plataforma:CorreoOperador"]);
+                    """, replyTo: _config["Plataforma:CorreoOperador"], remitente: EmailSenders.Plataforma);
             }
             catch (Exception ex) { _logger.LogError(ex, "No se pudo avisar la pausa de la empresa {BusinessId}.", b.BusinessId); }
         }
@@ -299,7 +299,7 @@ namespace AgendaApp.Services
                       {cuerpo}
                       <p style="margin:24px 0 0;font-size:12px;color:#64748b">Azuenda · Agenda en línea para tu negocio</p>
                     </div>
-                    """, replyTo: _config["Plataforma:CorreoOperador"]);
+                    """, replyTo: _config["Plataforma:CorreoOperador"], remitente: EmailSenders.Plataforma);
             }
             catch (Exception ex) { _logger.LogError(ex, "No se pudo avisar al dueño de la empresa {BusinessId}.", b.BusinessId); }
         }

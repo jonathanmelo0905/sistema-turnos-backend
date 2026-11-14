@@ -120,7 +120,7 @@ namespace AgendaApp.Services
                     <p>Hola {H(nombre)}, gracias por registrar <strong>{H(b.Name)}</strong>.</p>
                     <p>Vamos a revisar los datos y te escribiremos a este correo cuando la empresa esté aprobada, normalmente en menos de un día hábil.
                     Desde ese momento podrás entrar al panel con <strong>{H(dueno.Email)}</strong> y la contraseña que elegiste.</p>
-                    """));
+                    """), remitente: EmailSenders.Plataforma);
             }
             catch (Exception ex) { _logger.LogError(ex, "No se pudo enviar el correo de registro al dueño {UserId}.", dueno.UserId); }
 
@@ -134,7 +134,7 @@ namespace AgendaApp.Services
                     <p>Dirección: {H(b.Address ?? "—")}</p>
                     <p>Dueño: {H(dueno.Name)} · {H(dueno.Email)}</p>
                     <p>Apruébala o recházala desde el panel de plataforma.</p>
-                    """));
+                    """), remitente: EmailSenders.Plataforma);
             }
             catch (Exception ex) { _logger.LogError(ex, "No se pudo avisar al operador del registro de {BusinessId}.", b.BusinessId); }
         }

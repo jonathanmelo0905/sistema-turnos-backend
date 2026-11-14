@@ -486,7 +486,7 @@ namespace AgendaApp.Services
                     var mensaje = s.Message != null ? $"<p style=\"margin-top:14px;white-space:pre-line\">{H(s.Message)}</p>" : "";
                     await _email.SendAsync(operador, $"Nueva solicitud de información: {s.BusinessName ?? s.Name}",
                         Caja("Nueva solicitud desde la web", tabla + mensaje + "<p>Atiéndela desde el panel de plataforma, en Solicitudes.</p>"),
-                        replyTo: s.Email);
+                        replyTo: s.Email, remitente: EmailSenders.Plataforma);
                 }
                 catch (Exception ex) { _logger.LogError(ex, "No se pudo avisar al operador de la solicitud {Id}.", s.ContactRequestId); }
             }
@@ -500,7 +500,7 @@ namespace AgendaApp.Services
                     var via = s.Phone != null ? " por WhatsApp o" : "";
                     await _email.SendAsync(s.Email, $"Recibimos tu solicitud · {marca}", Caja("¡Gracias por escribirnos!",
                         $"<p>Hola {H(nombre)}, recibimos tu solicitud{negocio}.</p><p>Te contactaremos muy pronto{via} por este correo para contarte cómo empezar.</p>"),
-                        fromName: marca, replyTo: operador);
+                        fromName: marca, replyTo: operador, remitente: EmailSenders.Plataforma);
                 }
                 catch (Exception ex) { _logger.LogError(ex, "No se pudo enviar el acuse de la solicitud {Id}.", s.ContactRequestId); }
             }

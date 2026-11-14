@@ -131,7 +131,7 @@ namespace AgendaApp.Services
                       <p style="font-size:13px;color:#64748b">Si no lo pediste, ignora este correo: tu contraseña actual sigue funcionando.</p>
                       <p style="margin:24px 0 0;font-size:12px;color:#64748b">Azuenda · Agenda en línea para tu negocio</p>
                     </div>
-                    """, replyTo: _config["Plataforma:CorreoOperador"]);
+                    """, replyTo: _config["Plataforma:CorreoOperador"], remitente: EmailSenders.Plataforma);
                 return true;
             }
             catch (Exception ex)

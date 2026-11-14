@@ -253,9 +253,13 @@ if (iProbar >= 0)
     using var scope = app.Services.CreateScope();
     try
     {
+        var dePlataforma = args.Length > iProbar + 2 && args[iProbar + 2] == "plataforma";
         await scope.ServiceProvider.GetRequiredService<IEnvioCorreo>().EnviarAsync(destino, "Prueba de correo · SistemaTurnos",
-            $"<p>Si lees esto, el envío de correos de SistemaTurnos funciona ({app.Environment.EnvironmentName}, {DateTime.Now:yyyy-MM-dd HH:mm}).</p>", null, null);
-        Console.WriteLine($"Correo de prueba enviado a {destino} desde {app.Configuration["Smtp:From"]}");
+            $"<p>Si lees esto, el envío de correos de SistemaTurnos funciona ({app.Environment.EnvironmentName}, {DateTime.Now:yyyy-MM-dd HH:mm}).</p>",
+            null, null, dePlataforma ? EmailSenders.Plataforma : null);
+        var desde = dePlataforma && !string.IsNullOrWhiteSpace(app.Configuration["Smtp:FromPlataforma"])
+            ? app.Configuration["Smtp:FromPlataforma"] : app.Configuration["Smtp:From"];
+        Console.WriteLine($"Correo de prueba enviado a {destino} desde {desde}");
     }
     catch (Exception ex)
     {

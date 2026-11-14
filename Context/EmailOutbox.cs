@@ -23,6 +23,10 @@ namespace AgendaApp.Context
         [MaxLength(150)]
         public string? ReplyTo { get; set; }
 
+        // Remitente (EmailSenders): null = Citas. Plataforma sale de Smtp:FromPlataforma
+        [MaxLength(20)]
+        public string? Sender { get; set; }
+
         public int Attempts { get; set; }
 
         public DateTime NextAttemptAt { get; set; }
@@ -36,6 +40,13 @@ namespace AgendaApp.Context
 
         public DateTime CreatedAt { get; set; }
         public DateTime? SentAt { get; set; }
+    }
+
+    // De qué dirección sale cada correo: citas@ (clientes de las empresas) o plataforma@ (Azuenda con los dueños)
+    public static class EmailSenders
+    {
+        public const string Citas = "Citas";
+        public const string Plataforma = "Plataforma";
     }
 
     public static class EmailOutboxStatus
