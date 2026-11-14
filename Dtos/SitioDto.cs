@@ -73,6 +73,8 @@ namespace AgendaApp.Dtos
         public int MaxUsers { get; set; }
         public int MaxStaff { get; set; }
         public int MaxAppointments { get; set; }
+        // Prueba gratis que ofrece la web con este plan (0 = sin prueba)
+        public int TrialDays { get; set; }
         // Solo en el panel del operador: empresas que tienen este plan
         public int BusinessesCount { get; set; }
     }
@@ -103,6 +105,9 @@ namespace AgendaApp.Dtos
         public bool IsPublic { get; set; }
 
         public bool Active { get; set; } = true;
+
+        [Range(0, 90, ErrorMessage = "La prueba gratis debe ser de 0 a 90 días.")]
+        public int TrialDays { get; set; }
 
         [Range(1, 100000, ErrorMessage = "El máximo de usuarios debe ser de 1 a 100000.")]
         public int MaxUsers { get; set; } = 10;

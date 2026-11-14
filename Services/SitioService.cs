@@ -389,6 +389,7 @@ namespace AgendaApp.Services
             p.MaxUsers = dto.MaxUsers;
             p.MaxStaff = dto.MaxStaff;
             p.MaxAppointments = dto.MaxAppointments;
+            p.TrialDays = dto.TrialDays;
         }
 
         private async Task<PlanWebDto> UnPlanAsync(int planId)
@@ -414,6 +415,7 @@ namespace AgendaApp.Services
             MaxUsers = p.MaxUsers,
             MaxStaff = p.MaxStaff,
             MaxAppointments = p.MaxAppointments,
+            TrialDays = p.TrialDays,
             BusinessesCount = empresas
         };
 

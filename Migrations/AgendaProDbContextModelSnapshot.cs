@@ -345,6 +345,9 @@ namespace AgendaApp.Migrations
                     b.Property<bool>("AllowOutOfHoursBooking")
                         .HasColumnType("tinyint(1)");
 
+                    b.Property<bool>("AutoPaused")
+                        .HasColumnType("tinyint(1)");
+
                     b.Property<bool>("AutoReminder24h")
                         .HasColumnType("tinyint(1)");
 
@@ -459,12 +462,23 @@ namespace AgendaApp.Migrations
                     b.Property<DateTime?>("ReviewedAt")
                         .HasColumnType("datetime(6)");
 
+                    b.Property<DateTime?>("SetupEndsAt")
+                        .HasColumnType("datetime(6)");
+
                     b.Property<bool>("ShowOnLanding")
                         .HasColumnType("tinyint(1)");
 
                     b.Property<string>("Slug")
                         .HasMaxLength(80)
                         .HasColumnType("varchar(80)");
+
+                    b.Property<string>("Stage")
+                        .IsRequired()
+                        .HasMaxLength(20)
+                        .HasColumnType("varchar(20)");
+
+                    b.Property<DateTime?>("StageChangedAt")
+                        .HasColumnType("datetime(6)");
 
                     b.Property<string>("Status")
                         .IsRequired()
@@ -491,6 +505,18 @@ namespace AgendaApp.Migrations
                         .ValueGeneratedOnAdd()
                         .HasColumnType("tinyint(1)")
                         .HasDefaultValue(true);
+
+                    b.Property<int>("TrialDays")
+                        .HasColumnType("int");
+
+                    b.Property<bool>("TrialEndedNotified")
+                        .HasColumnType("tinyint(1)");
+
+                    b.Property<DateTime?>("TrialEndsAt")
+                        .HasColumnType("datetime(6)");
+
+                    b.Property<bool>("TrialRequested")
+                        .HasColumnType("tinyint(1)");
 
                     b.Property<bool>("ValleyOnReschedule")
                         .HasColumnType("tinyint(1)");
@@ -1544,6 +1570,9 @@ namespace AgendaApp.Migrations
                     b.Property<int>("SortOrder")
                         .HasColumnType("int");
 
+                    b.Property<int>("TrialDays")
+                        .HasColumnType("int");
+
                     b.HasKey("PlanId");
 
                     b.ToTable("Plans");
@@ -1801,6 +1830,9 @@ namespace AgendaApp.Migrations
                         .HasMaxLength(200)
                         .HasColumnType("varchar(200)");
 
+                    b.Property<int>("FirstPaymentGraceDays")
+                        .HasColumnType("int");
+
                     b.Property<string>("HeroSubtitle")
                         .HasMaxLength(300)
                         .HasColumnType("varchar(300)");
@@ -1813,6 +1845,9 @@ namespace AgendaApp.Migrations
                     b.Property<string>("Instagram")
                         .HasMaxLength(200)
                         .HasColumnType("varchar(200)");
+
+                    b.Property<int>("SetupDays")
+                        .HasColumnType("int");
 
                     b.Property<string>("TikTok")
                         .HasMaxLength(200)

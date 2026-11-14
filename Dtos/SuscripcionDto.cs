@@ -79,6 +79,8 @@ namespace AgendaApp.Dtos
         public bool Paused { get; set; }
         public string? OwnerName { get; set; }
         public string? OwnerPhone { get; set; }
+        // Etapa (EtapaEmpresa): en Prueba el vencimiento es el fin de la prueba gratis
+        public string Stage { get; set; } = null!;
     }
 
     // Tablero de cobros del operador
@@ -95,5 +97,41 @@ namespace AgendaApp.Dtos
         public int PorVencer { get; set; }
         public int Vencidas { get; set; }
         public List<CobroPendienteDto> Pendientes { get; set; } = new();
+    }
+}
+
+namespace AgendaApp.Dtos
+{
+    // Aprobar una empresa: días de configuración (null = los de la plataforma) y prueba gratis al terminarla
+    // (null = la del plan si la pidió al registrarse), o el plan desde hoy
+    public class AprobarEmpresaDto
+    {
+        [System.ComponentModel.DataAnnotations.Range(0, 60, ErrorMessage = "La configuración debe ser de 0 a 60 días.")]
+        public int? SetupDays { get; set; }
+        [System.ComponentModel.DataAnnotations.Range(0, 90, ErrorMessage = "La prueba debe ser de 0 a 90 días.")]
+        public int? TrialDays { get; set; }
+        public bool StartNow { get; set; }
+    }
+
+    // Cambio de etapa por el operador
+    public class EtapaAccionDto
+    {
+        public const string ExtenderConfiguracion = "extendSetup";   // Days = días desde hoy
+        public const string TerminarConfiguracion = "endSetup";      // empieza la prueba o el plan
+        public const string Prueba = "setTrial";                     // en configuración la planea; en prueba la mueve (0 = termina hoy)
+        public const string EmpezarPlan = "startPlan";
+
+        [System.ComponentModel.DataAnnotations.Required]
+        public string Action { get; set; } = null!;
+        public int Days { get; set; }
+    }
+
+    // Reglas de las cuentas nuevas
+    public class AjustesCuentasDto
+    {
+        [System.ComponentModel.DataAnnotations.Range(0, 60, ErrorMessage = "Los días de configuración deben ser de 0 a 60.")]
+        public int SetupDays { get; set; }
+        [System.ComponentModel.DataAnnotations.Range(1, 30, ErrorMessage = "Los días para el primer pago deben ser de 1 a 30.")]
+        public int FirstPaymentGraceDays { get; set; }
     }
 }

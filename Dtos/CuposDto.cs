@@ -16,6 +16,13 @@ namespace AgendaApp.Dtos
         public DateTime? PlanStartedAt { get; set; }
         public DateTime? NextPaymentDue { get; set; }
         public string? PaymentStatus { get; set; }
+        // Etapa: configuración (sin cobro), prueba gratis o plan en curso
+        public string Stage { get; set; } = null!;
+        public DateTime? SetupEndsAt { get; set; }
+        public int TrialDays { get; set; }
+        public DateTime? TrialEndsAt { get; set; }
+        public bool TrialExpired { get; set; }
+        public bool IsPublished { get; set; }
     }
 
     public class PlatformPlanDto

@@ -42,6 +42,10 @@ namespace AgendaApp.Context
         [MaxLength(200)]
         public string? TikTok { get; set; }
 
+        // Cuentas nuevas: días de configuración al aprobar y días para el primer pago antes de la pausa automática
+        public int SetupDays { get; set; } = 7;
+        public int FirstPaymentGraceDays { get; set; } = 5;
+
         public DateTime UpdatedAt { get; set; } = DateTime.UtcNow;
     }
 }

@@ -30,7 +30,8 @@ namespace AgendaApp.Services
             if (!dto.AcceptTerms)
                 return ServiceResult<RegisterBusinessResultDto>.BadRequest("Acepta los términos y la política de privacidad para enviar la solicitud.");
 
-            if (!await _context.Plans.AnyAsync(p => p.PlanId == dto.PlanId && p.Active && p.IsPublic))
+            var pruebaPlan = await _context.Plans.Where(p => p.PlanId == dto.PlanId && p.Active && p.IsPublic).Select(p => (int?)p.TrialDays).FirstOrDefaultAsync();
+            if (pruebaPlan == null)
                 return ServiceResult<RegisterBusinessResultDto>.BadRequest("Elige uno de los planes disponibles.");
 
             if (!BillingCycles.EsValido(dto.BillingCycle))
@@ -54,6 +55,8 @@ namespace AgendaApp.Services
                 Address = string.IsNullOrWhiteSpace(dto.Address) ? null : dto.Address.Trim(),
                 PlanId = dto.PlanId,
                 BillingCycle = dto.BillingCycle,
+                TrialRequested = dto.TrialRequested && pruebaPlan > 0,
+                Stage = EtapaEmpresa.Configuracion,
                 Slug = await SlugHelper.UniqueAsync(_context, dto.BusinessName),
                 Status = BusinessStatus.Pending,
                 TermsAcceptedAt = DateTime.UtcNow,

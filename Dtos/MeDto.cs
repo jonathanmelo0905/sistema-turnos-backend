@@ -27,5 +27,13 @@ namespace AgendaApp.Dtos
         // Plan contratado por la empresa (null para el operador de la plataforma)
         public int? PlanId { get; set; }
         public string? PlanName { get; set; }
+        // Etapa de la empresa (EtapaEmpresa; null para el operador) para el aviso del panel
+        public string? Stage { get; set; }
+        public DateTime? SetupEndsAt { get; set; }
+        public int TrialDays { get; set; }
+        public DateTime? TrialEndsAt { get; set; }
+        public bool TrialExpired { get; set; }
+        // La pausa la programó el inicio del plan sin el primer pago
+        public bool AutoPaused { get; set; }
     }
 }

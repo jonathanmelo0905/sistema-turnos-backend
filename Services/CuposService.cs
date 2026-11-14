@@ -42,7 +42,13 @@ namespace AgendaApp.Services
                 PriceLockedUntil = b.PriceLockedUntil,
                 PlanStartedAt = b.PlanStartedAt,
                 NextPaymentDue = b.ProximoPago,
-                PaymentStatus = PaymentStatus.De(b.ProximoPago, FechaColombia.Hoy)
+                PaymentStatus = PaymentStatus.De(b.ProximoPago, FechaColombia.Hoy),
+                Stage = b.Stage,
+                SetupEndsAt = b.SetupEndsAt,
+                TrialDays = b.TrialDays,
+                TrialEndsAt = b.TrialEndsAt,
+                TrialExpired = b.PruebaVencida(FechaColombia.Hoy),
+                IsPublished = b.IsPublished
             };
         }
 

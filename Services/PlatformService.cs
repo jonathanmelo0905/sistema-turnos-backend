@@ -7,7 +7,8 @@ namespace AgendaApp.Services
     public interface IPlatformService
     {
         Task<List<PlatformBusinessDto>> ListAsync(string? status);
-        Task<ServiceResult<PlatformBusinessDto>> ApproveAsync(Guid businessId);
+        Task<PlatformBusinessDto?> GetAsync(Guid businessId);
+        Task<ServiceResult<PlatformBusinessDto>> ApproveAsync(Guid businessId, AprobarEmpresaDto? dto);
         Task<ServiceResult<PlatformBusinessDto>> RejectAsync(Guid businessId, string reason);
         Task<ServiceResult<PlatformBusinessDto>> CambiarPlanAsync(Guid businessId, int planId);
         Task<ServiceResult<PlatformBusinessDto>> PausarAsync(Guid businessId, int diasGracia, string? nota);
@@ -50,7 +51,14 @@ namespace AgendaApp.Services
             return lista;
         }
 
-        public async Task<ServiceResult<PlatformBusinessDto>> ApproveAsync(Guid businessId)
+        public async Task<PlatformBusinessDto?> GetAsync(Guid businessId)
+        {
+            var existe = await _context.Businesses.AnyAsync(b => b.BusinessId == businessId
+                && (b.Status == BusinessStatus.Pending || b.Status == BusinessStatus.Approved || b.Status == BusinessStatus.Rejected));
+            return existe ? await UnaAsync(businessId) : null;
+        }
+
+        public async Task<ServiceResult<PlatformBusinessDto>> ApproveAsync(Guid businessId, AprobarEmpresaDto? aprobar)
         {
             var b = await _context.Businesses.FirstOrDefaultAsync(x => x.BusinessId == businessId);
             if (b == null || !BusinessStatus.EsRevisable(b.Status))
@@ -61,8 +69,8 @@ namespace AgendaApp.Services
             b.Status = BusinessStatus.Approved;
             b.ReviewedAt = DateTime.UtcNow;
             b.RejectionReason = null;
-            // Empieza el plan: precio congelado 12 meses y primer pago (por adelantado) hoy
-            await _suscripcion.ActivarAsync(b);
+            // Configuración (sin cobro) → prueba gratis opcional → plan; o el plan desde hoy
+            await _suscripcion.AprobarAsync(b, aprobar);
             await _context.SaveChangesAsync();
             _permissionCache.InvalidateBusiness(businessId);
             _logger.LogInformation("Empresa {BusinessId} aprobada.", businessId);
@@ -153,6 +161,7 @@ namespace AgendaApp.Services
             var estabaPausada = b.EstaPausada(DateTime.UtcNow);
             b.PausedFrom = null;
             b.PauseNote = null;
+            b.AutoPaused = false;
             await _context.SaveChangesAsync();
             _logger.LogInformation("Empresa {BusinessId}: pausa quitada.", businessId);
 
@@ -169,11 +178,13 @@ namespace AgendaApp.Services
         }
 
         // Estado del cobro (día de Colombia)
-        private static void Completar(PlatformBusinessDto d)
+        private void Completar(PlatformBusinessDto d)
         {
             var hoy = FechaColombia.Hoy;
+            d.PageUrl = d.Slug == null ? null : $"{(_config["App:ClienteUrl"] ?? "http://localhost:4400").TrimEnd('/')}/{d.Slug}";
             d.PaymentStatus = PaymentStatus.De(d.NextPaymentDue, hoy);
             d.DaysToDue = d.NextPaymentDue == null ? null : (d.NextPaymentDue.Value.Date - hoy).Days;
+            d.TrialExpired = d.Status == BusinessStatus.Approved && d.Stage == EtapaEmpresa.Prueba && d.TrialEndsAt != null && hoy >= d.TrialEndsAt.Value.Date;
         }
 
         private IQueryable<PlatformBusinessDto> Proyectar(IQueryable<Business> q)
@@ -221,7 +232,16 @@ namespace AgendaApp.Services
             AppointmentsThisMonth = b.Appointments.Count(a => a.DateTimeStart >= inicioMes && a.DateTimeStart < finMes && a.Status != AppointmentStatus.Cancelled),
             LastAppointmentAt = b.Appointments.Max(a => (DateTime?)a.CreatedAt),
             ShowOnLanding = b.ShowOnLanding,
-            HasLogo = b.LogoUrl != null
+            HasLogo = b.LogoUrl != null,
+            LogoUrl = b.LogoUrl,
+            Stage = b.Stage,
+            StageChangedAt = b.StageChangedAt,
+            SetupEndsAt = b.SetupEndsAt,
+            TrialDays = b.TrialDays,
+            TrialEndsAt = b.TrialEndsAt,
+            TrialRequested = b.TrialRequested,
+            PlanTrialDays = _context.Plans.Where(p => p.PlanId == b.PlanId).Select(p => p.TrialDays).FirstOrDefault(),
+            AutoPaused = b.AutoPaused
         });
         }
 
@@ -277,11 +297,19 @@ namespace AgendaApp.Services
             var nombre = (b.OwnerName ?? "").Split(' ', StringSplitOptions.RemoveEmptyEntries).FirstOrDefault() ?? "";
             var adminUrl = (_config["App:AdminUrl"] ?? "http://localhost:4200").TrimEnd('/');
 
+            var cultura = new System.Globalization.CultureInfo("es-CO");
+            var siguiente = b.TrialDays > 0 ? $"tu prueba gratis de {b.TrialDays} días" : "tu plan";
+            var etapa = b.Stage == EtapaEmpresa.Configuracion && b.SetupEndsAt != null
+                ? $"<p>Tienes hasta el <strong>{b.SetupEndsAt.Value.ToString("d 'de' MMMM", cultura)}</strong> para configurar tu empresa con calma, sin cobros. Ese día comienza {siguiente}. Si terminas antes, pulsa <strong>Lanzar página</strong> en Mi empresa y empieza de una vez.</p>"
+                : b.Stage == EtapaEmpresa.Prueba && b.TrialEndsAt != null
+                    ? $"<p>Tu prueba gratis va hasta el <strong>{b.TrialEndsAt.Value.ToString("d 'de' MMMM", cultura)}</strong>.</p>"
+                    : "";
             var cuerpo = aprobada
                 ? $"""
                   <p>Hola {H(nombre)}, <strong>{H(b.Name)}</strong> ya está aprobada.</p>
                   <p>Entra al panel con <strong>{H(b.OwnerEmail)}</strong> y la contraseña que elegiste para configurar tu horario, servicios y equipo.
                   Tu página queda oculta hasta que la publiques desde <strong>Mi empresa</strong>, así tus clientes no la ven a medio armar.</p>
+                  {etapa}
                   <p style="margin:22px 0"><a href="{adminUrl}/login" style="background:#4f46e5;color:#fff;text-decoration:none;padding:12px 22px;border-radius:10px;font-weight:600">Iniciar sesión</a></p>
                   """
                 : $"""

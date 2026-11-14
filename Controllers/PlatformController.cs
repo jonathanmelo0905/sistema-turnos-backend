@@ -45,9 +45,41 @@ namespace AgendaApp.Controllers
         public async Task<ActionResult<List<PlatformBusinessDto>>> List([FromQuery] string? status) =>
             Ok(await _platform.ListAsync(status));
 
+        [HttpGet("businesses/{businessId:guid}")]
+        public async Task<ActionResult<PlatformBusinessDto>> Una(Guid businessId) =>
+            await _platform.GetAsync(businessId) is { } b ? Ok(b) : NotFound("No encontramos la empresa.");
+
+        // Cuerpo opcional { setupDays, trialDays, startNow }; sin cuerpo (o vacío), el plan empieza hoy (como antes)
         [HttpPost("businesses/{businessId:guid}/approve")]
-        public async Task<ActionResult<PlatformBusinessDto>> Approve(Guid businessId) =>
-            Responder(await _platform.ApproveAsync(businessId));
+        public async Task<ActionResult<PlatformBusinessDto>> Approve(Guid businessId,
+            [FromBody(EmptyBodyBehavior = Microsoft.AspNetCore.Mvc.ModelBinding.EmptyBodyBehavior.Allow)] AprobarEmpresaDto? dto)
+        {
+            if (!ModelState.IsValid) return BadRequest(ModelState);
+            return Responder(await _platform.ApproveAsync(businessId, dto));
+        }
+
+        // Etapa: extendSetup | endSetup | setTrial | startPlan (409 si no aplica en la etapa actual)
+        [HttpPost("businesses/{businessId:guid}/stage")]
+        public async Task<ActionResult<PlatformBusinessDto>> Etapa(Guid businessId, [FromBody] EtapaAccionDto dto)
+        {
+            if (!ModelState.IsValid) return BadRequest(ModelState);
+            var r = await _suscripcion.CambiarEtapaAsync(businessId, dto);
+            if (r.ErrorType == ServiceErrorType.NotFound) return NotFound(r.Error);
+            if (r.ErrorType == ServiceErrorType.BadRequest) return BadRequest(r.Error);
+            if (r.ErrorType == ServiceErrorType.Conflict) return Conflict(r.Error);
+            return Ok(await _platform.GetAsync(businessId));
+        }
+
+        // Reglas de las cuentas nuevas: días de configuración y días para el primer pago
+        [HttpGet("account-settings")]
+        public async Task<ActionResult<AjustesCuentasDto>> Ajustes() => Ok(await _suscripcion.AjustesAsync());
+
+        [HttpPut("account-settings")]
+        public async Task<ActionResult<AjustesCuentasDto>> GuardarAjustes([FromBody] AjustesCuentasDto dto)
+        {
+            if (!ModelState.IsValid) return BadRequest(ModelState);
+            return Ok(await _suscripcion.GuardarAjustesAsync(dto));
+        }
 
         [HttpPost("businesses/{businessId:guid}/reject")]
         public async Task<ActionResult<PlatformBusinessDto>> Reject(Guid businessId, [FromBody] PlatformRejectDto dto)
@@ -124,7 +156,7 @@ namespace AgendaApp.Controllers
             var r = await _suscripcion.AjustarAsync(businessId, dto);
             if (r.ErrorType == ServiceErrorType.NotFound) return NotFound(r.Error);
             if (r.ErrorType == ServiceErrorType.BadRequest) return BadRequest(r.Error);
-            return Ok((await _platform.ListAsync(null)).First(b => b.BusinessId == businessId));
+            return Ok(await _platform.GetAsync(businessId));
         }
 
         // POST: api/platform/billing/run?today=AAAA-MM-DD — solo Development: corre los aniversarios con otra fecha (pruebas)
@@ -132,7 +164,9 @@ namespace AgendaApp.Controllers
         public async Task<ActionResult<object>> CorrerAniversarios([FromQuery] DateTime? today)
         {
             if (!_env.IsDevelopment()) return NotFound();
-            return Ok(new { updated = await _suscripcion.RenovarTarifasAsync(today ?? FechaColombia.Hoy) });
+            var hoy = today ?? FechaColombia.Hoy;
+            var stages = await _suscripcion.RevisarEtapasAsync(hoy);
+            return Ok(new { updated = await _suscripcion.RenovarTarifasAsync(hoy), stages });
         }
 
         // Soporte: envía al dueño el enlace para restablecer su contraseña (24 h, un solo uso)

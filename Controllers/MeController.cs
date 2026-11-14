@@ -44,7 +44,8 @@ namespace AgendaApp.Controllers
                 : (await _permissionService.GetGrantedCodesAsync(user.UserId)).ToList();
 
             // Plan de la empresa (etiqueta en el menú lateral); el operador vive en la empresa interna, sin plan
-            var plan = user.Business.Status == BusinessStatus.Internal ? null
+            var interna = user.Business.Status == BusinessStatus.Internal;
+            var plan = interna ? null
                 : await _context.Plans.AsNoTracking()
                     .Where(p => p.PlanId == user.Business.PlanId)
                     .Select(p => new { p.PlanId, p.Name })
@@ -69,7 +70,13 @@ namespace AgendaApp.Controllers
                 PausedFrom = user.Business.PausedFrom,
                 PlanId = plan?.PlanId,
                 PlanName = plan?.Name,
-                SupportWhatsApp = user.Business.PausedFrom == null ? null
+                Stage = interna ? null : user.Business.Stage,
+                SetupEndsAt = interna ? null : user.Business.SetupEndsAt,
+                TrialDays = user.Business.TrialDays,
+                TrialEndsAt = interna ? null : user.Business.TrialEndsAt,
+                TrialExpired = !interna && user.Business.PruebaVencida(FechaColombia.Hoy),
+                AutoPaused = user.Business.AutoPaused,
+                SupportWhatsApp = user.Business.PausedFrom == null && (interna || user.Business.Stage == EtapaEmpresa.Produccion) ? null
                     : await _context.SiteSettings.AsNoTracking().Select(s => s.WhatsApp).FirstOrDefaultAsync()
             });
         }

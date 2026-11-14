@@ -89,6 +89,23 @@ namespace AgendaApp.Controllers
             };
         }
 
+        // POST: api/businesses/{id}/launch — "Lanzar página": publica y termina la configuración (empieza la prueba o el plan)
+        [HttpPost("{businessId:guid}/launch")]
+        [Authorize(Policy = "business.edit")]
+        public async Task<IActionResult> Lanzar(Guid businessId, [FromServices] ISuscripcionService suscripcion)
+        {
+            if (!_tenant.IsOwnBusiness(businessId))
+                return Forbid();
+            var r = await suscripcion.LanzarAsync(businessId);
+            return r.ErrorType switch
+            {
+                ServiceErrorType.NotFound => NotFound(r.Error),
+                ServiceErrorType.BadRequest => BadRequest(r.Error),
+                ServiceErrorType.Conflict => Conflict(r.Error),
+                _ => NoContent()
+            };
+        }
+
         // POST: api/businesses/{id}/logo y /cover — multipart "file" (JPG, PNG o WEBP; logo 2 MB, portada 5 MB)
         [HttpPost("{businessId:guid}/logo")]
         [Authorize(Policy = "business.edit")]

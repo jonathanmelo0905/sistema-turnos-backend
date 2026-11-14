@@ -112,6 +112,26 @@ namespace AgendaApp.Context
         // Aviso al dueño (30 días antes del aniversario) de que su precio va a cambiar
         public DateTime? PriceNoticeSentAt { get; set; }
 
+        // Etapa (EtapaEmpresa): configuración hasta SetupEndsAt, prueba gratis hasta TrialEndsAt (días de Colombia).
+        // TrialDays = prueba planeada al terminar la configuración (0 = sin prueba); TrialRequested = la pidió al registrarse.
+        [MaxLength(20)]
+        public string Stage { get; set; } = EtapaEmpresa.Produccion;
+        public DateTime? StageChangedAt { get; set; }
+        public DateTime? SetupEndsAt { get; set; }
+        public int TrialDays { get; set; }
+        public DateTime? TrialEndsAt { get; set; }
+        public bool TrialRequested { get; set; }
+        // Ya se avisó al dueño que la prueba terminó sin pago
+        public bool TrialEndedNotified { get; set; }
+        // La pausa la programó el inicio del plan sin el primer pago: registrar el pago la quita sola
+        public bool AutoPaused { get; set; }
+
+        // Terminó la prueba gratis sin pago: la página pública no se ve y no se reciben reservas nuevas
+        public bool PruebaVencida(DateTime hoy) =>
+            Stage == EtapaEmpresa.Prueba && TrialEndsAt.HasValue && hoy.Date >= TrialEndsAt.Value.Date;
+
+        public bool ReservasBloqueadas(DateTime ahoraUtc, DateTime hoy) => EstaPausada(ahoraUtc) || PruebaVencida(hoy);
+
         [NotMapped]
         public DateTime? ProximoPago => Status == BusinessStatus.Approved ? PaidUntil ?? PlanStartedAt : null;
 

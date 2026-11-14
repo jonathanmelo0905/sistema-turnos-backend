@@ -34,6 +34,9 @@ namespace AgendaApp.Dtos
         // Monthly o Yearly (el selector Mensual/Anual del paso "Tu plan")
         public string BillingCycle { get; set; } = AgendaApp.Context.BillingCycles.Monthly;
 
+        // Quiere empezar con la prueba gratis del plan (solo si el plan la ofrece)
+        public bool TrialRequested { get; set; }
+
         public bool AcceptTerms { get; set; }
 
         // Cloudflare Turnstile (T13): hoy no se valida

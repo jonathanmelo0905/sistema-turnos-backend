@@ -41,6 +41,9 @@ namespace AgendaApp.Context
 
         public bool Highlighted { get; set; }
 
+        // Prueba gratis que se ofrece en la web con este plan (0 = sin prueba)
+        public int TrialDays { get; set; }
+
         public int SortOrder { get; set; }
 
         // Sale en la página web

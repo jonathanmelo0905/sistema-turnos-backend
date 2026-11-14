@@ -36,6 +36,10 @@ namespace AgendaApp.Dtos
 
         // Reservas en línea en pausa (servicio de la empresa pausado): la página se ve, pero sin servicios ni equipo
         public bool BookingPaused { get; set; }
+        // Etapa de configuración: la web muestra la franja "Sitio en etapa de configuración"
+        public bool SetupMode { get; set; }
+        // Prueba gratis terminada sin pago: la página no está disponible (solo nombre y logo)
+        public bool Unavailable { get; set; }
     }
 
     public class PublicCategoryDto

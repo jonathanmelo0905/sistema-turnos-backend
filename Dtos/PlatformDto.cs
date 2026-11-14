@@ -50,6 +50,19 @@ namespace AgendaApp.Dtos
         public bool IsPublished { get; set; }
         public bool ShowOnLanding { get; set; }
         public bool HasLogo { get; set; }
+        public string? LogoUrl { get; set; }
+        // Dirección pública de su página (App:ClienteUrl + slug)
+        public string? PageUrl { get; set; }
+        // Etapa (EtapaEmpresa): configuración hasta SetupEndsAt, prueba hasta TrialEndsAt, luego el plan
+        public string Stage { get; set; } = null!;
+        public DateTime? StageChangedAt { get; set; }
+        public DateTime? SetupEndsAt { get; set; }
+        public int TrialDays { get; set; }
+        public DateTime? TrialEndsAt { get; set; }
+        public bool TrialRequested { get; set; }
+        public int PlanTrialDays { get; set; }
+        public bool TrialExpired { get; set; }
+        public bool AutoPaused { get; set; }
     }
 
     public class PlatformPauseDto

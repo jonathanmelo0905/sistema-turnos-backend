@@ -53,6 +53,13 @@ namespace AgendaApp.Services
         {
             var b = await FindBusinessAsync(slug);
             if (b == null) return null;
+            // Prueba gratis terminada sin pago: la página no se muestra (solo nombre y logo para el aviso)
+            if (b.PruebaVencida(FechaColombia.Hoy))
+                return new PublicBusinessDto
+                {
+                    BusinessId = b.BusinessId, Slug = b.Slug!, Name = b.Name, LogoUrl = b.LogoUrl,
+                    Unavailable = true, BookingPaused = true
+                };
             var pausada = b.EstaPausada(DateTime.UtcNow);
 
             var services = await _context.Services.AsNoTracking()
@@ -155,6 +162,8 @@ namespace AgendaApp.Services
                 Schedule = schedule,
                 // Servicio pausado: se muestra la empresa (contacto, horario, reseñas) pero no lo que se reserva
                 BookingPaused = pausada,
+                // Configuración: la página se ve y reserva, con la franja "Sitio en etapa de configuración"
+                SetupMode = b.Stage == EtapaEmpresa.Configuracion,
                 Categories = pausada ? new() : categories,
                 // Solo servicios que alguien presta
                 Services = pausada ? new() : services.Where(s => s.StaffIds.Count > 0).ToList(),
@@ -173,7 +182,7 @@ namespace AgendaApp.Services
         {
             var b = await FindBusinessAsync(slug);
             if (b == null) return ServiceResult<PublicBookResultDto>.NotFound("Empresa no encontrada.");
-            if (b.EstaPausada(DateTime.UtcNow)) return ServiceResult<PublicBookResultDto>.BadRequest(ReservasPausadas);
+            if (b.ReservasBloqueadas(DateTime.UtcNow, FechaColombia.Hoy)) return ServiceResult<PublicBookResultDto>.BadRequest(ReservasPausadas);
 
             if (!dto.AcceptTerms)
                 return ServiceResult<PublicBookResultDto>.BadRequest("Acepta los términos y la política de privacidad para reservar.");
@@ -598,7 +607,7 @@ namespace AgendaApp.Services
         {
             var b = await FindBusinessAsync(slug);
             if (b == null) return ServiceResult<PublicAppointmentDto>.NotFound("Empresa no encontrada.");
-            if (b.EstaPausada(DateTime.UtcNow))
+            if (b.ReservasBloqueadas(DateTime.UtcNow, FechaColombia.Hoy))
                 return ServiceResult<PublicAppointmentDto>.BadRequest("Por ahora este negocio no está recibiendo cambios en línea. Escríbele directamente para mover tu cita.");
 
             var a = await _context.Appointments.AsNoTracking().Include(x => x.Client)
