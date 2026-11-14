@@ -15,6 +15,8 @@ namespace AgendaApp.Services.Contabilidad
         // conBitacora = false con migraciones pendientes (la base aún no tiene la bitácora): se revisa lo demás
         public static async Task<int> RunAsync(AgendaProDbContext db, string[] args, bool conBitacora = true)
         {
+            // La huella debe salir igual en cualquier servidor (Railway y Windows formatean distinto los decimales)
+            System.Globalization.CultureInfo.CurrentCulture = System.Globalization.CultureInfo.InvariantCulture;
             var reporte = new StringBuilder();
             var huella = new StringBuilder();
             void R(string s) { reporte.AppendLine(s); }
