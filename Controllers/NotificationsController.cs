@@ -32,6 +32,17 @@ namespace AgendaApp.Controllers
             return Ok(new { unread, items });
         }
 
+        // Resumen liviano para el refresco de cada minuto: cuántas sin leer y cuándo llegó la última.
+        // El panel pide la lista completa solo si esto cambió o al abrir la campanita.
+        [HttpGet("summary")]
+        public async Task<IActionResult> Summary()
+        {
+            var mias = _context.StaffNotifications.AsNoTracking().Where(n => n.UserId == _tenant.UserId);
+            var unread = await mias.CountAsync(n => n.ReadAt == null);
+            var latestAt = await mias.MaxAsync(n => (DateTime?)n.CreatedAt);
+            return Ok(new { unread, latestAt });
+        }
+
         [HttpPost("{id:guid}/read")]
         public async Task<IActionResult> Read(Guid id)
         {
