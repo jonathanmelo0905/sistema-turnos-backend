@@ -1,6 +1,7 @@
 using AgendaApp.Authorization;
 using AgendaApp.Context;
 using AgendaApp.Dtos;
+using AgendaApp.Middleware;
 using AgendaApp.Services;
 using AgendaApp.Services.Contabilidad;
 using Microsoft.AspNetCore.Authorization;
@@ -19,12 +20,19 @@ namespace AgendaApp.Controllers
         private readonly IContabilidadService _conta;
         private readonly ICierresService _cierres;
         private readonly ITenantGuard _tenant;
+        private readonly AgendaApp.Services.Auditoria.IAuditoria _audit;
+        private readonly AgendaProDbContext _db;
+        private readonly INominaService _nomina;
 
-        public AccountingController(IContabilidadService conta, ICierresService cierres, ITenantGuard tenant)
+        public AccountingController(IContabilidadService conta, ICierresService cierres, ITenantGuard tenant,
+            AgendaApp.Services.Auditoria.IAuditoria audit, AgendaProDbContext db, INominaService nomina)
         {
+            _nomina = nomina;
             _conta = conta;
             _cierres = cierres;
             _tenant = tenant;
+            _audit = audit;
+            _db = db;
         }
 
         private Guid B => _tenant.BusinessId;
@@ -60,14 +68,20 @@ namespace AgendaApp.Controllers
         [HttpGet("settings")]
         public async Task<ActionResult> GetSettings()
         {
-            if (!await PuedeVer()) return SinVer();
+            // Quien solo opera la caja (cash.operate) entra a Contabilidad, pero solo a la pestaña Caja
+            var ver = await PuedeVer();
+            if (!ver && !await _tenant.HasPermissionAsync(PermissionCodes.CashOperate)) return SinVer();
             return Ok(new
             {
                 settings = await _conta.AjustesAsync(B),
+                canView = ver,
                 canManage = await PuedeGestionar(),
                 canVoidClosures = _tenant.IsOwner,
                 methods = PaymentMethods.Todos,
-                today = FechaColombia.Hoy
+                today = FechaColombia.Hoy,
+                // Periodos cerrados vigentes: el panel no ofrece esas fechas para gastos, anticipos ni cierres nuevos
+                closedRanges = (await _cierres.ListarAsync(B)).Where(c => c.VoidedAt == null && c.ReplacedByClosureId == null)
+                    .Select(c => new { c.Code, c.From, c.To }).OrderBy(c => c.From).ToList()
             });
         }
 
@@ -75,7 +89,7 @@ namespace AgendaApp.Controllers
         public async Task<ActionResult> PutSettings([FromBody] AjustesContablesDto dto)
         {
             if (!await PuedeGestionar()) return SinGestionar();
-            await _conta.GuardarAjustesAsync(B, dto);
+            await _conta.GuardarAjustesAsync(B, U, dto);
             return Ok(await _conta.AjustesAsync(B));
         }
 
@@ -93,9 +107,9 @@ namespace AgendaApp.Controllers
 
         [HttpGet("appointments/{id:guid}/payments")]
         public async Task<ActionResult> AppointmentPayments(Guid id) =>
-            Responder(await _conta.CobrosTurnoAsync(B, id, U, await PuedeGestionar()));
+            Responder(await _conta.CobrosTurnoAsync(B, id, U, await PuedeGestionar(), await PuedeVer()));
 
-        [HttpPost("appointments/{id:guid}/payments")]
+        [HttpPost("appointments/{id:guid}/payments"), Idempotente]
         public async Task<ActionResult> Charge(Guid id, [FromBody] CobroCrearDto dto) =>
             Responder(await _conta.CobrarAsync(B, id, U, await PuedeGestionar(), dto));
 
@@ -112,18 +126,18 @@ namespace AgendaApp.Controllers
             return Ok(await _conta.CategoriasAsync(B));
         }
 
-        [HttpPost("expense-categories")]
+        [HttpPost("expense-categories"), Idempotente]
         public async Task<ActionResult> CreateCategory([FromBody] CategoriaGastoGuardarDto dto)
         {
             if (!await PuedeGestionar()) return SinGestionar();
-            return Responder(await _conta.GuardarCategoriaAsync(B, null, dto));
+            return Responder(await _conta.GuardarCategoriaAsync(B, null, U, dto));
         }
 
         [HttpPut("expense-categories/{id:guid}")]
         public async Task<ActionResult> UpdateCategory(Guid id, [FromBody] CategoriaGastoGuardarDto dto)
         {
             if (!await PuedeGestionar()) return SinGestionar();
-            return Responder(await _conta.GuardarCategoriaAsync(B, id, dto));
+            return Responder(await _conta.GuardarCategoriaAsync(B, id, U, dto));
         }
 
         [HttpGet("expenses")]
@@ -135,7 +149,7 @@ namespace AgendaApp.Controllers
             return Ok(await _conta.GastosAsync(B, d, h));
         }
 
-        [HttpPost("expenses")]
+        [HttpPost("expenses"), Idempotente]
         public async Task<ActionResult> CreateExpense([FromBody] GastoGuardarDto dto)
         {
             if (!await PuedeGestionar()) return SinGestionar();
@@ -165,7 +179,7 @@ namespace AgendaApp.Controllers
             return Ok(await _conta.CajaAsync(B, date));
         }
 
-        [HttpPost("cash/{date}/close")]
+        [HttpPost("cash/{date}/close"), Idempotente]
         public async Task<ActionResult> CloseCash(DateTime date, [FromBody] CajaCerrarDto dto)
         {
             if (!await PuedeGestionar()) return SinGestionar();
@@ -217,7 +231,7 @@ namespace AgendaApp.Controllers
             return Ok(await _conta.AnticiposAsync(B, userId));
         }
 
-        [HttpPost("workers/{id:guid}/advances")]
+        [HttpPost("workers/{id:guid}/advances"), Idempotente]
         public async Task<ActionResult> CreateAdvance(Guid id, [FromBody] AnticipoCrearDto dto)
         {
             if (!await PuedeGestionar()) return SinGestionar();
@@ -228,7 +242,7 @@ namespace AgendaApp.Controllers
         public async Task<ActionResult> VoidAdvance(Guid id, [FromBody] AnularDto dto)
         {
             if (!await PuedeGestionar()) return SinGestionar();
-            return Responder(await _conta.AnularAnticipoAsync(B, id, dto.Reason));
+            return Responder(await _conta.AnularAnticipoAsync(B, id, U, dto.Reason));
         }
 
         // ── Cierres
@@ -247,7 +261,7 @@ namespace AgendaApp.Controllers
             return Responder(await _cierres.VistaPreviaAsync(B, dto));
         }
 
-        [HttpPost("closures")]
+        [HttpPost("closures"), Idempotente]
         public async Task<ActionResult> CreateClosure([FromBody] CierrePedidoDto dto)
         {
             if (!await PuedeGestionar()) return SinGestionar();
@@ -275,6 +289,96 @@ namespace AgendaApp.Controllers
             if (!await PuedeVer()) return SinVer();
             var c = await _cierres.ComprobanteAsync(B, id, null);
             return c == null ? NotFound("Comprobante no encontrado.") : Ok(c);
+        }
+
+        // ── Bitácora financiera (dueño o quien gestiona la contabilidad)
+
+        [HttpGet("audit")]
+        public async Task<ActionResult> Audit([FromQuery] string? entity, [FromQuery] Guid? entityId, [FromQuery] DateTime? from,
+            [FromQuery] DateTime? to, [FromQuery] Guid? userId, [FromQuery] int take = 200)
+        {
+            if (!await PuedeGestionar()) return SinGestionar();
+            // from/to son días de Colombia; la bitácora guarda la hora en UTC
+            DateTime? Utc(DateTime? d) => d == null ? null : TimeZoneInfo.ConvertTimeToUtc(DateTime.SpecifyKind(d.Value.Date, DateTimeKind.Unspecified), FechaColombia.Zona);
+            return Ok(await _audit.ListarAsync(B, string.IsNullOrWhiteSpace(entity) ? null : entity.Trim(), entityId,
+                Utc(from), Utc(to?.AddDays(1)), userId, take));
+        }
+
+        [HttpGet("audit/verify")]
+        public async Task<ActionResult> VerifyAudit()
+        {
+            if (!await PuedeGestionar()) return SinGestionar();
+            var r = await AgendaApp.Services.Auditoria.Auditoria.VerificarAsync(_db, B);
+            return Ok(new VerificacionAuditoriaDto { Records = r.Filas, Intact = r.Integra, Problem = r.Problema });
+        }
+
+        // ── Ajustes posteriores y cierre rectificativo (F5)
+
+        [HttpPost("closures/{id:guid}/adjustments"), Idempotente]
+        public async Task<ActionResult> CreateAdjustment(Guid id, [FromBody] AjustePosteriorCrearDto dto)
+        {
+            if (!await PuedeGestionar()) return SinGestionar();
+            return Responder(await _cierres.CrearAjusteAsync(B, id, U, dto));
+        }
+
+        [HttpPost("closure-adjustments/{id:guid}/void")]
+        public async Task<ActionResult> VoidAdjustment(Guid id, [FromBody] AnularDto dto)
+        {
+            if (!await PuedeGestionar()) return SinGestionar();
+            return Responder(await _cierres.AnularAjusteAsync(B, id, U, dto.Reason));
+        }
+
+        [HttpPost("closures/{id:guid}/replace/preview")]
+        public async Task<ActionResult> ReplacePreview(Guid id, [FromBody] CierrePedidoDto dto)
+        {
+            if (!_tenant.IsOwner) return Prohibido("Solo el dueño rectifica un cierre.");
+            return Responder(await _cierres.VistaPreviaReemplazoAsync(B, id, dto.Adjustments));
+        }
+
+        [HttpPost("closures/{id:guid}/replace"), Idempotente]
+        public async Task<ActionResult> Replace(Guid id, [FromBody] ReemplazarCierreDto dto)
+        {
+            if (!_tenant.IsOwner) return Prohibido("Solo el dueño rectifica un cierre.");
+            return Responder(await _cierres.ReemplazarAsync(B, id, U, dto));
+        }
+
+        // ── Pagos de nómina y estado de cuenta (F4)
+
+        [HttpPost("payslips/{id:guid}/payouts"), Idempotente]
+        public async Task<ActionResult> CreatePayout(Guid id, [FromBody] PagoNominaCrearDto dto)
+        {
+            if (!await PuedeGestionar()) return SinGestionar();
+            return Responder(await _nomina.RegistrarAsync(B, id, U, dto));
+        }
+
+        [HttpPost("payouts/{id:guid}/void")]
+        public async Task<ActionResult> VoidPayout(Guid id, [FromBody] AnularDto dto)
+        {
+            if (!await PuedeGestionar()) return SinGestionar();
+            return Responder(await _nomina.AnularAsync(B, id, U, dto.Reason));
+        }
+
+        [HttpPost("closures/{id:guid}/mark-paid"), Idempotente]
+        public async Task<ActionResult> MarkPaid(Guid id, [FromBody] MarcarPagadasDto dto)
+        {
+            if (!await PuedeGestionar()) return SinGestionar();
+            return Responder(await _nomina.MarcarPagadasAsync(B, id, U, dto));
+        }
+
+        [HttpGet("workers/{id:guid}/statement")]
+        public async Task<ActionResult> Statement(Guid id, [FromQuery] DateTime? from, [FromQuery] DateTime? to)
+        {
+            if (!await PuedeVer()) return SinVer();
+            var (d, h) = Rango(from, to);
+            return Responder(await _nomina.EstadoCuentaAsync(B, id, d, h));
+        }
+
+        // Cada persona ve su propio estado de cuenta (decisión del usuario: solo lo suyo)
+        [HttpGet("me/statement")]
+        public async Task<ActionResult> MyStatement([FromQuery] DateTime? from, [FromQuery] DateTime? to)
+        {
+            var (d, h) = Rango(from, to);
+            return Responder(await _nomina.EstadoCuentaAsync(B, U, d, h));
         }
 
         // ── Mis pagos

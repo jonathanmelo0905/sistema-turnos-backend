@@ -24,11 +24,13 @@ namespace AgendaApp.Services.Contabilidad
         private const int MaxVecesLista = 10;
         private readonly AgendaProDbContext _context;
         private readonly IPeriodosCerrados _periodos;
+        private readonly AgendaApp.Services.Auditoria.IAuditoria _audit;
 
-        public AdicionalesService(AgendaProDbContext context, IPeriodosCerrados periodos)
+        public AdicionalesService(AgendaProDbContext context, IPeriodosCerrados periodos, AgendaApp.Services.Auditoria.IAuditoria audit)
         {
             _context = context;
             _periodos = periodos;
+            _audit = audit;
         }
 
         private static string? Limpio(string? s) => string.IsNullOrWhiteSpace(s) ? null : s.Trim();
@@ -231,6 +233,7 @@ namespace AgendaApp.Services.Contabilidad
             // Si ya está en el turno con el mismo precio, se suma la cantidad (un toque = uno más)
             var existente = await _context.AppointmentExtras.FirstOrDefaultAsync(x => x.AppointmentId == appointmentId && x.VoidedAt == null
                 && x.ExtraId == extra.ExtraId && x.UnitPrice == precio);
+            var lineaId = existente?.AppointmentExtraId ?? Guid.NewGuid();
             if (existente != null)
             {
                 if (existente.Quantity + dto.Quantity > MaxCantidad)
@@ -241,7 +244,7 @@ namespace AgendaApp.Services.Contabilidad
             {
                 _context.AppointmentExtras.Add(new AppointmentExtra
                 {
-                    AppointmentExtraId = Guid.NewGuid(), BusinessId = businessId, AppointmentId = appointmentId, ExtraId = extra.ExtraId,
+                    AppointmentExtraId = lineaId, BusinessId = businessId, AppointmentId = appointmentId, ExtraId = extra.ExtraId,
                     Name = extra.Name, ListPrice = extra.Price, UnitPrice = precio,
                     PriceNote = precio != extra.Price ? dto.PriceNote!.Trim() : null,
                     Quantity = dto.Quantity, CommissionMode = extra.CommissionMode, CommissionPct = extra.CommissionPct,
@@ -251,6 +254,8 @@ namespace AgendaApp.Services.Contabilidad
             var texto = (dto.Quantity > 1 ? $"{dto.Quantity} × " : "") + $"{extra.Name} · {Pesos(precio * dto.Quantity)}"
                         + (precio != extra.Price ? $" (lista {Pesos(extra.Price)}: {dto.PriceNote!.Trim()})" : "");
             Historial(appointmentId, "ExtraAdded", callerId, texto);
+            _audit.Registrar(businessId, callerId, AuditEntities.Extra, lineaId, AuditActions.Create, precio * dto.Quantity, null,
+                new { appointmentId, extra.Name, dto.Quantity, UnitPrice = precio, ListPrice = extra.Price, PriceNote = Limpio(dto.PriceNote) });
             a.UpdatedAt = DateTime.UtcNow;
             await _context.SaveChangesAsync();
             return await DelTurnoAsync(businessId, appointmentId, callerId, puedeGestionar);
@@ -275,11 +280,14 @@ namespace AgendaApp.Services.Contabilidad
                 return ServiceResult<AdicionalesTurnoDto>.Conflict($"Ya se cobraron {Pesos(pagado)} y el turno quedaría en {Pesos(nuevoTotal)}. Anula primero el cobro.");
 
             var antes = $"{linea.Quantity} × {Pesos(linea.UnitPrice)}";
+            var fotoAntes = new { appointmentId, linea.Name, linea.Quantity, linea.UnitPrice, linea.PriceNote };
             linea.Quantity = dto.Quantity;
             linea.UnitPrice = precio;
             linea.PriceNote = precio != linea.ListPrice ? dto.PriceNote!.Trim() : null;
             var nota = $"{linea.Name}: {antes} → {linea.Quantity} × {Pesos(precio)}" + (linea.PriceNote != null ? $" · {linea.PriceNote}" : "");
             Historial(appointmentId, "ExtraChanged", callerId, nota);
+            _audit.Registrar(businessId, callerId, AuditEntities.Extra, linea.AppointmentExtraId, AuditActions.Update, linea.UnitPrice * linea.Quantity,
+                fotoAntes, new { appointmentId, linea.Name, linea.Quantity, linea.UnitPrice, linea.PriceNote });
             a.UpdatedAt = DateTime.UtcNow;
             await _context.SaveChangesAsync();
             return await DelTurnoAsync(businessId, appointmentId, callerId, puedeGestionar);
@@ -301,6 +309,8 @@ namespace AgendaApp.Services.Contabilidad
 
             linea.VoidedAt = DateTime.UtcNow;
             linea.VoidedByUserId = callerId;
+            _audit.Registrar(businessId, callerId, AuditEntities.Extra, linea.AppointmentExtraId, AuditActions.Void, linea.UnitPrice * linea.Quantity,
+                new { appointmentId, linea.Name, linea.Quantity, linea.UnitPrice, linea.PriceNote }, null);
             Historial(appointmentId, "ExtraRemoved", callerId, $"{(linea.Quantity > 1 ? $"{linea.Quantity} × " : "")}{linea.Name} · {Pesos(linea.UnitPrice * linea.Quantity)}");
             a.UpdatedAt = DateTime.UtcNow;
             await _context.SaveChangesAsync();

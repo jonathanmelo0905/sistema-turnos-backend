@@ -1,0 +1,109 @@
+using AgendaApp.Authorization;
+using AgendaApp.Context;
+using AgendaApp.Dtos;
+using AgendaApp.Middleware;
+using AgendaApp.Services;
+using AgendaApp.Services.Contabilidad;
+using Microsoft.AspNetCore.Authorization;
+using Microsoft.AspNetCore.Mvc;
+
+namespace AgendaApp.Controllers
+{
+    // Sesiones de caja (docs/FINANZAS.md, F3). Ver: quien ve la contabilidad o opera la caja.
+    // Operar (abrir, relevar, movimientos y cerrar): dueño, "Operar caja" (cash.operate) o "Gestionar contabilidad".
+    [ApiController]
+    [Route("api/accounting/cash-sessions")]
+    [Authorize]
+    public class CashSessionsController : ControllerBase
+    {
+        private readonly ICajaService _caja;
+        private readonly ITenantGuard _tenant;
+
+        public CashSessionsController(ICajaService caja, ITenantGuard tenant)
+        {
+            _caja = caja;
+            _tenant = tenant;
+        }
+
+        private Guid B => _tenant.BusinessId;
+        private Guid U => _tenant.UserId;
+
+        private async Task<bool> PuedeOperar() =>
+            await _tenant.HasPermissionAsync(PermissionCodes.CashOperate) || await _tenant.HasPermissionAsync(PermissionCodes.AccountingManage);
+        private async Task<bool> PuedeVer() =>
+            await PuedeOperar() || await _tenant.HasPermissionAsync(PermissionCodes.AccountingView);
+
+        private ObjectResult Prohibido(string m) => StatusCode(StatusCodes.Status403Forbidden, new { message = m });
+        private ObjectResult SinVer() => Prohibido("No tienes permiso para ver la caja. Pídeselo al dueño en Equipo › Permisos.");
+        private ObjectResult SinOperar() => Prohibido("No tienes permiso para operar la caja. Pídele al dueño el permiso \"Operar la caja\".");
+
+        private ActionResult Responder<T>(ServiceResult<T> r) => r.ErrorType switch
+        {
+            ServiceErrorType.None => Ok(r.Data),
+            ServiceErrorType.NotFound => NotFound(r.Error),
+            ServiceErrorType.Conflict => Conflict(r.Error),
+            ServiceErrorType.Unauthorized => Prohibido(r.Error!),
+            _ => BadRequest(r.Error)
+        };
+
+        [HttpGet("current")]
+        public async Task<ActionResult> Current()
+        {
+            if (!await PuedeVer()) return SinVer();
+            return Ok(await _caja.EstadoAsync(B, await PuedeOperar()));
+        }
+
+        [HttpGet]
+        public async Task<ActionResult> List([FromQuery] DateTime? from, [FromQuery] DateTime? to)
+        {
+            if (!await PuedeVer()) return SinVer();
+            var hasta = (to ?? FechaColombia.Hoy).Date;
+            var desde = (from ?? hasta.AddDays(-30)).Date;
+            if ((hasta - desde).TotalDays > 366) desde = hasta.AddDays(-366);
+            return Ok(await _caja.ListarAsync(B, desde, hasta));
+        }
+
+        [HttpGet("{id:guid}")]
+        public async Task<ActionResult> Detail(Guid id)
+        {
+            if (!await PuedeVer()) return SinVer();
+            var s = await _caja.DetalleAsync(B, id);
+            return s == null ? NotFound("Caja no encontrada.") : Ok(s);
+        }
+
+        [HttpPost("open"), Idempotente]
+        public async Task<ActionResult> Open([FromBody] AbrirCajaDto dto)
+        {
+            if (!await PuedeOperar()) return SinOperar();
+            return Responder(await _caja.AbrirAsync(B, U, dto));
+        }
+
+        [HttpPost("{id:guid}/handover"), Idempotente]
+        public async Task<ActionResult> Handover(Guid id, [FromBody] RelevoCajaDto dto)
+        {
+            if (!await PuedeOperar()) return SinOperar();
+            return Responder(await _caja.RelevarAsync(B, id, U, dto));
+        }
+
+        [HttpPost("{id:guid}/movements"), Idempotente]
+        public async Task<ActionResult> Movement(Guid id, [FromBody] MovimientoCajaDto dto)
+        {
+            if (!await PuedeOperar()) return SinOperar();
+            return Responder(await _caja.MovimientoAsync(B, id, U, dto));
+        }
+
+        [HttpPost("{id:guid}/movements/{movementId:guid}/void")]
+        public async Task<ActionResult> VoidMovement(Guid id, Guid movementId, [FromBody] AnularDto dto)
+        {
+            if (!await PuedeOperar()) return SinOperar();
+            return Responder(await _caja.AnularMovimientoAsync(B, id, movementId, U, dto.Reason));
+        }
+
+        [HttpPost("{id:guid}/close"), Idempotente]
+        public async Task<ActionResult> Close(Guid id, [FromBody] CerrarCajaDto dto)
+        {
+            if (!await PuedeOperar()) return SinOperar();
+            return Responder(await _caja.CerrarAsync(B, id, U, dto));
+        }
+    }
+}

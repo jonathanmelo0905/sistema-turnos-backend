@@ -72,7 +72,8 @@ namespace AgendaApp.Services.Contabilidad
                 f += dias == diasMes ? 1m : (decimal)dias / diasMes;
                 cursor = fin.AddDays(1);
             }
-            return Math.Round(f, 4);
+            // 10 decimales: con 4, 10 días de 30 (0,3333) daban $999.900 de una base de $3.000.000
+            return Math.Round(f, 10);
         }
 
         public static string TextoFactor(decimal f) =>
@@ -235,6 +236,151 @@ namespace AgendaApp.Services.Contabilidad
                 partes.Add($"{e.PorServicio.Count} tarifa(s) por servicio");
             return partes.Count == 0 ? "Sin configurar" : string.Join(" + ", partes);
         }
+
+        // ── Vigencias (docs/FINANZAS.md, F2): el periodo se parte por las versiones del esquema y por el ingreso/retiro
+
+        // Fecha "desde siempre" de la versión inicial (implícita o escrita)
+        public static readonly DateTime DesdeSiempre = new(2000, 1, 1);
+
+        public record Vigencia(DateTime Desde, Esquema Esquema);
+
+        public static Esquema DesdeVersion(EsquemaVersionado v) => new(v.BaseMonthly, v.Scheme, v.CommissionPct, v.FixedPerService,
+            v.Threshold, v.OverThresholdPct, LeerTramos(v.TiersJson),
+            v.ServiceRates.ToDictionary(r => r.ServiceId, r => new Tarifa(r.Pct, r.Fixed)));
+
+        private static string Dia(DateTime d) => d.ToString("dd/MM", Co);
+
+        // Liquidación de un periodo con varias versiones del esquema y fechas de ingreso/retiro.
+        // Con una sola versión y sin ingreso/retiro dentro del periodo da exactamente lo mismo que Calcular.
+        // Cada tramo se calcula aparte (base, tope y tramos prorrateados por sus días; las líneas por su fecha) y se suman;
+        // los ajustes y anticipos se aplican una sola vez al total.
+        public static Resultado CalcularVigencias(IReadOnlyList<Vigencia> vigencias, DateTime desde, DateTime hasta,
+            DateTime? ingreso, DateTime? retiro, IReadOnlyList<Linea> lineas, bool propinasEnCierre,
+            IReadOnlyList<Ajuste>? ajustes = null, IReadOnlyList<Anticipo>? anticipos = null)
+        {
+            desde = desde.Date; hasta = hasta.Date;
+            var orden = vigencias.OrderBy(v => v.Desde).ToList();
+            var vacio = DesdePerfil(null);
+            var tramos = new List<(DateTime Ini, DateTime Fin, Esquema E)>();
+            if (orden.Count == 0 || orden[0].Desde.Date > desde)
+            {
+                var fin = orden.Count == 0 ? hasta : Min(hasta, orden[0].Desde.Date.AddDays(-1));
+                if (fin >= desde) tramos.Add((desde, fin, vacio));
+            }
+            for (var i = 0; i < orden.Count; i++)
+            {
+                var ini = Max(desde, orden[i].Desde.Date);
+                var fin = i + 1 < orden.Count ? Min(hasta, orden[i + 1].Desde.Date.AddDays(-1)) : hasta;
+                if (ini <= fin) tramos.Add((ini, fin, orden[i].Esquema));
+            }
+
+            // Dos tramos seguidos con el mismo esquema son uno solo (partirlos cambiaría el tope y los tramos del escalonado)
+            for (var i = tramos.Count - 1; i > 0; i--)
+                if (MismoEsquema(tramos[i - 1].E, tramos[i].E))
+                {
+                    tramos[i - 1] = (tramos[i - 1].Ini, tramos[i].Fin, tramos[i - 1].E);
+                    tramos.RemoveAt(i);
+                }
+
+            // Cada tramo, recortado por el ingreso y el retiro (para la base, el tope y los tramos del escalonado)
+            var partes = new List<(DateTime Ini, DateTime Fin, Esquema E, List<Linea> L, string? Nota)>();
+            foreach (var (ini, fin, e) in tramos)
+            {
+                var susLineas = lineas.Where(l => l.Fecha.Date >= ini && l.Fecha.Date <= fin).ToList();
+                var efIni = ingreso.HasValue && ingreso.Value.Date > ini ? ingreso.Value.Date : ini;
+                var efFin = retiro.HasValue && retiro.Value.Date < fin ? retiro.Value.Date : fin;
+                if (efIni > efFin)
+                {
+                    // Fuera de su tiempo en la empresa: sin base; si atendió algo igual se le paga su variable
+                    if (susLineas.Count > 0) partes.Add((ini, fin, e with { BaseMensual = 0 }, susLineas, null));
+                    continue;
+                }
+                string? nota = null;
+                if (efIni > ini) nota = $"Desde su ingreso el {Dia(efIni)}";
+                if (efFin < fin) nota = (nota == null ? "" : nota + " y ") + $"hasta su retiro el {Dia(efFin)}";
+                partes.Add((efIni, efFin, e, susLineas, nota));
+            }
+            if (partes.Count == 0) partes.Add((desde, hasta, orden.Count > 0 ? orden[^1].Esquema with { BaseMensual = 0 } : vacio, lineas.ToList(), null));
+
+            if (partes.Count == 1)
+            {
+                var p = partes[0];
+                var r = Calcular(p.E, p.Ini, p.Fin, lineas, propinasEnCierre, ajustes, anticipos);
+                if (p.Nota == null) return r;
+                return Copiar(r, baseTexto: $"{p.Nota}: {r.BaseTexto}");
+            }
+
+            var calculos = partes.Select(p => (p, R: Calcular(p.E, p.Ini, p.Fin, p.L, propinasEnCierre))).ToList();
+            string Etiqueta((DateTime Ini, DateTime Fin, Esquema E, List<Linea> L, string? Nota) p) =>
+                $"{Dia(p.Ini)}–{Dia(p.Fin)}" + (p.Nota != null ? $" ({p.Nota.ToLowerInvariant()})" : "");
+
+            var listaAjustes = (ajustes ?? Array.Empty<Ajuste>()).ToList();
+            var bonos = R(listaAjustes.Where(a => a.Tipo == "Bono").Sum(a => a.Monto));
+            var descuentos = R(listaAjustes.Where(a => a.Tipo == "Descuento").Sum(a => a.Monto));
+            var listaAnticipos = (anticipos ?? Array.Empty<Anticipo>()).ToList();
+            var totalAnticipos = R(listaAnticipos.Sum(a => a.Monto));
+            var baseT = calculos.Sum(c => c.R.Base);
+            var variable = calculos.Sum(c => c.R.Variable);
+            var propinas = calculos.Sum(c => c.R.Propinas);
+            return new Resultado
+            {
+                Factor = calculos.Sum(c => c.R.Factor),
+                Servicios = calculos.Sum(c => c.R.Servicios),
+                Produccion = calculos.Sum(c => c.R.Produccion),
+                Base = baseT,
+                BaseTexto = string.Join(" · ", calculos.Select(c => $"{Etiqueta(c.p)}: {c.R.BaseTexto}")),
+                Variable = variable,
+                VariableTexto = string.Join(" · ", calculos.Select(c => $"{Etiqueta(c.p)}: {c.R.VariableTexto}")),
+                Tramos = calculos.SelectMany(c => c.R.Tramos).ToList(),
+                Propinas = propinas,
+                PropinasIncluidas = propinasEnCierre,
+                Bonos = bonos,
+                Descuentos = descuentos,
+                Anticipos = totalAnticipos,
+                Ajustes = listaAjustes,
+                ListaAnticipos = listaAnticipos,
+                Lineas = calculos.SelectMany(c => c.R.Lineas).OrderBy(l => l.Fecha).ThenBy(l => l.AppointmentId).ToList(),
+                Total = baseT + variable + (propinasEnCierre ? propinas : 0) + bonos - descuentos - totalAnticipos
+            };
+        }
+
+        // Texto del esquema de un periodo con varias versiones ("40 % de comisión hasta 14/11 · 45 % de comisión desde 15/11")
+        public static string ResumenVigencias(IReadOnlyList<Vigencia> vigencias, DateTime desde, DateTime hasta)
+        {
+            var en = vigencias.OrderBy(v => v.Desde).Where((v, i) =>
+            {
+                var sig = vigencias.OrderBy(x => x.Desde).Skip(i + 1).FirstOrDefault();
+                return v.Desde.Date <= hasta.Date && (sig == null || sig.Desde.Date > desde.Date);
+            }).ToList();
+            for (var i = en.Count - 1; i > 0; i--)
+                if (MismoEsquema(en[i - 1].Esquema, en[i].Esquema)) en.RemoveAt(i);
+            if (en.Count == 0) return "Sin configurar";
+            if (en.Count == 1) return Resumen(en[0].Esquema);
+            return string.Join(" · ", en.Select((v, i) => i == 0
+                ? $"{Resumen(v.Esquema)} hasta {Dia(en[1].Desde.AddDays(-1))}"
+                : $"{Resumen(v.Esquema)} desde {Dia(v.Desde)}"));
+        }
+
+        // Igualdad por valores (los records comparan listas y diccionarios por referencia)
+        private static bool MismoEsquema(Esquema a, Esquema b) =>
+            JsonSerializer.Serialize(Normal(a), Json) == JsonSerializer.Serialize(Normal(b), Json);
+
+        private static object Normal(Esquema e) => new
+        {
+            e.BaseMensual, e.Tipo, e.ComisionPct, e.FijoPorServicio, e.Tope, e.PctSobreTope, e.Tramos,
+            PorServicio = e.PorServicio.OrderBy(x => x.Key).Select(x => new { x.Key, x.Value.Pct, x.Value.Fijo }).ToList()
+        };
+
+        private static DateTime Max(DateTime a, DateTime b) => a > b ? a : b;
+        private static DateTime Min(DateTime a, DateTime b) => a < b ? a : b;
+
+        private static Resultado Copiar(Resultado r, string baseTexto) => new()
+        {
+            Factor = r.Factor, Servicios = r.Servicios, Produccion = r.Produccion, Base = r.Base, BaseTexto = baseTexto,
+            Variable = r.Variable, VariableTexto = r.VariableTexto, Tramos = r.Tramos, Propinas = r.Propinas,
+            PropinasIncluidas = r.PropinasIncluidas, Bonos = r.Bonos, Descuentos = r.Descuentos, Anticipos = r.Anticipos,
+            Ajustes = r.Ajustes, ListaAnticipos = r.ListaAnticipos, Lineas = r.Lineas, Total = r.Total
+        };
 
         public static Esquema DesdePerfil(WorkerPayProfile? p) => p == null
             ? new Esquema(0, PaySchemes.None, 0, 0, 0, 0, Array.Empty<Tramo>(), new Dictionary<Guid, Tarifa>())

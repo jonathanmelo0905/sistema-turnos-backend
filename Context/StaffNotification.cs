@@ -50,6 +50,7 @@ namespace AgendaApp.Context
         // Contabilidad: comprobante de pago listo o anulado (aviso a la persona liquidada)
         public const string PayslipReady = "PayslipReady";
         public const string PayslipVoided = "PayslipVoided";
+        public const string PayslipReplaced = "PayslipReplaced";
         // Contacto protegido: alguien del equipo pide que avisen al cliente de un turno
         public const string ContactRequested = "ContactRequested";
     }

@@ -165,6 +165,8 @@ namespace AgendaApp.Context
         [MaxLength(40)]
         public string? TaxId { get; set; }
         public bool TipsPaidInClosure { get; set; } = true;
+        // F3: sin caja abierta no se registra ningún cobro (de ningún medio), ni gastos o anticipos en efectivo del día
+        public bool RequireOpenCash { get; set; }
 
         // Propietario principal (quien registró la empresa): ningún otro Owner lo desactiva ni le quita el rol.
         public Guid? OwnerUserId { get; set; }

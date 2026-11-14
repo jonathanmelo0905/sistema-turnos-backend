@@ -37,6 +37,9 @@ namespace AgendaApp.Context
         public DbSet<CashDay> CashDays { get; set; }
         public DbSet<WorkerPayProfile> WorkerPayProfiles { get; set; }
         public DbSet<WorkerServiceRate> WorkerServiceRates { get; set; }
+        public DbSet<WorkerPayProfileVersion> WorkerPayProfileVersions { get; set; }
+        public DbSet<WorkerPayout> WorkerPayouts { get; set; }
+        public DbSet<PayClosureAdjustment> PayClosureAdjustments { get; set; }
         public DbSet<WorkerAdvance> WorkerAdvances { get; set; }
         public DbSet<PayClosure> PayClosures { get; set; }
         public DbSet<PayClosureWorker> PayClosureWorkers { get; set; }
@@ -50,6 +53,57 @@ namespace AgendaApp.Context
         public DbSet<SiteAddon> SiteAddons { get; set; }
         public DbSet<SubscriptionPayment> SubscriptionPayments { get; set; }
         public DbSet<BusinessHolidayOverride> BusinessHolidayOverrides { get; set; }
+        public DbSet<AuditLog> AuditLogs { get; set; }
+        public DbSet<CashSession> CashSessions { get; set; }
+        public DbSet<CashHandover> CashHandovers { get; set; }
+        public DbSet<CashMovement> CashMovements { get; set; }
+        public DbSet<AuditChainHead> AuditChainHeads { get; set; }
+        public DbSet<IdempotencyKey> IdempotencyKeys { get; set; }
+
+        // ── Auditoría (docs/FINANZAS.md, F1): las filas nuevas de AuditLog se sellan aquí, encadenadas por empresa.
+        // La cabeza de la cadena se bloquea con FOR UPDATE dentro de la misma transacción del cambio, así dos
+        // peticiones a la vez nunca bifurcan la cadena y la bitácora se guarda junto con el movimiento (o ninguno).
+        public override int SaveChanges(bool acceptAllChangesOnSuccess) =>
+            SaveChangesAsync(acceptAllChangesOnSuccess).GetAwaiter().GetResult();
+
+        public override async Task<int> SaveChangesAsync(bool acceptAllChangesOnSuccess, CancellationToken cancellationToken = default)
+        {
+            var nuevos = ChangeTracker.Entries<AuditLog>().Where(e => e.State == EntityState.Added).Select(e => e.Entity).ToList();
+            if (nuevos.Count == 0) return await base.SaveChangesAsync(acceptAllChangesOnSuccess, cancellationToken);
+
+            var propia = Database.CurrentTransaction == null;
+            await using var tx = propia ? await Database.BeginTransactionAsync(cancellationToken) : null;
+            foreach (var grupo in nuevos.GroupBy(x => x.BusinessId))
+            {
+                var b = grupo.Key;
+                // Primero el candado exclusivo; solo si la empresa aún no tiene cabeza se crea (la migración ya la siembra
+                // para las empresas existentes). Un INSERT IGNORE previo tomaría un candado compartido y dos peticiones
+                // a la vez se bloquearían entre sí (deadlock).
+                var cabeza = (await AuditChainHeads.FromSqlInterpolated($"SELECT * FROM AuditChainHeads WHERE BusinessId = {b} FOR UPDATE")
+                    .AsNoTracking().ToListAsync(cancellationToken)).SingleOrDefault();
+                if (cabeza == null)
+                {
+                    await Database.ExecuteSqlInterpolatedAsync(
+                        $"INSERT IGNORE INTO AuditChainHeads (BusinessId, LastHash, Count) VALUES ({b}, {AuditoriaHash.Genesis(b)}, 0)", cancellationToken);
+                    cabeza = (await AuditChainHeads.FromSqlInterpolated($"SELECT * FROM AuditChainHeads WHERE BusinessId = {b} FOR UPDATE")
+                        .AsNoTracking().ToListAsync(cancellationToken)).Single();
+                }
+                var anterior = cabeza.LastHash;
+                foreach (var fila in grupo)
+                {
+                    fila.At = AuditoriaHash.Truncar(fila.At == default ? DateTime.UtcNow : fila.At);
+                    fila.PrevHash = anterior;
+                    fila.Hash = AuditoriaHash.Calcular(fila);
+                    anterior = fila.Hash;
+                }
+                var n = grupo.Count();
+                await Database.ExecuteSqlInterpolatedAsync(
+                    $"UPDATE AuditChainHeads SET LastHash = {anterior}, Count = Count + {n} WHERE BusinessId = {b}", cancellationToken);
+            }
+            var r = await base.SaveChangesAsync(acceptAllChangesOnSuccess, cancellationToken);
+            if (tx != null) await tx.CommitAsync(cancellationToken);
+            return r;
+        }
 
         protected override void OnModelCreating(ModelBuilder modelBuilder)
         {
@@ -279,6 +333,53 @@ namespace AgendaApp.Context
             ColN<AppointmentExtra>(x => x.ExtraId); ColN<AppointmentExtra>(x => x.AddedByUserId); ColN<AppointmentExtra>(x => x.VoidedByUserId);
             modelBuilder.Entity<AppointmentExtra>().HasOne(x => x.Appointment).WithMany(a => a.Extras).HasForeignKey(x => x.AppointmentId).OnDelete(DeleteBehavior.Cascade);
             modelBuilder.Entity<AppointmentExtra>().HasIndex(x => x.AppointmentId).HasDatabaseName("IX_AppointmentExtras_Appointment");
+
+            // Auditoría y anti-duplicados (docs/FINANZAS.md, F1)
+            Col<AuditLog>(x => x.BusinessId); ColN<AuditLog>(x => x.UserId); ColN<AuditLog>(x => x.EntityId);
+            modelBuilder.Entity<AuditLog>().HasIndex(x => new { x.BusinessId, x.At }).HasDatabaseName("IX_AuditLogs_Business_At");
+            modelBuilder.Entity<AuditLog>().HasIndex(x => new { x.BusinessId, x.Entity, x.EntityId }).HasDatabaseName("IX_AuditLogs_Business_Entity");
+            Col<AuditChainHead>(x => x.BusinessId);
+            Col<IdempotencyKey>(x => x.BusinessId);
+            modelBuilder.Entity<IdempotencyKey>().HasIndex(x => new { x.BusinessId, x.Key }).IsUnique().HasDatabaseName("IX_IdempotencyKeys_Business_Key");
+            modelBuilder.Entity<IdempotencyKey>().HasIndex(x => x.CreatedAt).HasDatabaseName("IX_IdempotencyKeys_CreatedAt");
+            ColN<Expense>(x => x.UpdatedByUserId); ColN<WorkerAdvance>(x => x.VoidedByUserId);
+
+            // Sesiones de caja (docs/FINANZAS.md, F3)
+            Col<CashSession>(x => x.CashSessionId); Col<CashSession>(x => x.BusinessId); Col<CashSession>(x => x.ResponsibleUserId);
+            ColN<CashSession>(x => x.OpenedByUserId); ColN<CashSession>(x => x.ClosedByUserId);
+            modelBuilder.Entity<CashSession>().HasIndex(x => new { x.BusinessId, x.Number }).IsUnique().HasDatabaseName("IX_CashSessions_Business_Number");
+            modelBuilder.Entity<CashSession>().HasIndex(x => new { x.BusinessId, x.BusinessDate }).HasDatabaseName("IX_CashSessions_Business_Date");
+            Col<CashHandover>(x => x.HandoverId); Col<CashHandover>(x => x.CashSessionId); Col<CashHandover>(x => x.BusinessId);
+            Col<CashHandover>(x => x.FromUserId); Col<CashHandover>(x => x.ToUserId); ColN<CashHandover>(x => x.RecordedByUserId);
+            modelBuilder.Entity<CashHandover>().HasIndex(x => x.CashSessionId).HasDatabaseName("IX_CashHandovers_Session");
+            Col<CashMovement>(x => x.MovementId); Col<CashMovement>(x => x.CashSessionId); Col<CashMovement>(x => x.BusinessId);
+            ColN<CashMovement>(x => x.RecordedByUserId); ColN<CashMovement>(x => x.VoidedByUserId);
+            modelBuilder.Entity<CashMovement>().HasIndex(x => x.CashSessionId).HasDatabaseName("IX_CashMovements_Session");
+            ColN<AppointmentPayment>(x => x.CashSessionId); ColN<Expense>(x => x.CashSessionId); ColN<WorkerAdvance>(x => x.CashSessionId);
+            modelBuilder.Entity<AppointmentPayment>().HasIndex(x => x.CashSessionId).HasDatabaseName("IX_AppointmentPayments_CashSession");
+            modelBuilder.Entity<Expense>().HasIndex(x => x.CashSessionId).HasDatabaseName("IX_Expenses_CashSession");
+            modelBuilder.Entity<WorkerAdvance>().HasIndex(x => x.CashSessionId).HasDatabaseName("IX_WorkerAdvances_CashSession");
+            modelBuilder.Entity<Business>().Property(b => b.RequireOpenCash).HasDefaultValue(false);
+
+            // Cierres rectificativos y ajustes posteriores (docs/FINANZAS.md, F5)
+            ColN<PayClosure>(x => x.ReplacesClosureId); ColN<PayClosure>(x => x.ReplacedByClosureId); ColN<PayClosure>(x => x.ReplacedByUserId);
+            Col<PayClosureAdjustment>(x => x.AdjustmentId); Col<PayClosureAdjustment>(x => x.BusinessId); Col<PayClosureAdjustment>(x => x.OriginClosureId);
+            Col<PayClosureAdjustment>(x => x.UserId); ColN<PayClosureAdjustment>(x => x.CreatedByUserId); ColN<PayClosureAdjustment>(x => x.AppliedInClosureId);
+            ColN<PayClosureAdjustment>(x => x.VoidedByUserId);
+            modelBuilder.Entity<PayClosureAdjustment>().HasIndex(x => x.OriginClosureId).HasDatabaseName("IX_PayClosureAdjustments_Origin");
+            modelBuilder.Entity<PayClosureAdjustment>().HasIndex(x => new { x.BusinessId, x.AppliedInClosureId }).HasDatabaseName("IX_PayClosureAdjustments_Applied");
+
+            // Pagos de nómina (docs/FINANZAS.md, F4)
+            Col<WorkerPayout>(x => x.PayoutId); Col<WorkerPayout>(x => x.BusinessId); Col<WorkerPayout>(x => x.UserId); Col<WorkerPayout>(x => x.ClosureWorkerId);
+            ColN<WorkerPayout>(x => x.CashSessionId); ColN<WorkerPayout>(x => x.RecordedByUserId); ColN<WorkerPayout>(x => x.VoidedByUserId);
+            modelBuilder.Entity<WorkerPayout>().HasIndex(x => x.ClosureWorkerId).HasDatabaseName("IX_WorkerPayouts_ClosureWorker");
+            modelBuilder.Entity<WorkerPayout>().HasIndex(x => new { x.BusinessId, x.UserId, x.PaidOn }).HasDatabaseName("IX_WorkerPayouts_Business_User_Date");
+            modelBuilder.Entity<WorkerPayout>().HasIndex(x => x.CashSessionId).HasDatabaseName("IX_WorkerPayouts_CashSession");
+
+            // Versiones del esquema de pago (docs/FINANZAS.md, F2)
+            Col<WorkerPayProfileVersion>(x => x.VersionId); Col<WorkerPayProfileVersion>(x => x.BusinessId); Col<WorkerPayProfileVersion>(x => x.UserId);
+            ColN<WorkerPayProfileVersion>(x => x.CreatedByUserId);
+            modelBuilder.Entity<WorkerPayProfileVersion>().HasIndex(x => new { x.BusinessId, x.UserId, x.ValidFrom }).HasDatabaseName("IX_WorkerPayProfileVersions_Business_User_From");
 
             // 🔒 Índices para que el SELECT ... FOR UPDATE de no-solapamiento (CU-04) bloquee
             // solo el rango de fechas relevante por colaborador/cliente, no toda su historia.

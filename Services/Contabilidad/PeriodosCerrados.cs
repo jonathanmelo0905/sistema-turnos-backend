@@ -10,6 +10,8 @@ namespace AgendaApp.Services.Contabilidad
         Task<PayClosure?> CierreEnAsync(Guid businessId, DateTime fecha);
         // null si el día está abierto; si no, el mensaje para responder 409
         Task<string?> BloqueoAsync(Guid businessId, DateTime fecha, string que = "Ese turno");
+        // El cierre vigente que termina más tarde (null si no hay)
+        Task<PayClosure?> UltimoCierreAsync(Guid businessId);
     }
 
     public class PeriodosCerrados : IPeriodosCerrados
@@ -22,9 +24,13 @@ namespace AgendaApp.Services.Contabilidad
         {
             var dia = fecha.Date;
             return _context.PayClosures.AsNoTracking()
-                .Where(c => c.BusinessId == businessId && c.VoidedAt == null && c.From <= dia && c.To >= dia)
+                .Where(c => c.BusinessId == businessId && c.VoidedAt == null && c.ReplacedByClosureId == null && c.From <= dia && c.To >= dia)
                 .FirstOrDefaultAsync();
         }
+
+        public Task<PayClosure?> UltimoCierreAsync(Guid businessId) =>
+            _context.PayClosures.AsNoTracking().Where(c => c.BusinessId == businessId && c.VoidedAt == null && c.ReplacedByClosureId == null)
+                .OrderByDescending(c => c.To).FirstOrDefaultAsync();
 
         public async Task<string?> BloqueoAsync(Guid businessId, DateTime fecha, string que = "Ese turno")
         {

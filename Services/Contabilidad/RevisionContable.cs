@@ -1,0 +1,198 @@
+using System.Security.Cryptography;
+using System.Text;
+using AgendaApp.Context;
+using Microsoft.EntityFrameworkCore;
+
+namespace AgendaApp.Services.Contabilidad
+{
+    // "dotnet AgendaApp.dll revisar-contabilidad [--salida <archivo>]" (docs/FINANZAS.md, F0).
+    // Solo lee: revisa la consistencia de la contabilidad de cada empresa y saca una "huella" (conteos, sumas y
+    // un hash de cada cierre) para comparar antes y después de una migración. No escribe nada en la base.
+    public static class RevisionContable
+    {
+        private const string Efectivo = "Efectivo";
+
+        // conBitacora = false con migraciones pendientes (la base aún no tiene la bitácora): se revisa lo demás
+        public static async Task<int> RunAsync(AgendaProDbContext db, string[] args, bool conBitacora = true)
+        {
+            var reporte = new StringBuilder();
+            var huella = new StringBuilder();
+            void R(string s) { reporte.AppendLine(s); }
+
+            var empresas = await db.Businesses.AsNoTracking()
+                .Where(b => b.Status != BusinessStatus.Internal)
+                .OrderBy(b => b.Name)
+                .Select(b => new { b.BusinessId, b.Name, b.Status })
+                .ToListAsync();
+
+            R($"Revisión contable · {FechaColombia.Ahora:yyyy-MM-dd HH:mm} · {empresas.Count} empresa(s)");
+            var hallazgosTotales = 0;
+            var vacias = 0;
+
+            foreach (var e in empresas)
+            {
+                var hallazgos = new List<string>();
+                var b = e.BusinessId;
+
+                var turnos = await db.Appointments.AsNoTracking().Where(a => a.BusinessId == b)
+                    .Select(a => new
+                    {
+                        a.AppointmentId, a.Status, a.DateTimeStart, a.Price, a.Notes,
+                        ServicePrice = a.Service.Price,
+                        Extras = a.Extras.Where(x => x.VoidedAt == null).Sum(x => (decimal?)(x.UnitPrice * x.Quantity)) ?? 0
+                    }).ToListAsync();
+                var porTurno = turnos.ToDictionary(t => t.AppointmentId);
+                var pagos = await db.AppointmentPayments.AsNoTracking().Where(p => p.BusinessId == b)
+                    .Select(p => new { p.AppointmentId, p.Amount, p.Tip, p.Method, p.PaidOn, p.CreatedAt, p.VoidedAt }).ToListAsync();
+                // Solo columnas que existen desde la migración Contabilidad (sirve también antes de migrar)
+                var gastos = await db.Expenses.AsNoTracking().Where(x => x.BusinessId == b)
+                    .Select(x => new { x.Date, x.Method, x.Amount, x.VoidedAt, x.UpdatedAt }).ToListAsync();
+                var cuadres = await db.CashDays.AsNoTracking().Where(x => x.BusinessId == b).OrderBy(x => x.Date).ToListAsync();
+                var anticipos = await db.WorkerAdvances.AsNoTracking().Where(x => x.BusinessId == b)
+                    .Select(x => new { x.Date, x.Method, x.Amount, x.VoidedAt, x.ClosureId }).ToListAsync();
+                // Solo columnas que existen desde la migración Contabilidad (sirve también antes de migrar)
+                var cierres = await db.PayClosures.AsNoTracking().Where(x => x.BusinessId == b).OrderBy(c => c.Number)
+                    .Select(c => new PayClosure
+                    {
+                        ClosureId = c.ClosureId, BusinessId = c.BusinessId, Number = c.Number, From = c.From, To = c.To,
+                        Collected = c.Collected, Production = c.Production, Tips = c.Tips, Expenses = c.Expenses, Payroll = c.Payroll,
+                        Profit = c.Profit, SummaryJson = c.SummaryJson, VoidedAt = c.VoidedAt,
+                        Workers = c.Workers.Select(w => new PayClosureWorker
+                        {
+                            ClosureWorkerId = w.ClosureWorkerId, Seq = w.Seq, UserId = w.UserId, Total = w.Total, DetailJson = w.DetailJson,
+                            Base = w.Base, Variable = w.Variable, Bonuses = w.Bonuses, Deductions = w.Deductions,
+                            Lines = w.Lines.Select(l => new PayClosureLine { LineId = l.LineId, AppointmentId = l.AppointmentId, Date = l.Date,
+                                Price = l.Price, Commission = l.Commission, Tip = l.Tip }).ToList()
+                        }).ToList()
+                    }).AsSplitQuery().ToListAsync();
+                // Reemplazados por un rectificativo (F5): ya no cuentan como vigentes (la columna existe solo después de migrar)
+                var reemplazados = conBitacora
+                    ? (await db.PayClosures.Where(x => x.BusinessId == b && x.ReplacedByClosureId != null).Select(x => x.ClosureId).ToListAsync()).ToHashSet()
+                    : new HashSet<Guid>();
+                var perfiles = await db.WorkerPayProfiles.AsNoTracking().Where(x => x.BusinessId == b).CountAsync();
+                if (turnos.Count == 0 && pagos.Count == 0 && gastos.Count == 0 && cuadres.Count == 0 && anticipos.Count == 0 && cierres.Count == 0
+                    && !(conBitacora && await db.AuditLogs.AnyAsync(x => x.BusinessId == b)))
+                {
+                    vacias++;
+                    continue;
+                }
+                var vigentes = cierres.Where(c => c.VoidedAt == null && !reemplazados.Contains(c.ClosureId)).ToList();
+                var pagosVig = pagos.Where(p => p.VoidedAt == null).ToList();
+
+                // 1. Cobros por encima del total del turno (servicio + adicionales)
+                foreach (var g in pagosVig.GroupBy(p => p.AppointmentId))
+                {
+                    if (!porTurno.TryGetValue(g.Key, out var t)) { hallazgos.Add($"Cobro de un turno que no existe ({g.Key})."); continue; }
+                    var total = (t.Price ?? t.ServicePrice) + t.Extras;
+                    var cobrado = g.Sum(p => p.Amount);
+                    if (cobrado > total)
+                        hallazgos.Add($"Turno {t.DateTimeStart:yyyy-MM-dd HH:mm} ({g.Key}): cobrado {cobrado:N0} > total {total:N0}.");
+                }
+
+                // 2. Cobros vigentes en turnos que no están en atención ni finalizados
+                foreach (var p in pagosVig)
+                    if (porTurno.TryGetValue(p.AppointmentId, out var t) && t.Status is not (AppointmentStatus.Completed or AppointmentStatus.InProgress))
+                        hallazgos.Add($"Cobro vigente {p.Amount:N0} del {p.PaidOn:yyyy-MM-dd} en un turno {t.Status} ({p.AppointmentId}).");
+
+                // 3. Cuadres de caja: recálculo con lo vigente hoy y cobros en efectivo registrados después del cuadre
+                foreach (var c in cuadres)
+                {
+                    var entra = pagosVig.Where(p => p.PaidOn == c.Date && p.Method == Efectivo).Sum(p => p.Amount + p.Tip);
+                    var sale = gastos.Where(x => x.VoidedAt == null && x.Date == c.Date && x.Method == Efectivo).Sum(x => x.Amount)
+                               + anticipos.Where(x => x.VoidedAt == null && x.Date == c.Date && x.Method == Efectivo).Sum(x => x.Amount);
+                    if (entra != c.CashIn || sale != c.CashOut)
+                        hallazgos.Add($"Cuadre del {c.Date:yyyy-MM-dd}: guardado entra {c.CashIn:N0} / sale {c.CashOut:N0}, hoy da entra {entra:N0} / sale {sale:N0}.");
+                    var tardios = pagos.Where(p => p.PaidOn == c.Date && p.Method == Efectivo && p.CreatedAt > c.ClosedAt).ToList();
+                    if (tardios.Count > 0)
+                        hallazgos.Add($"Cuadre del {c.Date:yyyy-MM-dd}: {tardios.Count} cobro(s) en efectivo registrados después de cuadrar ({tardios.Sum(p => p.Amount + p.Tip):N0}).");
+                }
+
+                // 4. Cierres vigentes que se cruzan
+                for (var i = 0; i < vigentes.Count; i++)
+                    for (var j = i + 1; j < vigentes.Count; j++)
+                        if (vigentes[i].From <= vigentes[j].To && vigentes[i].To >= vigentes[j].From)
+                            hallazgos.Add($"Los cierres {vigentes[i].Code} y {vigentes[j].Code} se cruzan.");
+
+                // 5. Anticipos: descontados en un cierre anulado, o sin descontar en un hueco ya pasado por los cierres
+                var anulados = cierres.Where(c => c.VoidedAt != null).Select(c => c.ClosureId).ToHashSet();
+                foreach (var a in anticipos.Where(a => a.ClosureId != null && anulados.Contains(a.ClosureId.Value)))
+                    hallazgos.Add($"Anticipo del {a.Date:yyyy-MM-dd} ({a.Amount:N0}) quedó ligado a un cierre anulado.");
+                var ultimoFin = vigentes.Count > 0 ? vigentes.Max(c => c.To) : (DateTime?)null;
+                foreach (var a in anticipos.Where(a => a.VoidedAt == null && a.ClosureId == null && ultimoFin != null && a.Date <= ultimoFin
+                                                       && !vigentes.Any(c => c.From <= a.Date && c.To >= a.Date)))
+                    hallazgos.Add($"Anticipo del {a.Date:yyyy-MM-dd} ({a.Amount:N0}) cae en un hueco entre cierres: ningún cierre lo descontará.");
+
+                // 6. Cierres: el total del equipo guardado coincide con la suma de sus liquidaciones
+                foreach (var c in vigentes)
+                {
+                    if (c.Workers.Count > 0 && c.Workers.Sum(w => w.Base + w.Variable + w.Bonuses - w.Deductions) != c.Payroll)
+                        hallazgos.Add($"Cierre {c.Code}: el costo del equipo guardado ({c.Payroll:N0}) no coincide con sus liquidaciones.");
+                }
+
+                // 7. Bitácora financiera: la cadena de hashes no tiene huecos ni cambios
+                var cadena = conBitacora ? await AgendaApp.Services.Auditoria.Auditoria.VerificarAsync(db, b)
+                    : new AgendaApp.Services.Auditoria.Auditoria.ResultadoCadena(0, true, null);
+                if (!cadena.Integra) hallazgos.Add($"Bitácora alterada: {cadena.Problema}");
+
+                // 8. Datos que el cálculo en vivo toma de valores actuales
+                var completados = turnos.Where(t => t.Status == AppointmentStatus.Completed).ToList();
+                var sinPrecio = completados.Count(t => t.Price == null);
+                var demo = turnos.Count(t => t.Notes != null && t.Notes.Contains("[historial-demo]"));
+
+                R("");
+                R($"── {e.Name} ({e.Status}) · {b}");
+                R($"   Turnos: {turnos.Count} (finalizados {completados.Count}, sin precio congelado {sinPrecio}, demo {demo})");
+                R($"   Cobros: {pagosVig.Count} vigentes ({pagosVig.Sum(p => p.Amount):N0} + propinas {pagosVig.Sum(p => p.Tip):N0}), {pagos.Count - pagosVig.Count} anulados");
+                R($"   Gastos: {gastos.Count(x => x.VoidedAt == null)} vigentes ({gastos.Where(x => x.VoidedAt == null).Sum(x => x.Amount):N0}), {gastos.Count(x => x.VoidedAt != null)} anulados, {gastos.Count(x => x.UpdatedAt != null)} editados");
+                R($"   Cuadres de caja: {cuadres.Count} · Anticipos: {anticipos.Count(x => x.VoidedAt == null)} vigentes · Esquemas de pago: {perfiles}");
+                R(conBitacora ? $"   Bitácora: {cadena.Filas} registro(s), {(cadena.Integra ? "íntegra" : "ALTERADA")}" : "   Bitácora: aún no existe en esta base");
+                R($"   Cierres: {vigentes.Count} vigentes ({string.Join(", ", vigentes.Select(c => $"{c.Code} {c.From:yyyy-MM-dd}→{c.To:yyyy-MM-dd}"))}), {cierres.Count - vigentes.Count} anulados");
+                if (hallazgos.Count == 0) R("   Sin hallazgos.");
+                foreach (var h in hallazgos) R($"   ⚠ {h}");
+                hallazgosTotales += hallazgos.Count;
+
+                // Huella: igual antes y después de una migración que no debe tocar datos
+                huella.AppendLine($"empresa {b}");
+                huella.AppendLine($"  turnos {turnos.Count} finalizados {completados.Count} produccion {completados.Sum(t => (t.Price ?? t.ServicePrice) + t.Extras):F0}");
+                huella.AppendLine($"  cobros {pagos.Count} vigentes {pagosVig.Count} monto {pagosVig.Sum(p => p.Amount):F0} propina {pagosVig.Sum(p => p.Tip):F0}");
+                huella.AppendLine($"  gastos {gastos.Count} vigentes {gastos.Where(x => x.VoidedAt == null).Sum(x => x.Amount):F0}");
+                huella.AppendLine($"  cuadres {cuadres.Count} contado {cuadres.Sum(c => c.Counted):F0} diferencia {cuadres.Sum(c => c.Difference):F0}");
+                huella.AppendLine($"  anticipos {anticipos.Count} vigentes {anticipos.Where(x => x.VoidedAt == null).Sum(x => x.Amount):F0}");
+                foreach (var c in cierres)
+                    huella.AppendLine($"  {c.Code} {(c.VoidedAt == null ? "vigente" : "anulado")} {Hash(c)}");
+            }
+
+            R("");
+            if (vacias > 0) R($"{vacias} empresa(s) sin turnos ni movimientos contables (no se listan).");
+            R(hallazgosTotales == 0 ? "Resultado: sin hallazgos." : $"Resultado: {hallazgosTotales} hallazgo(s) para revisar (no se corrigió nada).");
+            R("");
+            R("Huella (para comparar antes y después de una migración):");
+            reporte.Append(huella);
+
+            Console.WriteLine(reporte.ToString());
+            var iSalida = Array.IndexOf(args, "--salida");
+            if (iSalida >= 0 && iSalida + 1 < args.Length)
+            {
+                await File.WriteAllTextAsync(args[iSalida + 1], huella.ToString());
+                Console.WriteLine($"Huella guardada en {args[iSalida + 1]}");
+            }
+            return 0;
+        }
+
+        // Hash de la copia fija del cierre: totales, resumen, liquidaciones y líneas
+        private static string Hash(PayClosure c)
+        {
+            var sb = new StringBuilder();
+            sb.Append(c.Number).Append('|').Append(c.From.ToString("yyyy-MM-dd")).Append('|').Append(c.To.ToString("yyyy-MM-dd"))
+              .Append('|').Append(c.Collected).Append('|').Append(c.Production).Append('|').Append(c.Tips).Append('|').Append(c.Expenses)
+              .Append('|').Append(c.Payroll).Append('|').Append(c.Profit).Append('|').Append(c.SummaryJson);
+            foreach (var w in c.Workers.OrderBy(w => w.Seq))
+            {
+                sb.Append("|W").Append(w.Seq).Append(w.UserId).Append(w.Total).Append(w.DetailJson);
+                foreach (var l in w.Lines.OrderBy(l => l.Date).ThenBy(l => l.LineId))
+                    sb.Append("|L").Append(l.AppointmentId).Append(l.Price).Append(l.Commission).Append(l.Tip);
+            }
+            return Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(sb.ToString())))[..16].ToLowerInvariant();
+        }
+    }
+}

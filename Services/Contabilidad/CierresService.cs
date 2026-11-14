@@ -1,6 +1,7 @@
 using System.Text.Json;
 using AgendaApp.Context;
 using AgendaApp.Dtos;
+using AgendaApp.Services.Auditoria;
 using Microsoft.EntityFrameworkCore;
 
 namespace AgendaApp.Services.Contabilidad
@@ -14,10 +15,18 @@ namespace AgendaApp.Services.Contabilidad
         Task<List<CierreResumenDto>> ListarAsync(Guid businessId);
         Task<CierreDetalleDto?> DetalleAsync(Guid businessId, Guid closureId);
         Task<ServiceResult<CierreDetalleDto>> AnularAsync(Guid businessId, Guid closureId, Guid byUserId, AnularCierreDto dto);
+        // F5: ajustes posteriores y cierre rectificativo
+        Task<ServiceResult<AjustePosteriorDto>> CrearAjusteAsync(Guid businessId, Guid closureId, Guid byUserId, AjustePosteriorCrearDto dto);
+        Task<ServiceResult<AjustePosteriorDto>> AnularAjusteAsync(Guid businessId, Guid adjustmentId, Guid byUserId, string motivo);
+        Task<ServiceResult<CierreVistaDto>> VistaPreviaReemplazoAsync(Guid businessId, Guid closureId, List<AjusteDto> ajustes);
+        Task<ServiceResult<CierreDetalleDto>> ReemplazarAsync(Guid businessId, Guid closureId, Guid byUserId, ReemplazarCierreDto dto);
         Task<List<ComprobanteResumenDto>> ComprobantesAsync(Guid businessId, Guid userId);
         Task<ComprobanteDto?> ComprobanteAsync(Guid businessId, Guid closureWorkerId, Guid? soloDeUsuario);
         // Liquidación de una persona en un rango (simulador): con el esquema guardado o uno sin guardar
-        Task<LiquidacionDto?> SimularAsync(Guid businessId, Guid userId, DateTime from, DateTime to, CalculoPago.Esquema? esquema);
+        Task<LiquidacionDto?> SimularAsync(Guid businessId, Guid userId, DateTime from, DateTime to, CalculoPago.Esquema? esquema,
+            DateTime? desdeVersion = null, DateTime? ingreso = null, DateTime? retiro = null);
+        // Versiones del esquema de cada persona (con la inicial implícita de los perfiles anteriores a la F2)
+        Task<Dictionary<Guid, List<CalculoPago.Vigencia>>> VigenciasAsync(Guid businessId, Guid? soloUsuario = null);
         Task<List<LiquidacionDto>> LiquidarAsync(Guid businessId, DateTime from, DateTime to, IReadOnlyList<AjusteDto>? ajustes = null);
         Task<EmpresaDocDto> EmpresaDocAsync(Guid businessId);
     }
@@ -28,13 +37,22 @@ namespace AgendaApp.Services.Contabilidad
         private readonly AgendaProDbContext _context;
         private readonly INotificationService _notify;
         private readonly ILogger<CierresService> _logger;
+        private readonly IAuditoria _audit;
 
-        public CierresService(AgendaProDbContext context, INotificationService notify, ILogger<CierresService> logger)
+        public CierresService(AgendaProDbContext context, INotificationService notify, ILogger<CierresService> logger, IAuditoria audit)
         {
             _context = context;
             _notify = notify;
             _logger = logger;
+            _audit = audit;
         }
+
+        private static object Foto(PayClosure c) => new
+        {
+            c.Number, From = c.From.ToString("yyyy-MM-dd"), To = c.To.ToString("yyyy-MM-dd"), c.Name, c.Collected, c.Production, c.Tips,
+            c.Expenses, c.Payroll, c.Profit, c.Appointments, c.UnpaidAppointments,
+            Workers = c.Workers.OrderBy(w => w.Seq).Select(w => new { w.Seq, w.UserId, w.WorkerName, w.Production, w.Total }).ToList()
+        };
 
         private record Fila(Guid AppointmentId, Guid UserId, DateTime Fecha, string Cliente, Guid ServiceId, string Servicio,
             decimal Precio, decimal Propina, decimal Pagado)
@@ -75,8 +93,35 @@ namespace AgendaApp.Services.Contabilidad
             return filas.Select(f => porTurno.TryGetValue(f.AppointmentId, out var l) ? f with { Adicionales = l } : f).ToList();
         }
 
+        public async Task<Dictionary<Guid, List<CalculoPago.Vigencia>>> VigenciasAsync(Guid businessId, Guid? soloUsuario = null)
+        {
+            var versiones = await _context.WorkerPayProfileVersions.AsNoTracking()
+                .Where(v => v.BusinessId == businessId && (soloUsuario == null || v.UserId == soloUsuario))
+                .OrderBy(v => v.ValidFrom).ThenBy(v => v.CreatedAt).ToListAsync();
+            var r = versiones.GroupBy(v => v.UserId).ToDictionary(g => g.Key, g => g
+                .GroupBy(v => v.ValidFrom.Date).Select(x => x.Last())       // mismo día: vale la última guardada
+                .Select(v => new CalculoPago.Vigencia(v.ValidFrom.Date, CalculoPago.DesdeVersion(LeerVersion(v.SnapshotJson))))
+                .ToList());
+            // Perfil sin versiones (anterior a la F2): sus valores actuales valen desde siempre
+            var sinVersion = await _context.WorkerPayProfiles.AsNoTracking().Include(p => p.ServiceRates)
+                .Where(p => p.BusinessId == businessId && (soloUsuario == null || p.UserId == soloUsuario)
+                            && !_context.WorkerPayProfileVersions.Any(v => v.UserId == p.UserId))
+                .ToListAsync();
+            foreach (var p in sinVersion)
+                r[p.UserId] = new() { new CalculoPago.Vigencia(CalculoPago.DesdeSiempre, CalculoPago.DesdePerfil(p)) };
+            return r;
+        }
+
+        public static EsquemaVersionado LeerVersion(string json)
+        {
+            try { return JsonSerializer.Deserialize<EsquemaVersionado>(json, CalculoPago.Json) ?? new(); }
+            catch (JsonException) { return new(); }
+        }
+
         private async Task<List<LiquidacionDto>> LiquidarInternoAsync(Guid businessId, DateTime from, DateTime to,
-            List<Fila> filas, IReadOnlyList<AjusteDto>? ajustes, Guid? soloUsuario = null, CalculoPago.Esquema? esquemaForzado = null)
+            List<Fila> filas, IReadOnlyList<AjusteDto>? ajustes, Guid? soloUsuario = null,
+            List<CalculoPago.Vigencia>? vigenciasForzadas = null, (DateTime? Ingreso, DateTime? Retiro)? fechasForzadas = null,
+            Guid? incluirDeCierre = null)
         {
             from = from.Date; to = to.Date;
             var propinasEnCierre = await _context.Businesses.Where(b => b.BusinessId == businessId)
@@ -85,9 +130,10 @@ namespace AgendaApp.Services.Contabilidad
             var perfiles = await _context.WorkerPayProfiles.AsNoTracking().Include(p => p.ServiceRates)
                 .Where(p => p.BusinessId == businessId && (soloUsuario == null || p.UserId == soloUsuario))
                 .ToDictionaryAsync(p => p.UserId);
+            var vigencias = vigenciasForzadas == null ? await VigenciasAsync(businessId, soloUsuario) : null;
 
             var anticipos = await _context.WorkerAdvances.AsNoTracking()
-                .Where(a => a.BusinessId == businessId && a.VoidedAt == null && a.ClosureId == null
+                .Where(a => a.BusinessId == businessId && a.VoidedAt == null && (a.ClosureId == null || a.ClosureId == incluirDeCierre)
                             && a.Date >= from && a.Date <= to && (soloUsuario == null || a.UserId == soloUsuario))
                 .ToListAsync();
 
@@ -109,7 +155,12 @@ namespace AgendaApp.Services.Contabilidad
                 if (!incluir) continue;
 
                 perfiles.TryGetValue(u.UserId, out var perfil);
-                var esquema = esquemaForzado ?? CalculoPago.DesdePerfil(perfil);
+                var vig = vigenciasForzadas
+                          ?? (vigencias!.TryGetValue(u.UserId, out var v) ? v : new List<CalculoPago.Vigencia>());
+                // El esquema que rige al final del periodo (para el tipo y los textos)
+                var esquema = vig.Where(x => x.Desde.Date <= to).OrderBy(x => x.Desde).Select(x => x.Esquema).LastOrDefault()
+                              ?? CalculoPago.DesdePerfil(null);
+                var (ingreso, retiro) = fechasForzadas ?? (perfil?.StartDate, perfil?.EndDate);
                 var lineas = filas.Where(f => f.UserId == u.UserId)
                     .SelectMany(f => new[] { new CalculoPago.Linea(f.AppointmentId, f.Fecha, f.Cliente, f.ServiceId, f.Servicio, f.Precio, f.Propina) }
                         .Concat(f.Adicionales.Select(x => new CalculoPago.Linea(f.AppointmentId, f.Fecha, f.Cliente, f.ServiceId,
@@ -120,7 +171,7 @@ namespace AgendaApp.Services.Contabilidad
                 var susAnticipos = anticipos.Where(a => a.UserId == u.UserId)
                     .Select(a => new CalculoPago.Anticipo(a.AdvanceId, a.Date, a.Amount, a.Note)).ToList();
 
-                var r = CalculoPago.Calcular(esquema, from, to, lineas, propinasEnCierre, susAjustes, susAnticipos);
+                var r = CalculoPago.CalcularVigencias(vig, from, to, ingreso, retiro, lineas, propinasEnCierre, susAjustes, susAnticipos);
                 lista.Add(new LiquidacionDto
                 {
                     UserId = u.UserId,
@@ -130,8 +181,8 @@ namespace AgendaApp.Services.Contabilidad
                     DocumentNumber = perfil?.DocumentNumber,
                     PaymentAccount = perfil?.PaymentAccount,
                     Scheme = esquema.Tipo,
-                    SchemeText = CalculoPago.Resumen(esquema),
-                    Configured = perfil != null || esquemaForzado != null,
+                    SchemeText = CalculoPago.ResumenVigencias(vig, from, to),
+                    Configured = perfil != null || vigenciasForzadas != null,
                     Factor = r.Factor,
                     Services = r.Servicios,
                     Production = r.Produccion,
@@ -162,20 +213,27 @@ namespace AgendaApp.Services.Contabilidad
         public async Task<List<LiquidacionDto>> LiquidarAsync(Guid businessId, DateTime from, DateTime to, IReadOnlyList<AjusteDto>? ajustes = null) =>
             await LiquidarInternoAsync(businessId, from, to, await ProduccionAsync(businessId, from, to), ajustes);
 
-        public async Task<LiquidacionDto?> SimularAsync(Guid businessId, Guid userId, DateTime from, DateTime to, CalculoPago.Esquema? esquema)
+        // Con un esquema sin guardar: las versiones que ya existen hasta el día anterior a "desdeVersion" y la nueva desde ese día
+        // (lo mismo que pasará al guardarlo), con el ingreso y el retiro que se están editando
+        public async Task<LiquidacionDto?> SimularAsync(Guid businessId, Guid userId, DateTime from, DateTime to, CalculoPago.Esquema? esquema,
+            DateTime? desdeVersion = null, DateTime? ingreso = null, DateTime? retiro = null)
         {
             var filas = await ProduccionAsync(businessId, from, to, userId);
-            return (await LiquidarInternoAsync(businessId, from, to, filas, null, userId, esquema)).FirstOrDefault();
+            if (esquema == null) return (await LiquidarInternoAsync(businessId, from, to, filas, null, userId)).FirstOrDefault();
+            var desde = (desdeVersion ?? CalculoPago.DesdeSiempre).Date;
+            var previas = (await VigenciasAsync(businessId, userId)).GetValueOrDefault(userId) ?? new();
+            var vig = previas.Where(x => x.Desde.Date < desde).Append(new CalculoPago.Vigencia(desde, esquema)).ToList();
+            return (await LiquidarInternoAsync(businessId, from, to, filas, null, userId, vig, (ingreso, retiro))).FirstOrDefault();
         }
 
         // Totales y desgloses de un rango (recaudo, producción, gastos, costo del equipo y utilidad)
         private async Task<(TotalesCierreDto Totales, DesgloseCierreDto Desglose, List<LiquidacionDto> Equipo, int Abiertos)> PeriodoAsync(
-            Guid businessId, DateTime from, DateTime to, IReadOnlyList<AjusteDto>? ajustes)
+            Guid businessId, DateTime from, DateTime to, IReadOnlyList<AjusteDto>? ajustes, Guid? incluirDeCierre = null)
         {
             from = from.Date; to = to.Date;
             var hasta = to.AddDays(1);
             var filas = await ProduccionAsync(businessId, from, to);
-            var equipo = await LiquidarInternoAsync(businessId, from, to, filas, ajustes);
+            var equipo = await LiquidarInternoAsync(businessId, from, to, filas, ajustes, incluirDeCierre: incluirDeCierre);
 
             var cobros = await _context.AppointmentPayments.AsNoTracking()
                 .Where(p => p.BusinessId == businessId && p.VoidedAt == null && p.PaidOn >= from && p.PaidOn <= to)
@@ -252,7 +310,7 @@ namespace AgendaApp.Services.Contabilidad
 
             // Si un cierre vigente cubre exactamente el rango, el costo del equipo es el del cierre (con sus ajustes)
             var cierre = await _context.PayClosures.AsNoTracking()
-                .FirstOrDefaultAsync(c => c.BusinessId == businessId && c.VoidedAt == null && c.From == from && c.To == to);
+                .FirstOrDefaultAsync(c => c.BusinessId == businessId && c.VoidedAt == null && c.ReplacedByClosureId == null && c.From == from && c.To == to);
             if (cierre != null)
             {
                 tot.Payroll = cierre.Payroll;
@@ -264,7 +322,7 @@ namespace AgendaApp.Services.Contabilidad
             var (prev, _, _, _) = await PeriodoAsync(businessId, from.AddDays(-dias), from.AddDays(-1), null);
 
             var codigos = await _context.PayClosures.AsNoTracking()
-                .Where(c => c.BusinessId == businessId && c.VoidedAt == null && c.From <= to && c.To >= from)
+                .Where(c => c.BusinessId == businessId && c.VoidedAt == null && c.ReplacedByClosureId == null && c.From <= to && c.To >= from)
                 .OrderBy(c => c.From).Select(c => c.Number).ToListAsync();
 
             var totalProd = equipo.Sum(e => e.Production);
@@ -329,6 +387,9 @@ namespace AgendaApp.Services.Contabilidad
             if (to < from) return "La fecha final debe ser igual o posterior a la inicial.";
             if ((to - from).TotalDays >= MaxDias) return "Un cierre puede cubrir hasta un año.";
             if (estricto && to > FechaColombia.Hoy) return "Solo se cierran días que ya pasaron o el día de hoy.";
+            var minimo = await PrimerTurnoAsync(businessId);
+            if (minimo != null && to < minimo.Value)
+                return $"La empresa no tiene turnos antes del {minimo:dd/MM/yyyy}: no hay nada que cerrar en ese periodo.";
             foreach (var a in p.Adjustments)
             {
                 if (a.Type is not ("Bono" or "Descuento")) return "Tipo de ajuste no válido.";
@@ -338,22 +399,73 @@ namespace AgendaApp.Services.Contabilidad
             return null;
         }
 
-        private async Task<PayClosure?> TraslapeAsync(Guid businessId, DateTime from, DateTime to) =>
+        private async Task<PayClosure?> TraslapeAsync(Guid businessId, DateTime from, DateTime to, Guid? excepto = null) =>
             await _context.PayClosures.AsNoTracking()
-                .Where(c => c.BusinessId == businessId && c.VoidedAt == null && c.From <= to.Date && c.To >= from.Date)
+                .Where(c => c.BusinessId == businessId && c.VoidedAt == null && c.ReplacedByClosureId == null
+                            && c.ClosureId != excepto && c.From <= to.Date && c.To >= from.Date)
                 .OrderBy(c => c.From).FirstOrDefaultAsync();
 
-        public async Task<ServiceResult<CierreVistaDto>> VistaPreviaAsync(Guid businessId, CierrePedidoDto pedido)
+        // Primer turno de la empresa: antes de eso no hay nada que liquidar (F5)
+        private async Task<DateTime?> PrimerTurnoAsync(Guid businessId) =>
+            (await _context.Appointments.Where(a => a.BusinessId == businessId).MinAsync(a => (DateTime?)a.DateTimeStart))?.Date;
+
+        // Desde cuándo la empresa registra su contabilidad (primer cobro, gasto o caja). Un cierre que termina antes es
+        // "histórico": se reconstruye con los turnos y la versión inicial del esquema, sin cobros registrados (F5)
+        private async Task<DateTime?> InicioContableAsync(Guid businessId)
+        {
+            var fechas = new[]
+            {
+                await _context.AppointmentPayments.Where(p => p.BusinessId == businessId).MinAsync(p => (DateTime?)p.PaidOn),
+                await _context.Expenses.Where(e => e.BusinessId == businessId).MinAsync(e => (DateTime?)e.Date),
+                await _context.CashDays.Where(x => x.BusinessId == businessId).MinAsync(x => (DateTime?)x.Date),
+                await _context.CashSessions.Where(x => x.BusinessId == businessId).MinAsync(x => (DateTime?)x.BusinessDate)
+            }.Where(f => f != null).Select(f => f!.Value.Date).ToList();
+            return fechas.Count == 0 ? null : fechas.Min();
+        }
+
+        // Ajustes posteriores que entran en un cierre que empieza en "from": los pendientes de cierres que terminaron antes
+        // (y, al rectificar, los que ya estaban aplicados en el cierre que se reemplaza)
+        private record AjustePendiente(Guid Id, AjusteDto Ajuste);
+
+        private async Task<List<AjustePendiente>> AjustesPendientesAsync(Guid businessId, DateTime desde, Guid? incluirDeCierre)
+        {
+            var filas = await (from a in _context.PayClosureAdjustments.AsNoTracking()
+                               join o in _context.PayClosures on a.OriginClosureId equals o.ClosureId
+                               where a.BusinessId == businessId && a.VoidedAt == null && o.To < desde
+                                     && (a.AppliedInClosureId == null || a.AppliedInClosureId == incluirDeCierre)
+                               orderby a.CreatedAt
+                               select new { a.AdjustmentId, a.UserId, a.Type, a.Amount, a.Reason, o.Number })
+                .ToListAsync();
+            return filas.Select(x => new AjustePendiente(x.AdjustmentId, new AjusteDto
+            {
+                UserId = x.UserId, Type = x.Type, Amount = x.Amount, Reason = Cortar($"Ajuste posterior de CIE-{x.Number:0000}: {x.Reason}", 300)
+            })).ToList();
+        }
+
+        public Task<ServiceResult<CierreVistaDto>> VistaPreviaAsync(Guid businessId, CierrePedidoDto pedido) =>
+            VistaPreviaInternaAsync(businessId, pedido, null);
+
+        private async Task<ServiceResult<CierreVistaDto>> VistaPreviaInternaAsync(Guid businessId, CierrePedidoDto pedido, Guid? reemplaza)
         {
             var error = await ValidarPedidoAsync(businessId, pedido, false);
             if (error != null) return ServiceResult<CierreVistaDto>.BadRequest(error);
 
             var from = pedido.From.Date; var to = pedido.To.Date;
-            var (tot, desglose, equipo, abiertos) = await PeriodoAsync(businessId, from, to, pedido.Adjustments);
-            var traslape = await TraslapeAsync(businessId, from, to);
+            var posteriores = await AjustesPendientesAsync(businessId, from, reemplaza);
+            var ajustes = pedido.Adjustments.Concat(posteriores.Select(p => p.Ajuste)).ToList();
+            var (tot, desglose, equipo, abiertos) = await PeriodoAsync(businessId, from, to, ajustes, reemplaza);
+            var traslape = await TraslapeAsync(businessId, from, to, reemplaza);
+            var inicio = await InicioContableAsync(businessId);
+            var historico = inicio == null || to < inicio.Value;
             var siguiente = (await _context.PayClosures.Where(c => c.BusinessId == businessId).MaxAsync(c => (int?)c.Number) ?? 0) + 1;
 
             var avisos = new List<string>();
+            if (historico)
+                avisos.Add(inicio == null
+                    ? "Cierre reconstruido: la empresa aún no registra cobros ni gastos. Se liquida con los turnos finalizados y la versión inicial del esquema de pago; el recaudo saldrá en cero."
+                    : $"Cierre reconstruido: antes del {inicio:dd/MM/yyyy} no se registraban cobros ni gastos. Se liquida con los turnos finalizados y la versión del esquema de cada fecha; no se avisará al equipo.");
+            if (posteriores.Count > 0)
+                avisos.Add($"Incluye {posteriores.Count} ajuste(s) posterior(es) de cierres anteriores.");
             if (traslape != null)
                 avisos.Add($"Se cruza con el cierre {traslape.Code} ({traslape.From:dd/MM/yyyy} a {traslape.To:dd/MM/yyyy}). Elige otro rango o anula ese cierre.");
             if (to > FechaColombia.Hoy)
@@ -362,6 +474,11 @@ namespace AgendaApp.Services.Contabilidad
                 avisos.Add($"{abiertos} turno(s) del periodo siguen sin finalizar (pendientes, confirmados o en atención). Al cerrar ya no podrán finalizarse ni cobrarse.");
             if (tot.UnpaidAppointments > 0)
                 avisos.Add($"{tot.UnpaidAppointments} turno(s) finalizados no tienen cobro registrado ({CalculoPago.Pesos(tot.UnpaidAmount)} por cobrar). El pago al equipo se calcula igual, pero el recaudo será menor.");
+            var cajaAbierta = await _context.CashSessions.AsNoTracking()
+                .Where(s => s.BusinessId == businessId && s.Status == CashSessionStatus.Open && s.BusinessDate <= to)
+                .Select(s => (int?)s.Number).FirstOrDefaultAsync();
+            if (cajaAbierta != null)
+                avisos.Add($"La caja CAJ-{cajaAbierta:0000} sigue abierta: ciérrala para que su efectivo quede contado antes del cierre.");
             foreach (var e in equipo.Where(e => !e.Configured && e.Services > 0))
                 avisos.Add($"{e.Name} no tiene esquema de pago: aparece con su producción, pero sin pago calculado.");
 
@@ -376,7 +493,10 @@ namespace AgendaApp.Services.Contabilidad
                 Totals = tot,
                 Breakdown = desglose,
                 Workers = equipo,
-                NextCode = $"CIE-{siguiente:0000}"
+                NextCode = $"CIE-{siguiente:0000}",
+                Historical = historico,
+                MinDate = await PrimerTurnoAsync(businessId),
+                LaterAdjustments = posteriores.Count
             });
         }
 
@@ -394,8 +514,26 @@ namespace AgendaApp.Services.Contabilidad
             if (traslape != null)
                 return ServiceResult<CierreDetalleDto>.Conflict($"Ese rango se cruza con el cierre {traslape.Code} ({traslape.From:dd/MM/yyyy} a {traslape.To:dd/MM/yyyy}).");
 
-            var (tot, desglose, equipo, _) = await PeriodoAsync(businessId, from, to, pedido.Adjustments);
+            var cierre = await CrearInternoAsync(businessId, byUserId, pedido, null);
+            _audit.Registrar(businessId, byUserId, AuditEntities.Closure, cierre.ClosureId, AuditActions.Create, cierre.Payroll, null, Foto(cierre),
+                pedido.Adjustments.Count > 0 ? $"{pedido.Adjustments.Count} ajuste(s) en la revisión" : null);
+            await _context.SaveChangesAsync();
+            await tx.CommitAsync();
+            _logger.LogInformation("Cierre {Code} de la empresa {Business} ({From:d}–{To:d}) por {By}.", cierre.Code, businessId, from, to, byUserId);
+            return ServiceResult<CierreDetalleDto>.Ok((await DetalleAsync(businessId, cierre.ClosureId))!);
+        }
+
+        // Arma y agrega el cierre (con la transacción y el candado ya tomados). "reemplaza": el cierre que se rectifica
+        // (sus anticipos y ajustes posteriores aplicados pasan al nuevo).
+        private async Task<PayClosure> CrearInternoAsync(Guid businessId, Guid byUserId, CierrePedidoDto pedido, PayClosure? reemplaza)
+        {
+            var from = pedido.From.Date; var to = pedido.To.Date;
+            var posteriores = await AjustesPendientesAsync(businessId, from, reemplaza?.ClosureId);
+            var ajustes = pedido.Adjustments.Concat(posteriores.Select(p => p.Ajuste)).ToList();
+            var (tot, desglose, equipo, _) = await PeriodoAsync(businessId, from, to, ajustes, reemplaza?.ClosureId);
             var numero = (await _context.PayClosures.Where(c => c.BusinessId == businessId).MaxAsync(c => (int?)c.Number) ?? 0) + 1;
+            var inicio = await InicioContableAsync(businessId);
+            var historico = inicio == null || to < inicio.Value;
 
             var cierre = new PayClosure
             {
@@ -416,7 +554,9 @@ namespace AgendaApp.Services.Contabilidad
                 UnpaidAppointments = tot.UnpaidAppointments,
                 SummaryJson = JsonSerializer.Serialize(new Resumen(tot, desglose), CalculoPago.Json),
                 CreatedByUserId = byUserId,
-                CreatedAt = DateTime.UtcNow
+                CreatedAt = DateTime.UtcNow,
+                IsHistorical = historico,
+                ReplacesClosureId = reemplaza?.ClosureId
             };
             _context.PayClosures.Add(cierre);
 
@@ -460,19 +600,179 @@ namespace AgendaApp.Services.Contabilidad
                     await _context.WorkerAdvances.Where(a => ids.Contains(a.AdvanceId))
                         .ExecuteUpdateAsync(s => s.SetProperty(a => a.ClosureId, cierre.ClosureId));
 
-                await _notify.NotifyAsync(businessId, new[] { e.UserId }, NotificationTypes.PayslipReady,
-                    $"Tu comprobante de pago {cierre.Code}-{w.Seq:00} está listo",
-                    $"Periodo del {from:dd/MM/yyyy} al {to:dd/MM/yyyy}: {CalculoPago.Pesos(e.Total)}.",
-                    $"mis-pagos?id={w.ClosureWorkerId}", null, byUserId);
+                // Rectificativo: avisa que el comprobante cambió. Histórico: no llena la campanita (decisión del usuario)
+                if (reemplaza != null)
+                    await _notify.NotifyAsync(businessId, new[] { e.UserId }, NotificationTypes.PayslipReplaced,
+                        $"Tu comprobante del cierre {reemplaza.Code} se corrigió",
+                        $"Ahora es {cierre.Code}-{w.Seq:00}: {CalculoPago.Pesos(e.Total)}. Motivo: {Cortar(pedido.Note ?? "corrección del cierre", 200)}",
+                        $"mis-pagos?id={w.ClosureWorkerId}", null, byUserId);
+                else if (!historico)
+                    await _notify.NotifyAsync(businessId, new[] { e.UserId }, NotificationTypes.PayslipReady,
+                        $"Tu comprobante de pago {cierre.Code}-{w.Seq:00} está listo",
+                        $"Periodo del {from:dd/MM/yyyy} al {to:dd/MM/yyyy}: {CalculoPago.Pesos(e.Total)}.",
+                        $"mis-pagos?id={w.ClosureWorkerId}", null, byUserId);
             }
 
+            // Los ajustes posteriores que entraron quedan aplicados en este cierre
+            var aplicados = posteriores.Select(p => p.Id).ToList();
+            if (aplicados.Count > 0)
+                await _context.PayClosureAdjustments.Where(a => aplicados.Contains(a.AdjustmentId))
+                    .ExecuteUpdateAsync(s => s.SetProperty(a => a.AppliedInClosureId, cierre.ClosureId));
+
+            cierre.Workers = _context.PayClosureWorkers.Local.Where(w => w.ClosureId == cierre.ClosureId).ToList();
+            return cierre;
+        }
+
+        // ──────────────────────────────────────────── Ajustes posteriores (F5)
+
+        public async Task<ServiceResult<AjustePosteriorDto>> CrearAjusteAsync(Guid businessId, Guid closureId, Guid byUserId, AjustePosteriorCrearDto dto)
+        {
+            if (dto.Type is not ("Bono" or "Descuento")) return ServiceResult<AjustePosteriorDto>.BadRequest("Tipo de ajuste no válido.");
+            var c = await _context.PayClosures.AsNoTracking().Include(x => x.Workers)
+                .FirstOrDefaultAsync(x => x.ClosureId == closureId && x.BusinessId == businessId);
+            if (c == null) return ServiceResult<AjustePosteriorDto>.NotFound("Cierre no encontrado.");
+            if (c.VoidedAt != null || c.ReplacedByClosureId != null)
+                return ServiceResult<AjustePosteriorDto>.Conflict($"El cierre {c.Code} ya no está vigente: ajusta el cierre que lo reemplazó.");
+            if (!c.Workers.Any(w => w.UserId == dto.UserId))
+                return ServiceResult<AjustePosteriorDto>.BadRequest("Esa persona no tiene liquidación en este cierre.");
+            var a = new PayClosureAdjustment
+            {
+                AdjustmentId = Guid.NewGuid(), BusinessId = businessId, OriginClosureId = closureId, UserId = dto.UserId, Type = dto.Type,
+                Amount = Math.Round(dto.Amount, 0), Reason = dto.Reason.Trim(), CreatedByUserId = byUserId, CreatedAt = DateTime.UtcNow
+            };
+            _context.PayClosureAdjustments.Add(a);
+            _audit.Registrar(businessId, byUserId, AuditEntities.ClosureAdjustment, a.AdjustmentId, AuditActions.Create, a.Amount, null,
+                new { Closure = c.Code, a.UserId, a.Type, a.Amount, a.Reason });
+            await _context.SaveChangesAsync();
+            return ServiceResult<AjustePosteriorDto>.Ok((await AjustesDeAsync(businessId, closureId)).First(x => x.AdjustmentId == a.AdjustmentId));
+        }
+
+        public async Task<ServiceResult<AjustePosteriorDto>> AnularAjusteAsync(Guid businessId, Guid adjustmentId, Guid byUserId, string motivo)
+        {
+            var a = await _context.PayClosureAdjustments.FirstOrDefaultAsync(x => x.AdjustmentId == adjustmentId && x.BusinessId == businessId);
+            if (a == null) return ServiceResult<AjustePosteriorDto>.NotFound("Ajuste no encontrado.");
+            if (a.VoidedAt != null) return ServiceResult<AjustePosteriorDto>.Conflict("Ese ajuste ya estaba anulado.");
+            if (a.AppliedInClosureId != null) return ServiceResult<AjustePosteriorDto>.Conflict("Ese ajuste ya se liquidó en un cierre: ya no se anula.");
+            a.VoidedAt = DateTime.UtcNow;
+            a.VoidReason = motivo.Trim();
+            a.VoidedByUserId = byUserId;
+            _audit.Registrar(businessId, byUserId, AuditEntities.ClosureAdjustment, a.AdjustmentId, AuditActions.Void, a.Amount,
+                new { a.UserId, a.Type, a.Amount, a.Reason }, null, a.VoidReason);
+            await _context.SaveChangesAsync();
+            return ServiceResult<AjustePosteriorDto>.Ok((await AjustesDeAsync(businessId, a.OriginClosureId)).First(x => x.AdjustmentId == adjustmentId));
+        }
+
+        private async Task<List<AjustePosteriorDto>> AjustesDeAsync(Guid businessId, Guid closureId)
+        {
+            var filas = await _context.PayClosureAdjustments.AsNoTracking()
+                .Where(a => a.BusinessId == businessId && a.OriginClosureId == closureId).OrderBy(a => a.CreatedAt)
+                .Select(a => new
+                {
+                    a,
+                    Nombre = _context.Users.Where(u => u.UserId == a.UserId).Select(u => u.Name).FirstOrDefault(),
+                    Por = _context.Users.Where(u => u.UserId == a.CreatedByUserId).Select(u => u.Name).FirstOrDefault(),
+                    Aplicado = _context.PayClosures.Where(x => x.ClosureId == a.AppliedInClosureId).Select(x => (int?)x.Number).FirstOrDefault()
+                }).ToListAsync();
+            return filas.Select(x => new AjustePosteriorDto
+            {
+                AdjustmentId = x.a.AdjustmentId, UserId = x.a.UserId, WorkerName = x.Nombre, Type = x.a.Type, Amount = x.a.Amount, Reason = x.a.Reason,
+                CreatedByName = x.Por, CreatedAt = x.a.CreatedAt, AppliedIn = x.Aplicado == null ? null : $"CIE-{x.Aplicado:0000}",
+                VoidedAt = x.a.VoidedAt, VoidReason = x.a.VoidReason
+            }).ToList();
+        }
+
+        // ──────────────────────────────────────────── Cierre rectificativo (F5)
+
+        public async Task<ServiceResult<CierreVistaDto>> VistaPreviaReemplazoAsync(Guid businessId, Guid closureId, List<AjusteDto> ajustes)
+        {
+            var c = await _context.PayClosures.AsNoTracking().FirstOrDefaultAsync(x => x.ClosureId == closureId && x.BusinessId == businessId);
+            if (c == null) return ServiceResult<CierreVistaDto>.NotFound("Cierre no encontrado.");
+            if (c.VoidedAt != null || c.ReplacedByClosureId != null)
+                return ServiceResult<CierreVistaDto>.Conflict($"El cierre {c.Code} ya no está vigente.");
+            return await VistaPreviaInternaAsync(businessId, new CierrePedidoDto { From = c.From, To = c.To, Name = c.Name, Adjustments = ajustes }, c.ClosureId);
+        }
+
+        // El original no se anula ni cambia sus cifras: queda "Reemplazado por" el nuevo, que toma su periodo, sus anticipos,
+        // sus ajustes posteriores aplicados y sus pagos ya registrados (cada pago pasa a la liquidación nueva de la misma persona)
+        public async Task<ServiceResult<CierreDetalleDto>> ReemplazarAsync(Guid businessId, Guid closureId, Guid byUserId, ReemplazarCierreDto dto)
+        {
+            await using var tx = await _context.Database.BeginTransactionAsync();
+            await _context.Database.ExecuteSqlInterpolatedAsync($"SELECT BusinessId FROM Businesses WHERE BusinessId = {businessId} FOR UPDATE");
+
+            var original = await _context.PayClosures.Include(x => x.Workers)
+                .FirstOrDefaultAsync(x => x.ClosureId == closureId && x.BusinessId == businessId);
+            if (original == null) return ServiceResult<CierreDetalleDto>.NotFound("Cierre no encontrado.");
+            if (original.VoidedAt != null) return ServiceResult<CierreDetalleDto>.Conflict($"El cierre {original.Code} está anulado.");
+            if (original.ReplacedByClosureId != null) return ServiceResult<CierreDetalleDto>.Conflict($"El cierre {original.Code} ya fue reemplazado.");
+            if (!string.Equals((dto.Confirm ?? "").Trim(), original.Code, StringComparison.OrdinalIgnoreCase))
+                return ServiceResult<CierreDetalleDto>.BadRequest($"Para confirmar, escribe el número del cierre: {original.Code}.");
+
+            var pedido = new CierrePedidoDto { From = original.From, To = original.To, Name = original.Name, Note = dto.Note ?? dto.Reason, Adjustments = dto.Adjustments };
+            var error = await ValidarPedidoAsync(businessId, pedido, true);
+            if (error != null) return ServiceResult<CierreDetalleDto>.BadRequest(error);
+            var traslape = await TraslapeAsync(businessId, original.From, original.To, original.ClosureId);
+            if (traslape != null) return ServiceResult<CierreDetalleDto>.Conflict($"El periodo se cruza con el cierre {traslape.Code}.");
+
+            var antes = Foto(original);
+            var nuevo = await CrearInternoAsync(businessId, byUserId, pedido, original);
+
+            // Anticipos descontados en el original que quedaron fuera del nuevo (p. ej. la persona ya no sale): vuelven a pendientes
+            var tomados = nuevo.Workers.SelectMany(w => JsonSerializer.Deserialize<LiquidacionDto>(w.DetailJson, CalculoPago.Json)?.AdvancesList ?? new())
+                .Select(a => a.AdvanceId).ToList();
+            await _context.WorkerAdvances.Where(a => a.ClosureId == original.ClosureId && !tomados.Contains(a.AdvanceId))
+                .ExecuteUpdateAsync(s => s.SetProperty(a => a.ClosureId, (Guid?)null));
+
+            // Pagos ya registrados: pasan a la liquidación nueva de la misma persona
+            var liqOriginal = original.Workers.ToDictionary(w => w.ClosureWorkerId, w => w.UserId);
+            var pagos = await _context.WorkerPayouts.Where(p => liqOriginal.Keys.Contains(p.ClosureWorkerId) && p.VoidedAt == null).ToListAsync();
+            foreach (var p in pagos)
+            {
+                var destino = nuevo.Workers.FirstOrDefault(w => w.UserId == liqOriginal[p.ClosureWorkerId]);
+                if (destino == null)
+                    return ServiceResult<CierreDetalleDto>.Conflict("Una persona con pagos registrados ya no sale en el cierre corregido. Anula primero sus pagos.");
+                _audit.Registrar(businessId, byUserId, AuditEntities.Payout, p.PayoutId, AuditActions.Update, p.Amount,
+                    new { p.ClosureWorkerId }, new { destino.ClosureWorkerId }, $"Pasa de {original.Code} a {nuevo.Code} (cierre rectificativo)");
+                p.ClosureWorkerId = destino.ClosureWorkerId;
+            }
+
+            original.ReplacedByClosureId = nuevo.ClosureId;
+            original.ReplacedAt = DateTime.UtcNow;
+            original.ReplaceReason = dto.Reason.Trim();
+            original.ReplacedByUserId = byUserId;
+            _audit.Registrar(businessId, byUserId, AuditEntities.Closure, original.ClosureId, AuditActions.Replace, original.Payroll, antes,
+                new { ReplacedBy = nuevo.Code }, original.ReplaceReason);
+            _audit.Registrar(businessId, byUserId, AuditEntities.Closure, nuevo.ClosureId, AuditActions.Create, nuevo.Payroll, null, Foto(nuevo),
+                $"Rectifica {original.Code}: {original.ReplaceReason}");
             await _context.SaveChangesAsync();
             await tx.CommitAsync();
-            _logger.LogInformation("Cierre {Code} de la empresa {Business} ({From:d}–{To:d}) por {By}.", cierre.Code, businessId, from, to, byUserId);
-            return ServiceResult<CierreDetalleDto>.Ok((await DetalleAsync(businessId, cierre.ClosureId))!);
+            _logger.LogWarning("Cierre {Original} reemplazado por {Nuevo} en la empresa {Business} por {By}: {Motivo}", original.Code, nuevo.Code, businessId, byUserId, original.ReplaceReason);
+            return ServiceResult<CierreDetalleDto>.Ok((await DetalleAsync(businessId, nuevo.ClosureId))!);
         }
 
         private record Resumen(TotalesCierreDto Totals, DesgloseCierreDto Breakdown);
+
+        // Lo pagado (vigente) de cada liquidación
+        private async Task<Dictionary<Guid, decimal>> PagadoAsync(IEnumerable<Guid> closureWorkerIds)
+        {
+            var ids = closureWorkerIds.ToList();
+            return await _context.WorkerPayouts.Where(p => ids.Contains(p.ClosureWorkerId) && p.VoidedAt == null)
+                .GroupBy(p => p.ClosureWorkerId).Select(g => new { g.Key, Total = g.Sum(x => x.Amount) })
+                .ToDictionaryAsync(x => x.Key, x => x.Total);
+        }
+
+        private async Task<List<PagoNominaDto>> PagosDeAsync(Guid businessId, IEnumerable<Guid> closureWorkerIds)
+        {
+            var ids = closureWorkerIds.ToList();
+            return await _context.WorkerPayouts.AsNoTracking().Where(p => p.BusinessId == businessId && ids.Contains(p.ClosureWorkerId))
+                .OrderBy(p => p.PaidOn).ThenBy(p => p.CreatedAt)
+                .Select(p => new PagoNominaDto
+                {
+                    PayoutId = p.PayoutId, ClosureWorkerId = p.ClosureWorkerId, Amount = p.Amount, Method = p.Method, Reference = p.Reference,
+                    PaidOn = p.PaidOn, Note = p.Note, IsRetroactive = p.IsRetroactive, CreatedAt = p.CreatedAt, VoidedAt = p.VoidedAt, VoidReason = p.VoidReason,
+                    RecordedByName = _context.Users.Where(u => u.UserId == p.RecordedByUserId).Select(u => u.Name).FirstOrDefault(),
+                    CashSession = _context.CashSessions.Where(s => s.CashSessionId == p.CashSessionId).Select(s => "CAJ-" + s.Number.ToString().PadLeft(4, '0')).FirstOrDefault()
+                }).ToListAsync();
+        }
 
         private static LiquidacionDto SinLineas(LiquidacionDto e)
         {
@@ -495,10 +795,23 @@ namespace AgendaApp.Services.Contabilidad
                     c,
                     Workers = c.Workers.Count,
                     Creador = _context.Users.Where(u => u.UserId == c.CreatedByUserId).Select(u => u.Name).FirstOrDefault(),
-                    Anulo = _context.Users.Where(u => u.UserId == c.VoidedByUserId).Select(u => u.Name).FirstOrDefault()
+                    Anulo = _context.Users.Where(u => u.UserId == c.VoidedByUserId).Select(u => u.Name).FirstOrDefault(),
+                    Liqs = c.Workers.Select(w => new { w.ClosureWorkerId, w.Total }).ToList(),
+                    Reemplaza = _context.PayClosures.Where(x => x.ClosureId == c.ReplacesClosureId).Select(x => (int?)x.Number).FirstOrDefault(),
+                    Reemplazo = _context.PayClosures.Where(x => x.ClosureId == c.ReplacedByClosureId).Select(x => (int?)x.Number).FirstOrDefault()
                 })
                 .ToListAsync();
-            return lista.Select(x => Resumir(x.c, x.Workers, x.Creador, x.Anulo)).ToList();
+            var pagado = await PagadoAsync(lista.SelectMany(x => x.Liqs.Select(l => l.ClosureWorkerId)));
+            return lista.Select(x =>
+            {
+                var r = Resumir(x.c, x.Workers, x.Creador, x.Anulo);
+                r.ReplacesCode = x.Reemplaza == null ? null : $"CIE-{x.Reemplaza:0000}";
+                r.ReplacedByCode = x.Reemplazo == null ? null : $"CIE-{x.Reemplazo:0000}";
+                r.PayrollPaid = x.Liqs.Sum(l => pagado.GetValueOrDefault(l.ClosureWorkerId));
+                r.PayrollPending = x.c.VoidedAt != null || x.c.ReplacedByClosureId != null ? 0
+                    : x.Liqs.Sum(l => Math.Max(0, l.Total - pagado.GetValueOrDefault(l.ClosureWorkerId)));
+                return r;
+            }).ToList();
         }
 
         private static CierreResumenDto Resumir(PayClosure c, int workers, string? creador, string? anulo) => new()
@@ -517,7 +830,12 @@ namespace AgendaApp.Services.Contabilidad
             CreatedAt = c.CreatedAt,
             VoidedAt = c.VoidedAt,
             VoidReason = c.VoidReason,
-            VoidedByName = anulo
+            VoidedByName = anulo,
+            IsHistorical = c.IsHistorical,
+            ReplacesClosureId = c.ReplacesClosureId,
+            ReplacedByClosureId = c.ReplacedByClosureId,
+            ReplacedAt = c.ReplacedAt,
+            ReplaceReason = c.ReplaceReason
         };
 
         public async Task<EmpresaDocDto> EmpresaDocAsync(Guid businessId) =>
@@ -552,8 +870,33 @@ namespace AgendaApp.Services.Contabilidad
                 Breakdown = resumen?.Breakdown ?? new DesgloseCierreDto(),
                 WorkerList = c.Workers.OrderBy(w => w.Seq).Select(w => Liquidacion(c, w, fotos.GetValueOrDefault(w.UserId))).ToList()
             };
+            var pagos = await PagosDeAsync(businessId, c.Workers.Select(w => w.ClosureWorkerId));
+            foreach (var l in detalle.WorkerList) ConPagos(l, pagos, c.VoidedAt != null || c.ReplacedByClosureId != null);
+            r.PayrollPaid = detalle.WorkerList.Sum(l => l.Paid);
+            r.PayrollPending = detalle.WorkerList.Sum(l => l.Pending);
+            var codigos = await _context.PayClosures.AsNoTracking()
+                .Where(x => x.ClosureId == c.ReplacesClosureId || x.ClosureId == c.ReplacedByClosureId)
+                .ToDictionaryAsync(x => x.ClosureId, x => x.Code);
+            r.ReplacesCode = c.ReplacesClosureId is Guid ra ? codigos.GetValueOrDefault(ra) : null;
+            r.ReplacedByCode = c.ReplacedByClosureId is Guid rb ? codigos.GetValueOrDefault(rb) : null;
+            detalle.LaterAdjustments = await AjustesDeAsync(businessId, c.ClosureId);
             foreach (var p in typeof(CierreResumenDto).GetProperties()) p.SetValue(detalle, p.GetValue(r));
             return detalle;
+        }
+
+        private static void ConPagos(LiquidacionDto l, List<PagoNominaDto> pagos, bool anulado)
+        {
+            l.Payouts = pagos.Where(p => p.ClosureWorkerId == l.ClosureWorkerId).ToList();
+            foreach (var p in l.Payouts) p.PayslipCode = l.Code;
+            l.Paid = l.Payouts.Where(p => p.VoidedAt == null).Sum(p => p.Amount);
+            l.Pending = anulado ? 0 : Math.Max(0, l.Total - l.Paid);
+            l.PayStatus = PayStatuses.De(l.Total, l.Paid);
+        }
+
+        private static LiquidacionDto ConPagosDe(LiquidacionDto l, List<PagoNominaDto> pagos, bool anulado)
+        {
+            ConPagos(l, pagos, anulado);
+            return l;
         }
 
         private static LiquidacionDto Liquidacion(PayClosure c, PayClosureWorker w, string? foto)
@@ -574,18 +917,39 @@ namespace AgendaApp.Services.Contabilidad
 
         public async Task<ServiceResult<CierreDetalleDto>> AnularAsync(Guid businessId, Guid closureId, Guid byUserId, AnularCierreDto dto)
         {
+            // Todo o nada: anular, liberar los anticipos, la bitácora y los avisos van en una sola transacción,
+            // con el mismo candado por empresa que crear un cierre
+            await using var tx = await _context.Database.BeginTransactionAsync();
+            await _context.Database.ExecuteSqlInterpolatedAsync($"SELECT BusinessId FROM Businesses WHERE BusinessId = {businessId} FOR UPDATE");
+
             var c = await _context.PayClosures.Include(x => x.Workers)
                 .FirstOrDefaultAsync(x => x.ClosureId == closureId && x.BusinessId == businessId);
             if (c == null) return ServiceResult<CierreDetalleDto>.NotFound("Cierre no encontrado.");
             if (c.VoidedAt != null) return ServiceResult<CierreDetalleDto>.Conflict("Ese cierre ya estaba anulado.");
+            if (c.ReplacedByClosureId != null)
+                return ServiceResult<CierreDetalleDto>.Conflict("Este cierre ya fue reemplazado por un rectificativo: si hace falta, anula ese.");
             if (!string.Equals((dto.Confirm ?? "").Trim(), c.Code, StringComparison.OrdinalIgnoreCase))
                 return ServiceResult<CierreDetalleDto>.BadRequest($"Para confirmar, escribe el número del cierre: {c.Code}.");
+            if (await _context.PayClosureAdjustments.AnyAsync(a => a.OriginClosureId == closureId && a.VoidedAt == null && a.AppliedInClosureId != null))
+                return ServiceResult<CierreDetalleDto>.Conflict("Este cierre tiene ajustes posteriores que ya se liquidaron en otro cierre: anula primero ese cierre.");
+            var liqIds = c.Workers.Select(w => w.ClosureWorkerId).ToList();
+            var pagosVigentes = await _context.WorkerPayouts.CountAsync(p => liqIds.Contains(p.ClosureWorkerId) && p.VoidedAt == null);
+            if (pagosVigentes > 0)
+                return ServiceResult<CierreDetalleDto>.Conflict($"El cierre {c.Code} tiene {pagosVigentes} pago(s) registrado(s) al equipo. Anúlalos primero (o corrige con un ajuste).");
 
             c.VoidedAt = DateTime.UtcNow;
             c.VoidReason = dto.Reason.Trim();
             c.VoidedByUserId = byUserId;
             await _context.WorkerAdvances.Where(a => a.ClosureId == closureId)
                 .ExecuteUpdateAsync(s => s.SetProperty(a => a.ClosureId, (Guid?)null));
+            // Ajustes posteriores: los que se liquidaron aquí vuelven a pendientes; los que nacieron aquí (sin liquidar) se anulan
+            await _context.PayClosureAdjustments.Where(a => a.AppliedInClosureId == closureId)
+                .ExecuteUpdateAsync(s => s.SetProperty(a => a.AppliedInClosureId, (Guid?)null));
+            var motivoAjustes = $"Se anuló el cierre {c.Code}";
+            await _context.PayClosureAdjustments.Where(a => a.OriginClosureId == closureId && a.VoidedAt == null)
+                .ExecuteUpdateAsync(s => s.SetProperty(a => a.VoidedAt, DateTime.UtcNow).SetProperty(a => a.VoidReason, motivoAjustes)
+                    .SetProperty(a => a.VoidedByUserId, byUserId));
+            _audit.Registrar(businessId, byUserId, AuditEntities.Closure, c.ClosureId, AuditActions.Void, c.Payroll, Foto(c), null, c.VoidReason);
 
             foreach (var w in c.Workers)
                 await _notify.NotifyAsync(businessId, new[] { w.UserId }, NotificationTypes.PayslipVoided,
@@ -593,16 +957,31 @@ namespace AgendaApp.Services.Contabilidad
                     $"mis-pagos?id={w.ClosureWorkerId}", null, byUserId);
 
             await _context.SaveChangesAsync();
+            await tx.CommitAsync();
             _logger.LogWarning("Cierre {Code} de la empresa {Business} anulado por {By}: {Motivo}", c.Code, businessId, byUserId, c.VoidReason);
             return ServiceResult<CierreDetalleDto>.Ok((await DetalleAsync(businessId, closureId))!);
         }
 
         // ──────────────────────────────────────────── Mis pagos
 
-        public async Task<List<ComprobanteResumenDto>> ComprobantesAsync(Guid businessId, Guid userId) =>
+        public async Task<List<ComprobanteResumenDto>> ComprobantesAsync(Guid businessId, Guid userId)
+        {
+            var lista = await ComprobantesBaseAsync(businessId, userId);
+            var pagado = await PagadoAsync(lista.Select(x => x.ClosureWorkerId));
+            foreach (var x in lista)
+            {
+                x.Paid = pagado.GetValueOrDefault(x.ClosureWorkerId);
+                x.Pending = x.VoidedAt != null || x.ReplacedBy != null ? 0 : Math.Max(0, x.Total - x.Paid);
+                x.PayStatus = PayStatuses.De(x.Total, x.Paid);
+            }
+            return lista;
+        }
+
+        private async Task<List<ComprobanteResumenDto>> ComprobantesBaseAsync(Guid businessId, Guid userId) =>
             (await _context.PayClosureWorkers.AsNoTracking()
                 .Where(w => w.BusinessId == businessId && w.UserId == userId)
-                .Select(w => new { w, w.Closure })
+                .Select(w => new { w, w.Closure,
+                    Reemplazo = _context.PayClosures.Where(x => x.ClosureId == w.Closure.ReplacedByClosureId).Select(x => (int?)x.Number).FirstOrDefault() })
                 .ToListAsync())
             .OrderByDescending(x => x.Closure.From)
             .Select(x => new ComprobanteResumenDto
@@ -618,7 +997,8 @@ namespace AgendaApp.Services.Contabilidad
                 Production = x.w.Production,
                 Total = x.w.Total,
                 CreatedAt = x.Closure.CreatedAt,
-                VoidedAt = x.Closure.VoidedAt
+                VoidedAt = x.Closure.VoidedAt,
+                ReplacedBy = x.Reemplazo == null ? null : $"CIE-{x.Reemplazo:0000}"
             }).ToList();
 
         public async Task<ComprobanteDto?> ComprobanteAsync(Guid businessId, Guid closureWorkerId, Guid? soloDeUsuario)
@@ -637,7 +1017,8 @@ namespace AgendaApp.Services.Contabilidad
                 Closure = Resumir(c, 0,
                     c.CreatedByUserId is Guid cb ? nombres.GetValueOrDefault(cb)?.Name : null,
                     c.VoidedByUserId is Guid vb ? nombres.GetValueOrDefault(vb)?.Name : null),
-                Payslip = Liquidacion(c, w, nombres.GetValueOrDefault(w.UserId)?.PhotoUrl)
+                Payslip = ConPagosDe(Liquidacion(c, w, nombres.GetValueOrDefault(w.UserId)?.PhotoUrl), await PagosDeAsync(businessId, new[] { w.ClosureWorkerId }),
+                    c.VoidedAt != null || c.ReplacedByClosureId != null)
             };
         }
     }

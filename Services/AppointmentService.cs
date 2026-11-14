@@ -90,6 +90,10 @@ namespace AgendaApp.Services
             if (business.EstaPausada(DateTime.UtcNow))
                 return ServiceResult<AppointmentDto>.BadRequest("El servicio de la empresa está en pausa: por ahora no se pueden agendar turnos nuevos. Los turnos que ya tienes siguen igual.");
 
+            // Un periodo cerrado no recibe turnos nuevos (luego no podrían finalizarse ni cobrarse)
+            var bloqueoReserva = await _periodos.BloqueoAsync(businessId, dto.Start, "Esa fecha");
+            if (bloqueoReserva != null) return ServiceResult<AppointmentDto>.Conflict(bloqueoReserva);
+
             var service = await _context.Services.AsNoTracking()
                 .FirstOrDefaultAsync(s => s.ServiceId == dto.ServiceId && s.BusinessId == businessId);
             if (service == null) return ServiceResult<AppointmentDto>.NotFound("El servicio no existe en esta empresa.");
@@ -454,6 +458,22 @@ namespace AgendaApp.Services
             a.Price = conValle ? vista.ValleyPrice : service.Price;
             a.UpdatedAt = DateTime.UtcNow;
 
+            // Lo ya cobrado no puede quedar por encima del nuevo total (servicio + adicionales)
+            var cobrado = await _context.AppointmentPayments.Where(p => p.AppointmentId == id && p.VoidedAt == null)
+                .SumAsync(p => (decimal?)p.Amount) ?? 0;
+            if (cobrado > 0)
+            {
+                var adicionales = await _context.AppointmentExtras.Where(x => x.AppointmentId == id && x.VoidedAt == null)
+                    .SumAsync(x => (decimal?)(x.UnitPrice * x.Quantity)) ?? 0;
+                var nuevoTotal = (a.Price ?? 0) + adicionales;
+                if (cobrado > nuevoTotal)
+                {
+                    await tx.RollbackAsync();
+                    return ServiceResult<AppointmentDto>.Conflict(
+                        $"Ya se cobraron {cobrado.ToString("C0", EsCo)} y con el nuevo servicio el total sería {nuevoTotal.ToString("C0", EsCo)}. Anula primero el cobro que sobra.");
+                }
+            }
+
             var solape = vista.Conflicts.Count == 0 ? ""
                 : dto.Overlap == "Shift" ? $" · Se corrieron {corridos.Count} turno(s)"
                 : $" · Quedó solapado con {vista.Conflicts.Count} turno(s)";
@@ -587,6 +607,8 @@ namespace AgendaApp.Services
 
             if (appointment.Status != AppointmentStatus.PendingOutOfHours)
                 return ServiceResult<AppointmentDto>.BadRequest("La cita no está pendiente de aprobación por horario.");
+            var bloqueoAprobar = await _periodos.BloqueoAsync(appointment.BusinessId, appointment.DateTimeStart);
+            if (bloqueoAprobar != null) return ServiceResult<AppointmentDto>.Conflict(bloqueoAprobar);
 
             appointment.Status = AppointmentStatus.Confirmed;
             AddHistory(id, "Status", AppointmentStatus.PendingOutOfHours, AppointmentStatus.Confirmed, callerId, "Aprobado fuera de horario.");

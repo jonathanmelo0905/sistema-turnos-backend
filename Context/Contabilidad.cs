@@ -25,6 +25,8 @@ namespace AgendaApp.Context
 
         public Guid? RecordedByUserId { get; set; }
         public DateTime CreatedAt { get; set; } = DateTime.UtcNow;
+        // Sesión de caja en la que entró (F3); null = antes de las sesiones o sin caja abierta
+        public Guid? CashSessionId { get; set; }
 
         public DateTime? VoidedAt { get; set; }
         [MaxLength(300)] public string? VoidReason { get; set; }
@@ -59,6 +61,9 @@ namespace AgendaApp.Context
         public Guid? RecordedByUserId { get; set; }
         public DateTime CreatedAt { get; set; } = DateTime.UtcNow;
         public DateTime? UpdatedAt { get; set; }
+        public Guid? UpdatedByUserId { get; set; }
+        // Sesión de caja de la que salió (solo efectivo del día, F3)
+        public Guid? CashSessionId { get; set; }
 
         public DateTime? VoidedAt { get; set; }
         [MaxLength(300)] public string? VoidReason { get; set; }
@@ -103,11 +108,58 @@ namespace AgendaApp.Context
         [MaxLength(30)] public string? DocumentNumber { get; set; }
         [MaxLength(120)] public string? PaymentAccount { get; set; }
 
+        // Fecha de ingreso y de retiro (opcionales): la base y los topes se prorratean solo por los días trabajados
+        public DateTime? StartDate { get; set; }
+        public DateTime? EndDate { get; set; }
+
         public DateTime UpdatedAt { get; set; } = DateTime.UtcNow;
         public Guid? UpdatedByUserId { get; set; }
 
         [ForeignKey("UserId")] public User User { get; set; } = null!;
         public ICollection<WorkerServiceRate> ServiceRates { get; set; } = new List<WorkerServiceRate>();
+    }
+
+    // Versión del esquema de pago (docs/FINANZAS.md, F2): cada cambio guarda una copia con la fecha desde la que aplica.
+    // Un periodo se liquida partido por fecha: lo atendido antes se paga con la versión anterior. Nunca se edita ni se
+    // borra. Un perfil sin versiones (anterior a la F2) vale "desde siempre" con sus valores actuales (versión implícita);
+    // al guardar el primer cambio esa versión inicial queda escrita (IsInitial).
+    public class WorkerPayProfileVersion
+    {
+        [Key] public Guid VersionId { get; set; }
+        [Required] public Guid BusinessId { get; set; }
+        [Required] public Guid UserId { get; set; }
+        public DateTime ValidFrom { get; set; }
+        [Column(TypeName = "longtext")] public string SnapshotJson { get; set; } = "{}";
+        public bool IsInitial { get; set; }
+        public Guid? CreatedByUserId { get; set; }
+        public DateTime CreatedAt { get; set; } = DateTime.UtcNow;
+    }
+
+    // Lo que se guarda en cada versión (solo lo que define cuánto se paga)
+    public class EsquemaVersionado
+    {
+        public decimal BaseMonthly { get; set; }
+        public string Scheme { get; set; } = PaySchemes.None;
+        public decimal CommissionPct { get; set; }
+        public decimal FixedPerService { get; set; }
+        public decimal Threshold { get; set; }
+        public decimal OverThresholdPct { get; set; }
+        public string? TiersJson { get; set; }
+        public List<TarifaVersionada> ServiceRates { get; set; } = new();
+
+        public static EsquemaVersionado De(WorkerPayProfile p) => new()
+        {
+            BaseMonthly = p.BaseMonthly, Scheme = p.Scheme, CommissionPct = p.CommissionPct, FixedPerService = p.FixedPerService,
+            Threshold = p.Threshold, OverThresholdPct = p.OverThresholdPct, TiersJson = p.TiersJson,
+            ServiceRates = p.ServiceRates.OrderBy(r => r.ServiceId).Select(r => new TarifaVersionada { ServiceId = r.ServiceId, Pct = r.Pct, Fixed = r.Fixed }).ToList()
+        };
+    }
+
+    public class TarifaVersionada
+    {
+        public Guid ServiceId { get; set; }
+        public decimal? Pct { get; set; }
+        public decimal? Fixed { get; set; }
     }
 
     // Excepción por servicio: un % o un valor fijo distinto al general (esquemas Commission y FixedPerService)
@@ -135,6 +187,9 @@ namespace AgendaApp.Context
         public DateTime CreatedAt { get; set; } = DateTime.UtcNow;
         public DateTime? VoidedAt { get; set; }
         [MaxLength(300)] public string? VoidReason { get; set; }
+        public Guid? VoidedByUserId { get; set; }
+        // Sesión de caja de la que salió (solo efectivo del día, F3)
+        public Guid? CashSessionId { get; set; }
         // Cierre en el que se descontó (se limpia si ese cierre se anula)
         public Guid? ClosureId { get; set; }
     }
@@ -168,9 +223,38 @@ namespace AgendaApp.Context
         [MaxLength(500)] public string? VoidReason { get; set; }
         public Guid? VoidedByUserId { get; set; }
 
+        // F5: cierre reconstruido (periodo anterior a que la empresa registrara cobros o gastos)
+        public bool IsHistorical { get; set; }
+        // F5: cierre rectificativo. El original no se anula ni cambia sus cifras: queda "Reemplazado por" el nuevo,
+        // que toma su periodo (CierreEnAsync ignora los reemplazados)
+        public Guid? ReplacesClosureId { get; set; }
+        public Guid? ReplacedByClosureId { get; set; }
+        public DateTime? ReplacedAt { get; set; }
+        [MaxLength(500)] public string? ReplaceReason { get; set; }
+        public Guid? ReplacedByUserId { get; set; }
+
         public ICollection<PayClosureWorker> Workers { get; set; } = new List<PayClosureWorker>();
 
         [NotMapped] public string Code => $"CIE-{Number:0000}";
+    }
+
+    // Ajuste posterior (F5): corrección pequeña de un cierre ya hecho (bono o descuento con motivo). El cierre de origen
+    // no cambia: el ajuste se liquida en el siguiente cierre de esa persona (AppliedInClosureId), como los anticipos.
+    public class PayClosureAdjustment
+    {
+        [Key] public Guid AdjustmentId { get; set; }
+        [Required] public Guid BusinessId { get; set; }
+        [Required] public Guid OriginClosureId { get; set; }
+        [Required] public Guid UserId { get; set; }
+        [MaxLength(10)] public string Type { get; set; } = "Bono";       // Bono | Descuento
+        [Column(TypeName = "decimal(12,2)")] public decimal Amount { get; set; }
+        [Required, MaxLength(300)] public string Reason { get; set; } = null!;
+        public Guid? CreatedByUserId { get; set; }
+        public DateTime CreatedAt { get; set; } = DateTime.UtcNow;
+        public Guid? AppliedInClosureId { get; set; }
+        public DateTime? VoidedAt { get; set; }
+        [MaxLength(300)] public string? VoidReason { get; set; }
+        public Guid? VoidedByUserId { get; set; }
     }
 
     // Liquidación de una persona dentro de un cierre (comprobante CIE-0001-01)
@@ -217,6 +301,40 @@ namespace AgendaApp.Context
         [Column(TypeName = "decimal(12,2)")] public decimal Tip { get; set; }
 
         [ForeignKey("ClosureWorkerId")] public PayClosureWorker Worker { get; set; } = null!;
+    }
+
+    // Pago real de una liquidación (docs/FINANZAS.md, F4): una liquidación puede pagarse en partes.
+    // Pendiente = total − pagos vigentes. El efectivo de hoy sale de la caja abierta. Se anula con motivo, no se borra.
+    public class WorkerPayout
+    {
+        [Key] public Guid PayoutId { get; set; }
+        [Required] public Guid BusinessId { get; set; }
+        [Required] public Guid UserId { get; set; }
+        [Required] public Guid ClosureWorkerId { get; set; }
+        [Column(TypeName = "decimal(12,2)")] public decimal Amount { get; set; }
+        [MaxLength(20)] public string Method { get; set; } = "Transferencia";
+        [MaxLength(80)] public string? Reference { get; set; }
+        public DateTime PaidOn { get; set; }
+        [MaxLength(300)] public string? Note { get; set; }
+        // "Marcar pagadas": liquidaciones que se pagaron por fuera antes de registrar pagos
+        public bool IsRetroactive { get; set; }
+        public Guid? CashSessionId { get; set; }
+        public Guid? RecordedByUserId { get; set; }
+        public DateTime CreatedAt { get; set; } = DateTime.UtcNow;
+        public DateTime? VoidedAt { get; set; }
+        [MaxLength(300)] public string? VoidReason { get; set; }
+        public Guid? VoidedByUserId { get; set; }
+    }
+
+    public static class PayStatuses
+    {
+        public const string Pending = "Pending";   // nada pagado
+        public const string Partial = "Partial";
+        public const string Paid = "Paid";
+        public const string None = "None";         // total 0 o negativo (anticipos mayores): nada por pagar
+
+        public static string De(decimal total, decimal pagado) =>
+            total <= 0 ? None : pagado >= total ? Paid : pagado > 0 ? Partial : Pending;
     }
 
     public static class PaySchemes

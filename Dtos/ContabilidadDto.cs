@@ -15,6 +15,7 @@ namespace AgendaApp.Dtos
         [MaxLength(40, ErrorMessage = "El NIT admite hasta 40 caracteres.")]
         public string? TaxId { get; set; }
         public bool TipsPaidInClosure { get; set; } = true;
+        public bool RequireOpenCash { get; set; }
     }
 
     public class EmpresaDocDto
@@ -77,6 +78,10 @@ namespace AgendaApp.Dtos
         public string? ClosedIn { get; set; }
         public bool CanCharge { get; set; }
         public bool CanVoid { get; set; }
+        // F3: la empresa exige caja abierta para cobrar y si hay una abierta ahora (código y responsable)
+        public bool RequireOpenCash { get; set; }
+        public string? CashSession { get; set; }
+        public string? CashResponsible { get; set; }
         public List<CobroDto> Payments { get; set; } = new();
     }
 
@@ -213,6 +218,23 @@ namespace AgendaApp.Dtos
         [MaxLength(120)] public string? PaymentAccount { get; set; }
         public DateTime? UpdatedAt { get; set; }
         public string? Summary { get; set; }
+        // Desde cuándo aplica este esquema (al guardar; null = desde el inicio del periodo sin cerrar)
+        public DateTime? ValidFrom { get; set; }
+        // Ingreso y retiro (opcionales): la base se paga solo por esos días
+        public DateTime? StartDate { get; set; }
+        public DateTime? EndDate { get; set; }
+    }
+
+    // Historial de versiones del esquema de una persona (docs/FINANZAS.md, F2)
+    public class VersionEsquemaDto
+    {
+        public DateTime ValidFrom { get; set; }
+        public string Summary { get; set; } = "";
+        public bool IsInitial { get; set; }
+        public bool Implicit { get; set; }
+        public bool Current { get; set; }
+        public DateTime? CreatedAt { get; set; }
+        public string? CreatedByName { get; set; }
     }
 
     public class ServicioTarifaOpcionDto
@@ -230,6 +252,10 @@ namespace AgendaApp.Dtos
         public bool Configured { get; set; }
         public EsquemaPagoDto Profile { get; set; } = new();
         public List<ServicioTarifaOpcionDto> Services { get; set; } = new();
+        public List<VersionEsquemaDto> Versions { get; set; } = new();
+        // Primer día sin cerrar: un cambio de esquema aplica desde aquí o después (lo anterior ya está en un cierre)
+        public DateTime OpenFrom { get; set; }
+        public string? LastClosure { get; set; }
     }
 
     public class TrabajadorPagoDto
@@ -345,6 +371,11 @@ namespace AgendaApp.Dtos
         public List<AjusteDto> Adjustments { get; set; } = new();
         public List<AnticipoDto> AdvancesList { get; set; } = new();
         public List<LineaLiquidacionDto> Lines { get; set; } = new();
+        // Pagos de la liquidación (F4; solo en un cierre ya generado)
+        public decimal Paid { get; set; }
+        public decimal Pending { get; set; }
+        public string? PayStatus { get; set; }
+        public List<PagoNominaDto> Payouts { get; set; } = new();
     }
 
     public class CierrePedidoDto
@@ -400,6 +431,45 @@ namespace AgendaApp.Dtos
         public DesgloseCierreDto Breakdown { get; set; } = new();
         public List<LiquidacionDto> Workers { get; set; } = new();
         public string NextCode { get; set; } = "";
+        // F5: periodo anterior a que la empresa registrara cobros o gastos (queda "Reconstruido")
+        public bool Historical { get; set; }
+        // Primer día que se puede cerrar (el primer turno de la empresa)
+        public DateTime? MinDate { get; set; }
+        // Ajustes posteriores de cierres anteriores que entran en este
+        public int LaterAdjustments { get; set; }
+    }
+
+    public class AjustePosteriorCrearDto
+    {
+        [Required] public Guid UserId { get; set; }
+        [Required] public string Type { get; set; } = "Bono";
+        [Range(1, 1_000_000_000, ErrorMessage = "El monto debe ser mayor a cero.")] public decimal Amount { get; set; }
+        [Required(ErrorMessage = "Escribe el motivo."), StringLength(300, MinimumLength = 5, ErrorMessage = "Explica el motivo (5 a 300 caracteres).")]
+        public string Reason { get; set; } = null!;
+    }
+
+    public class AjustePosteriorDto
+    {
+        public Guid AdjustmentId { get; set; }
+        public Guid UserId { get; set; }
+        public string? WorkerName { get; set; }
+        public string Type { get; set; } = "";
+        public decimal Amount { get; set; }
+        public string Reason { get; set; } = "";
+        public string? CreatedByName { get; set; }
+        public DateTime CreatedAt { get; set; }
+        public string? AppliedIn { get; set; }
+        public DateTime? VoidedAt { get; set; }
+        public string? VoidReason { get; set; }
+    }
+
+    public class ReemplazarCierreDto
+    {
+        [Required(ErrorMessage = "Escribe el motivo."), StringLength(500, MinimumLength = 10, ErrorMessage = "Explica el motivo (entre 10 y 500 caracteres).")]
+        public string Reason { get; set; } = null!;
+        [Required(ErrorMessage = "Escribe el número del cierre para confirmar.")] public string Confirm { get; set; } = null!;
+        [MaxLength(500)] public string? Note { get; set; }
+        public List<AjusteDto> Adjustments { get; set; } = new();
     }
 
     public class CierreResumenDto
@@ -419,6 +489,17 @@ namespace AgendaApp.Dtos
         public DateTime? VoidedAt { get; set; }
         public string? VoidReason { get; set; }
         public string? VoidedByName { get; set; }
+        // F4: lo pagado y lo pendiente de las liquidaciones del cierre
+        public decimal PayrollPaid { get; set; }
+        public decimal PayrollPending { get; set; }
+        // F5
+        public bool IsHistorical { get; set; }
+        public string? ReplacesCode { get; set; }
+        public Guid? ReplacesClosureId { get; set; }
+        public string? ReplacedByCode { get; set; }
+        public Guid? ReplacedByClosureId { get; set; }
+        public DateTime? ReplacedAt { get; set; }
+        public string? ReplaceReason { get; set; }
     }
 
     public class CierreDetalleDto : CierreResumenDto
@@ -428,6 +509,8 @@ namespace AgendaApp.Dtos
         public TotalesCierreDto Totals { get; set; } = new();
         public DesgloseCierreDto Breakdown { get; set; } = new();
         public List<LiquidacionDto> WorkerList { get; set; } = new();
+        // F5: ajustes posteriores hechos sobre este cierre (se liquidan en el siguiente)
+        public List<AjustePosteriorDto> LaterAdjustments { get; set; } = new();
     }
 
     public class AnularCierreDto
@@ -452,6 +535,10 @@ namespace AgendaApp.Dtos
         public decimal Total { get; set; }
         public DateTime CreatedAt { get; set; }
         public DateTime? VoidedAt { get; set; }
+        public decimal Paid { get; set; }
+        public decimal Pending { get; set; }
+        public string? PayStatus { get; set; }
+        public string? ReplacedBy { get; set; }
     }
 
     public class ComprobanteDto

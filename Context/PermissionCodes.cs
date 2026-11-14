@@ -23,6 +23,9 @@ namespace AgendaApp.Context
         // Contabilidad: gastos, caja, pagos al equipo y cierres (accounting.view solo deja ver)
         public const string AccountingManage = "accounting.manage";
 
+        // Caja (F3): abrir, relevar, cerrar y registrar movimientos de efectivo, sin el resto de la contabilidad
+        public const string CashOperate = "cash.operate";
+
         public static readonly IReadOnlyDictionary<string, string> Catalog = new Dictionary<string, string>
         {
             [BusinessEdit] = "Editar datos de la empresa",
@@ -40,7 +43,8 @@ namespace AgendaApp.Context
             [AppointmentsTransfer] = "Ceder sus turnos a un compañero",
             [AppointmentsChangeService] = "Cambiar el servicio de sus turnos",
             [AppointmentsBook] = "Agendar turnos en su agenda desde el panel",
-            [AccountingManage] = "Gestionar contabilidad (gastos, caja, pagos al equipo y cierres)"
+            [AccountingManage] = "Gestionar contabilidad (gastos, caja, pagos al equipo y cierres)",
+            [CashOperate] = "Operar la caja (abrir, relevar, cerrar y movimientos de efectivo)"
         };
     }
 }

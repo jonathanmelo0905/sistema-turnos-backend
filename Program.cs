@@ -97,6 +97,9 @@ builder.Services.AddScoped<ITimeOffService, TimeOffService>();
 builder.Services.AddScoped<IPublicService, PublicService>();
 builder.Services.AddScoped<INotificationService, NotificationService>();
 builder.Services.AddScoped<IStatsService, StatsService>();
+builder.Services.AddScoped<AgendaApp.Services.Auditoria.IAuditoria, AgendaApp.Services.Auditoria.Auditoria>();
+builder.Services.AddScoped<AgendaApp.Services.Contabilidad.INominaService, AgendaApp.Services.Contabilidad.NominaService>();
+builder.Services.AddScoped<AgendaApp.Services.Contabilidad.ICajaService, AgendaApp.Services.Contabilidad.CajaService>();
 builder.Services.AddScoped<AgendaApp.Services.Contabilidad.IPeriodosCerrados, AgendaApp.Services.Contabilidad.PeriodosCerrados>();
 builder.Services.AddScoped<AgendaApp.Services.Contabilidad.ICierresService, AgendaApp.Services.Contabilidad.CierresService>();
 builder.Services.AddScoped<AgendaApp.Services.Contabilidad.IContabilidadService, AgendaApp.Services.Contabilidad.ContabilidadService>();
@@ -197,7 +200,8 @@ if (string.IsNullOrWhiteSpace(app.Configuration["Turnstile:SecretKey"]))
 
 // Producción (Railway): con Db:MigrarAlIniciar=true aplica las migraciones pendientes al arrancar,
 // antes que cualquier otra cosa que lea la base
-if (app.Configuration.GetValue<bool>("Db:MigrarAlIniciar") && !args.Contains("crear-operador") && !args.Contains("probar-correo"))
+if (app.Configuration.GetValue<bool>("Db:MigrarAlIniciar") && !args.Contains("crear-operador") && !args.Contains("probar-correo")
+    && !args.Contains("revisar-contabilidad"))
 {
     using var scope = app.Services.CreateScope();
     var db = scope.ServiceProvider.GetRequiredService<AgendaProDbContext>();
@@ -207,6 +211,20 @@ if (app.Configuration.GetValue<bool>("Db:MigrarAlIniciar") && !args.Contains("cr
         app.Logger.LogInformation("Aplicando {N} migración(es): {Lista}", pendientes.Count, string.Join(", ", pendientes));
         db.Database.Migrate();
     }
+}
+
+// "dotnet AgendaApp.dll revisar-contabilidad [--salida <archivo>]": solo lee y termina (docs/FINANZAS.md, F0).
+// Va antes de todo lo que escribe al arrancar (direcciones y fusión de clientes) y no aplica migraciones.
+if (args.Contains("revisar-contabilidad"))
+{
+    using var scope = app.Services.CreateScope();
+    var db = scope.ServiceProvider.GetRequiredService<AgendaProDbContext>();
+    var pendientes = db.Database.GetPendingMigrations().ToList();
+    // Con migraciones pendientes (p. ej. la huella "antes" de un despliegue) se revisa igual, sin la bitácora
+    if (pendientes.Count > 0)
+        Console.Error.WriteLine($"Aviso: la base tiene {pendientes.Count} migración(es) pendiente(s) ({string.Join(", ", pendientes)}): no se revisa la bitácora.");
+    Environment.ExitCode = await AgendaApp.Services.Contabilidad.RevisionContable.RunAsync(db, args, conBitacora: pendientes.Count == 0);
+    return;
 }
 
 // Empresas sin dirección pública (creadas antes de la Fase 4) reciben una
