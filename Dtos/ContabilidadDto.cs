@@ -532,6 +532,21 @@ namespace AgendaApp.Dtos
         public int Adjustments { get; set; }
         // T12: cobros al trabajador (compras, daños): entran al resultado como recuperación
         public decimal Recoveries { get; set; }
+
+        // T15 (REGLAS-CONTABLES §3, decisión 2): las cifras con un solo nombre cada una. Los campos viejos se mantienen
+        // (Collected, Profit, Margin) para no romper a quien los lea; estos son los nombres que usan la pantalla y los reportes.
+        // Servicios cobrados: lo pagado de los servicios en el periodo (por fecha del pago), sin propinas
+        public decimal ServicesCollected => Collected;
+        // Dinero recibido: lo que entró a caja o banco. Hoy no hay venta de saldos (tarjetas de regalo, paquetes):
+        // son los servicios cobrados más las propinas
+        public decimal MoneyReceived => Collected + Tips;
+        // Saldo de clientes por redimir: 0 mientras no exista el submódulo de saldos (decisión 14)
+        public decimal CustomerBalance => 0;
+        // Resultado operativo (base caja): servicios cobrados + ajustes de ingreso − gastos − ajustes de gasto − costo del
+        // equipo + recuperaciones. Antes de impuestos, seguridad social, depreciación y costo de ventas
+        public decimal OperatingResult => Profit;
+        // Margen operativo: resultado operativo ÷ servicios cobrados
+        public decimal OperatingMargin => Margin;
     }
 
     public class DesgloseCierreDto
@@ -610,6 +625,9 @@ namespace AgendaApp.Dtos
         public decimal Expenses { get; set; }
         public decimal Payroll { get; set; }
         public decimal Profit { get; set; }
+        // T15: nombres únicos (los viejos se mantienen)
+        public decimal ServicesCollected => Collected;
+        public decimal OperatingResult => Profit;
         public int Workers { get; set; }
         public string? CreatedByName { get; set; }
         public DateTime CreatedAt { get; set; }
@@ -638,6 +656,8 @@ namespace AgendaApp.Dtos
         public List<LiquidacionDto> WorkerList { get; set; } = new();
         // F5: ajustes posteriores hechos sobre este cierre (se liquidan en el siguiente)
         public List<AjustePosteriorDto> LaterAdjustments { get; set; } = new();
+        // T15: cierres anulados antes que cubrían parte de este periodo (estuvo cerrado y se reabrió)
+        public List<CierreReabiertoDto> Reopened { get; set; } = new();
     }
 
     public class AnularCierreDto
@@ -681,6 +701,7 @@ namespace AgendaApp.Dtos
     {
         public string Month { get; set; } = "";   // yyyy-MM
         public decimal Collected { get; set; }
+        public decimal ServicesCollected => Collected;   // T15
         public decimal Expenses { get; set; }
         public decimal Production { get; set; }
     }
@@ -709,6 +730,20 @@ namespace AgendaApp.Dtos
         public List<MesContableDto> ByMonth { get; set; } = new();
         public int OpenAppointments { get; set; }
         public List<string> ClosuresInRange { get; set; } = new();
+        // T15 (REGLAS §3): base de la comisión del costo del equipo (Collected | Attended | Mixed), que el reporte declara
+        public string CommissionBasis { get; set; } = AgendaApp.Context.CommissionBases.Collected;
+        // T15 (REGLAS §7): cierres anulados que cubrían parte del rango (el periodo estuvo cerrado y se reabrió)
+        public List<CierreReabiertoDto> Reopened { get; set; } = new();
+    }
+
+    // T15: un cierre anulado que cubría parte de un rango (el periodo se reabrió)
+    public class CierreReabiertoDto
+    {
+        public string Code { get; set; } = "";
+        public DateTime From { get; set; }
+        public DateTime To { get; set; }
+        public DateTime VoidedAt { get; set; }
+        public string? VoidReason { get; set; }
     }
 
     // Libro de propinas (T6): por persona, recibidas, entregadas en el momento, en custodia y cuánto de la custodia falta

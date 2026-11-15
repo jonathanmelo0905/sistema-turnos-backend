@@ -461,7 +461,8 @@ namespace AgendaApp.Services.Contabilidad
             if (cierre != null)
             {
                 tot.Payroll = cierre.Payroll;
-                tot.Profit = tot.Collected - tot.Expenses - tot.Payroll;
+                // T15: la misma fórmula del periodo (con ajustes y recuperaciones); antes los omitía y el resumen no cuadraba
+                tot.Profit = tot.Collected + tot.AdjustmentsIncome - tot.Expenses - tot.AdjustmentsExpense - tot.Payroll + tot.Recoveries;
                 tot.Margin = tot.Collected > 0 ? Math.Round(tot.Profit * 100 / tot.Collected, 1) : 0;
             }
 
@@ -490,8 +491,31 @@ namespace AgendaApp.Services.Contabilidad
                     .OrderByDescending(e => e.Production).ToList(),
                 ByMonth = await MesesAsync(businessId, to),
                 OpenAppointments = abiertos,
-                ClosuresInRange = codigos.Select(n => $"CIE-{n:0000}").ToList()
+                ClosuresInRange = codigos.Select(n => $"CIE-{n:0000}").ToList(),
+                CommissionBasis = Basis(equipo),
+                Reopened = await ReabiertosAsync(businessId, from, to, null)
             };
+        }
+
+        // T15: la base de la comisión que declara el reporte (si cada quien liquida con una distinta, "Mixed")
+        private static string Basis(List<LiquidacionDto> equipo)
+        {
+            var bases = equipo.Where(e => e.Services > 0 || e.Cost > 0).Select(e => e.CommissionBase).Where(b => b != null).Distinct().ToList();
+            return bases.Count == 0 ? CommissionBases.Collected : bases.Count == 1 ? bases[0]! : "Mixed";
+        }
+
+        // T15 (REGLAS §7): cierres anulados (no reemplazados) que cubrían parte del rango: el periodo estuvo cerrado y se reabrió
+        private async Task<List<CierreReabiertoDto>> ReabiertosAsync(Guid businessId, DateTime from, DateTime to, Guid? excepto)
+        {
+            var filas = await _context.PayClosures.AsNoTracking()
+                .Where(c => c.BusinessId == businessId && c.VoidedAt != null && c.ReplacedByClosureId == null && c.ClosureId != excepto
+                            && c.From <= to && c.To >= from)
+                .OrderByDescending(c => c.VoidedAt)
+                .Select(c => new { c.Number, c.From, c.To, c.VoidedAt, c.VoidReason }).ToListAsync();
+            return filas.Select(c => new CierreReabiertoDto
+            {
+                Code = $"CIE-{c.Number:0000}", From = c.From, To = c.To, VoidedAt = c.VoidedAt!.Value, VoidReason = c.VoidReason
+            }).ToList();
         }
 
         // Últimos 12 meses hasta el mes de "to"
@@ -616,7 +640,7 @@ namespace AgendaApp.Services.Contabilidad
             var avisos = new List<string>();
             if (historico)
                 avisos.Add(inicio == null
-                    ? "Cierre reconstruido: la empresa aún no registra cobros ni gastos. Se liquida con los turnos finalizados y la versión inicial del esquema de pago; el recaudo saldrá en cero."
+                    ? "Cierre reconstruido: la empresa aún no registra cobros ni gastos. Se liquida con los turnos finalizados y la versión inicial del esquema de pago; los servicios cobrados saldrán en cero."
                     : $"Cierre reconstruido: antes del {inicio:dd/MM/yyyy} no se registraban cobros ni gastos. Se liquida con los turnos finalizados y la versión del esquema de cada fecha; no se avisará al equipo.");
             if (posteriores.Count > 0)
                 avisos.Add($"Incluye {posteriores.Count} ajuste(s) posterior(es) de cierres anteriores.");
@@ -627,7 +651,7 @@ namespace AgendaApp.Services.Contabilidad
             if (abiertos > 0)
                 avisos.Add($"{abiertos} turno(s) del periodo siguen sin finalizar (pendientes, confirmados o en atención). Al cerrar ya no podrán finalizarse ni cobrarse.");
             if (tot.UnpaidAppointments > 0)
-                avisos.Add($"{tot.UnpaidAppointments} turno(s) finalizados no tienen cobro registrado ({CalculoPago.Pesos(tot.UnpaidAmount)} por cobrar). El pago al equipo se calcula igual, pero el recaudo será menor.");
+                avisos.Add($"{tot.UnpaidAppointments} turno(s) finalizados no tienen cobro registrado ({CalculoPago.Pesos(tot.UnpaidAmount)} por cobrar). El pago al equipo se calcula igual, pero los servicios cobrados serán menores.");
             var cajaAbierta = await _context.CashSessions.AsNoTracking()
                 .Where(s => s.BusinessId == businessId && s.Status == CashSessionStatus.Open && s.BusinessDate <= to)
                 .Select(s => (int?)s.Number).FirstOrDefaultAsync();
@@ -1079,7 +1103,10 @@ namespace AgendaApp.Services.Contabilidad
             r.ReplacesCode = c.ReplacesClosureId is Guid ra ? codigos.GetValueOrDefault(ra) : null;
             r.ReplacedByCode = c.ReplacedByClosureId is Guid rb ? codigos.GetValueOrDefault(rb) : null;
             detalle.LaterAdjustments = await AjustesDeAsync(businessId, c.ClosureId);
-            foreach (var p in typeof(CierreResumenDto).GetProperties()) p.SetValue(detalle, p.GetValue(r));
+            // T15: anulados antes de este cierre que cubrían parte de su periodo
+            detalle.Reopened = (await ReabiertosAsync(businessId, c.From, c.To, c.ClosureId)).Where(x => x.VoidedAt <= c.CreatedAt).ToList();
+            // Solo las que se pueden escribir (T15 agregó nombres calculados, de solo lectura)
+            foreach (var p in typeof(CierreResumenDto).GetProperties().Where(p => p.CanWrite)) p.SetValue(detalle, p.GetValue(r));
             return detalle;
         }
 
