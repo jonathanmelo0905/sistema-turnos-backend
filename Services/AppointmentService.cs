@@ -18,8 +18,13 @@ namespace AgendaApp.Services
         private readonly ICorreoCitasService _correos;
         private readonly IPeriodosCerrados _periodos;
 
-        public AppointmentService(AgendaProDbContext context, AvailabilityService availabilityService, ILogger<AppointmentService> logger, INotificationService notify, IValleyService valley, ICorreoCitasService correos, IPeriodosCerrados periodos)
+        // Protocolo de bloqueo contable (REGLAS-CONTABLES §10.1): todo lo que cambia la producción de un periodo
+        // (reservar, completar, cancelar, reprogramar, cambiar servicio, aprobar) toma el mismo candado de empresa que los cierres
+        private readonly IBloqueoContable _bloqueo;
+
+        public AppointmentService(AgendaProDbContext context, AvailabilityService availabilityService, ILogger<AppointmentService> logger, INotificationService notify, IValleyService valley, ICorreoCitasService correos, IPeriodosCerrados periodos, IBloqueoContable bloqueo)
         {
+            _bloqueo = bloqueo;
             _periodos = periodos;
             _context = context;
             _availabilityService = availabilityService;
@@ -133,6 +138,8 @@ namespace AgendaApp.Services
             var precio = descuento.HasValue ? Dinero.Redondear(service.Price * (100 - descuento.Value) / 100m) : service.Price;
 
             await using var tx = await _context.Database.BeginTransactionAsync();
+            await using (var b = await _bloqueo.EntrarAsync(businessId, (dto.Start, "Esa fecha")))
+                if (b.Bloqueado) { await tx.RollbackAsync(); return ServiceResult<AppointmentDto>.Conflict(b.Error!); }
             var conflict = await LockConflictsAsync(dto.UserId, clientId, dto.ServiceId, start, end, null);
             if (conflict != null)
             {
@@ -235,6 +242,8 @@ namespace AgendaApp.Services
             }
 
             await using var tx = await _context.Database.BeginTransactionAsync();
+            await using (var b = await _bloqueo.EntrarAsync(businessId, (a.DateTimeStart, "Ese turno"), (start, "La nueva fecha")))
+                if (b.Bloqueado) { await tx.RollbackAsync(); return ServiceResult<AppointmentDto>.Conflict(b.Error!); }
             var conflict = await LockConflictsAsync(newUserId, a.ClientId, a.serviceId, start, end, id);
             if (conflict != null)
             {
@@ -426,6 +435,8 @@ namespace AgendaApp.Services
 
             // 🔒 Bloquea los turnos del colaborador ese día y recalcula el plan con datos frescos
             await using var tx = await _context.Database.BeginTransactionAsync();
+            await using (var b = await _bloqueo.EntrarAsync(businessId, (ref0.DateTimeStart, "Ese turno")))
+                if (b.Bloqueado) { await tx.RollbackAsync(); return ServiceResult<AppointmentDto>.Conflict(b.Error!); }
             var diaIni = ref0.DateTimeStart.Date;
             var diaFin = diaIni.AddDays(1);
             await _context.Appointments.FromSqlInterpolated($@"
@@ -531,10 +542,12 @@ namespace AgendaApp.Services
 
         public async Task<ServiceResult<AppointmentDto>> ChangeStatusAsync(Guid businessId, Guid id, Guid byUserId, AppointmentStatusDto dto)
         {
+            // 🔒 Protocolo de bloqueo: completar o cancelar cambia la producción; no se cruza con un cierre del periodo
+            await using var bloqueo = await _bloqueo.EntrarAsync(businessId);
             var a = await _context.Appointments.FirstOrDefaultAsync(x => x.AppointmentId == id && x.BusinessId == businessId);
             if (a == null) return ServiceResult<AppointmentDto>.NotFound("Turno no encontrado.");
 
-            var bloqueoE = await _periodos.BloqueoAsync(businessId, a.DateTimeStart);
+            var bloqueoE = await _bloqueo.PeriodoAsync(businessId, (a.DateTimeStart, "Ese turno"));
             if (bloqueoE != null) return ServiceResult<AppointmentDto>.Conflict(bloqueoE);
 
             var to = dto.Status;
@@ -581,6 +594,7 @@ namespace AgendaApp.Services
 
             AddHistory(id, "Status", from, to, byUserId, dto.Note);
             await _context.SaveChangesAsync();
+            await bloqueo.ConfirmarAsync();
 
             _logger.LogInformation("Turno {Id}: {From} → {To} por {By}.", id, from, to, byUserId);
             if (to == AppointmentStatus.Cancelled)
@@ -607,12 +621,14 @@ namespace AgendaApp.Services
 
             if (appointment.Status != AppointmentStatus.PendingOutOfHours)
                 return ServiceResult<AppointmentDto>.BadRequest("La cita no está pendiente de aprobación por horario.");
-            var bloqueoAprobar = await _periodos.BloqueoAsync(appointment.BusinessId, appointment.DateTimeStart);
-            if (bloqueoAprobar != null) return ServiceResult<AppointmentDto>.Conflict(bloqueoAprobar);
+            // 🔒 Protocolo de bloqueo: el periodo se revisa ya con el candado de empresa tomado
+            await using var b = await _bloqueo.EntrarAsync(appointment.BusinessId, (appointment.DateTimeStart, "Ese turno"));
+            if (b.Bloqueado) return ServiceResult<AppointmentDto>.Conflict(b.Error!);
 
             appointment.Status = AppointmentStatus.Confirmed;
             AddHistory(id, "Status", AppointmentStatus.PendingOutOfHours, AppointmentStatus.Confirmed, callerId, "Aprobado fuera de horario.");
             await _context.SaveChangesAsync();
+            await b.ConfirmarAsync();
 
             _logger.LogInformation("Cita {AppointmentId} aprobada (fuera de horario) por {CallerId}.", id, callerId);
             return ServiceResult<AppointmentDto>.Ok((await GetDetailAsync(appointment.BusinessId, id))!);

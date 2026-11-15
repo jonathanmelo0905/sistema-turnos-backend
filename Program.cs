@@ -101,6 +101,7 @@ builder.Services.AddScoped<AgendaApp.Services.Auditoria.IAuditoria, AgendaApp.Se
 builder.Services.AddScoped<AgendaApp.Services.Contabilidad.INominaService, AgendaApp.Services.Contabilidad.NominaService>();
 builder.Services.AddScoped<AgendaApp.Services.Contabilidad.ICajaService, AgendaApp.Services.Contabilidad.CajaService>();
 builder.Services.AddScoped<AgendaApp.Services.Contabilidad.IPeriodosCerrados, AgendaApp.Services.Contabilidad.PeriodosCerrados>();
+builder.Services.AddScoped<AgendaApp.Services.Contabilidad.IBloqueoContable, AgendaApp.Services.Contabilidad.BloqueoContable>();
 builder.Services.AddScoped<AgendaApp.Services.Contabilidad.ICierresService, AgendaApp.Services.Contabilidad.CierresService>();
 builder.Services.AddScoped<AgendaApp.Services.Contabilidad.IContabilidadService, AgendaApp.Services.Contabilidad.ContabilidadService>();
 builder.Services.AddScoped<AgendaApp.Services.Contabilidad.IAdicionalesService, AgendaApp.Services.Contabilidad.AdicionalesService>();
@@ -319,6 +320,8 @@ app.UseStaticFiles(new StaticFileOptions
         ctx.Context.Response.Headers.CacheControl = "public, max-age=31536000, immutable";
     }
 });
+// Barrera de las pruebas de carreras (solo Development; ver Middleware/PuntoDePrueba.cs)
+if (app.Environment.IsDevelopment()) app.UsePuntoDePrueba();
 app.UseAuthentication();
 app.UseRateLimiter();
 app.UseAuthorization(); 

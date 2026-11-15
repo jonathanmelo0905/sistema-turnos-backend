@@ -17,6 +17,7 @@ node scripts/seed-demo.mjs                 # empresas, usuarios y servicios demo
 - Las credenciales de los usuarios demo están en `scripts/seed-demo.mjs`.
 - `seed-historial` (`Services/DemoHistorySeeder.cs`) marca sus turnos con `Notes = "[historial-demo]"` y no se duplica si ya existe.
 - Pruebas unitarias del motor de dinero en `Tests/AgendaApp.Tests` (xUnit): `dotnet test Tests/AgendaApp.Tests`. El proyecto está excluido de la API (`Compile Remove="Tests\**"` en el `.csproj` y en `.dockerignore`) y no entra al publish de Railway. El resto se valida con `dotnet build` y llamadas reales a la API.
+- **Protocolo de bloqueo** (`IBloqueoContable`, REGLAS-CONTABLES §10.1): toda operación con dinero o con fecha hace `await using var b = await _bloqueo.EntrarAsync(businessId, fechas...)` (transacción, bloqueo de la empresa y revisión del periodo), luego `CajaAbiertaAsync`/`SesionAsync` si toca caja, `FilaAsync` para el registro, y lee lo que va a cambiar **después** del bloqueo. Antes de guardar: `PuntoDePrueba.EsperarAsync()` (barrera de pruebas, solo Development). Cierra con `b.ConfirmarAsync()`. Un periodo no se cierra con una caja abierta en su rango (409). Prueba: `scripts/finanzas2/t2-carreras.mjs`.
 - **Dinero:** pesos enteros y una sola regla de redondeo, `Dinero.Redondear` ("lejos del cero"); nunca `Math.Round(x, 0)` con dinero. Los montos de entrada llevan `[PesosEnteros]` (400 si traen centavos).
 
 ## Arquitectura

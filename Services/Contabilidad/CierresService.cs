@@ -39,8 +39,12 @@ namespace AgendaApp.Services.Contabilidad
         private readonly ILogger<CierresService> _logger;
         private readonly IAuditoria _audit;
 
-        public CierresService(AgendaProDbContext context, INotificationService notify, ILogger<CierresService> logger, IAuditoria audit)
+        private readonly IBloqueoContable _bloqueo;
+
+        public CierresService(AgendaProDbContext context, INotificationService notify, ILogger<CierresService> logger, IAuditoria audit,
+            IBloqueoContable bloqueo)
         {
+            _bloqueo = bloqueo;
             _context = context;
             _notify = notify;
             _logger = logger;
@@ -506,19 +510,28 @@ namespace AgendaApp.Services.Contabilidad
             if (error != null) return ServiceResult<CierreDetalleDto>.BadRequest(error);
             var from = pedido.From.Date; var to = pedido.To.Date;
 
-            await using var tx = await _context.Database.BeginTransactionAsync();
-            // 🔒 Un cierre a la vez por empresa (número consecutivo y traslapes)
-            await _context.Database.ExecuteSqlInterpolatedAsync($"SELECT BusinessId FROM Businesses WHERE BusinessId = {businessId} FOR UPDATE");
+            // 🔒 Protocolo de bloqueo (REGLAS-CONTABLES §10.1): el cierre toma el mismo candado de empresa que cada cobro, gasto,
+            // anticipo, pago, adicional y operación de caja. Lo que esté en curso termina antes y queda en el cierre; lo que
+            // llegue después ve el periodo cerrado y se rechaza. Un cierre a la vez (número consecutivo y traslapes).
+            await using var b = await _bloqueo.EntrarAsync(businessId);
 
             var traslape = await TraslapeAsync(businessId, from, to);
             if (traslape != null)
                 return ServiceResult<CierreDetalleDto>.Conflict($"Ese rango se cruza con el cierre {traslape.Code} ({traslape.From:dd/MM/yyyy} a {traslape.To:dd/MM/yyyy}).");
 
+            // Una caja abierta del rango seguiría recibiendo movimientos con fecha dentro del periodo cerrado (REGLAS §6, §10.1)
+            var caja = await _context.CashSessions.AsNoTracking()
+                .Where(s => s.BusinessId == businessId && s.Status == CashSessionStatus.Open && s.BusinessDate <= to)
+                .Select(s => new { s.Number, s.BusinessDate }).FirstOrDefaultAsync();
+            if (caja != null)
+                return ServiceResult<CierreDetalleDto>.Conflict(
+                    $"La caja CAJ-{caja.Number:0000} (del {caja.BusinessDate:dd/MM/yyyy}) sigue abierta. Ciérrala antes de cerrar el periodo: lo que entre a esa caja quedaría fuera del cierre.");
+
             var cierre = await CrearInternoAsync(businessId, byUserId, pedido, null);
             _audit.Registrar(businessId, byUserId, AuditEntities.Closure, cierre.ClosureId, AuditActions.Create, cierre.Payroll, null, Foto(cierre),
                 pedido.Adjustments.Count > 0 ? $"{pedido.Adjustments.Count} ajuste(s) en la revisión" : null);
             await _context.SaveChangesAsync();
-            await tx.CommitAsync();
+            await b.ConfirmarAsync();
             _logger.LogInformation("Cierre {Code} de la empresa {Business} ({From:d}–{To:d}) por {By}.", cierre.Code, businessId, from, to, byUserId);
             return ServiceResult<CierreDetalleDto>.Ok((await DetalleAsync(businessId, cierre.ClosureId))!);
         }
@@ -628,6 +641,8 @@ namespace AgendaApp.Services.Contabilidad
         public async Task<ServiceResult<AjustePosteriorDto>> CrearAjusteAsync(Guid businessId, Guid closureId, Guid byUserId, AjustePosteriorCrearDto dto)
         {
             if (dto.Type is not ("Bono" or "Descuento")) return ServiceResult<AjustePosteriorDto>.BadRequest("Tipo de ajuste no válido.");
+            // 🔒 Protocolo de bloqueo: un ajuste no se cruza con anular o rectificar su cierre
+            await using var b = await _bloqueo.EntrarAsync(businessId);
             var c = await _context.PayClosures.AsNoTracking().Include(x => x.Workers)
                 .FirstOrDefaultAsync(x => x.ClosureId == closureId && x.BusinessId == businessId);
             if (c == null) return ServiceResult<AjustePosteriorDto>.NotFound("Cierre no encontrado.");
@@ -644,11 +659,14 @@ namespace AgendaApp.Services.Contabilidad
             _audit.Registrar(businessId, byUserId, AuditEntities.ClosureAdjustment, a.AdjustmentId, AuditActions.Create, a.Amount, null,
                 new { Closure = c.Code, a.UserId, a.Type, a.Amount, a.Reason });
             await _context.SaveChangesAsync();
+            await b.ConfirmarAsync();
             return ServiceResult<AjustePosteriorDto>.Ok((await AjustesDeAsync(businessId, closureId)).First(x => x.AdjustmentId == a.AdjustmentId));
         }
 
         public async Task<ServiceResult<AjustePosteriorDto>> AnularAjusteAsync(Guid businessId, Guid adjustmentId, Guid byUserId, string motivo)
         {
+            // 🔒 Protocolo de bloqueo: un cierre no toma el ajuste mientras se anula
+            await using var b = await _bloqueo.EntrarAsync(businessId);
             var a = await _context.PayClosureAdjustments.FirstOrDefaultAsync(x => x.AdjustmentId == adjustmentId && x.BusinessId == businessId);
             if (a == null) return ServiceResult<AjustePosteriorDto>.NotFound("Ajuste no encontrado.");
             if (a.VoidedAt != null) return ServiceResult<AjustePosteriorDto>.Conflict("Ese ajuste ya estaba anulado.");
@@ -659,6 +677,7 @@ namespace AgendaApp.Services.Contabilidad
             _audit.Registrar(businessId, byUserId, AuditEntities.ClosureAdjustment, a.AdjustmentId, AuditActions.Void, a.Amount,
                 new { a.UserId, a.Type, a.Amount, a.Reason }, null, a.VoidReason);
             await _context.SaveChangesAsync();
+            await b.ConfirmarAsync();
             return ServiceResult<AjustePosteriorDto>.Ok((await AjustesDeAsync(businessId, a.OriginClosureId)).First(x => x.AdjustmentId == adjustmentId));
         }
 
@@ -696,8 +715,7 @@ namespace AgendaApp.Services.Contabilidad
         // sus ajustes posteriores aplicados y sus pagos ya registrados (cada pago pasa a la liquidación nueva de la misma persona)
         public async Task<ServiceResult<CierreDetalleDto>> ReemplazarAsync(Guid businessId, Guid closureId, Guid byUserId, ReemplazarCierreDto dto)
         {
-            await using var tx = await _context.Database.BeginTransactionAsync();
-            await _context.Database.ExecuteSqlInterpolatedAsync($"SELECT BusinessId FROM Businesses WHERE BusinessId = {businessId} FOR UPDATE");
+            await using var b = await _bloqueo.EntrarAsync(businessId);
 
             var original = await _context.PayClosures.Include(x => x.Workers)
                 .FirstOrDefaultAsync(x => x.ClosureId == closureId && x.BusinessId == businessId);
@@ -744,7 +762,7 @@ namespace AgendaApp.Services.Contabilidad
             _audit.Registrar(businessId, byUserId, AuditEntities.Closure, nuevo.ClosureId, AuditActions.Create, nuevo.Payroll, null, Foto(nuevo),
                 $"Rectifica {original.Code}: {original.ReplaceReason}");
             await _context.SaveChangesAsync();
-            await tx.CommitAsync();
+            await b.ConfirmarAsync();
             _logger.LogWarning("Cierre {Original} reemplazado por {Nuevo} en la empresa {Business} por {By}: {Motivo}", original.Code, nuevo.Code, businessId, byUserId, original.ReplaceReason);
             return ServiceResult<CierreDetalleDto>.Ok((await DetalleAsync(businessId, nuevo.ClosureId))!);
         }
@@ -919,8 +937,7 @@ namespace AgendaApp.Services.Contabilidad
         {
             // Todo o nada: anular, liberar los anticipos, la bitácora y los avisos van en una sola transacción,
             // con el mismo candado por empresa que crear un cierre
-            await using var tx = await _context.Database.BeginTransactionAsync();
-            await _context.Database.ExecuteSqlInterpolatedAsync($"SELECT BusinessId FROM Businesses WHERE BusinessId = {businessId} FOR UPDATE");
+            await using var b = await _bloqueo.EntrarAsync(businessId);
 
             var c = await _context.PayClosures.Include(x => x.Workers)
                 .FirstOrDefaultAsync(x => x.ClosureId == closureId && x.BusinessId == businessId);
@@ -957,7 +974,7 @@ namespace AgendaApp.Services.Contabilidad
                     $"mis-pagos?id={w.ClosureWorkerId}", null, byUserId);
 
             await _context.SaveChangesAsync();
-            await tx.CommitAsync();
+            await b.ConfirmarAsync();
             _logger.LogWarning("Cierre {Code} de la empresa {Business} anulado por {By}: {Motivo}", c.Code, businessId, byUserId, c.VoidReason);
             return ServiceResult<CierreDetalleDto>.Ok((await DetalleAsync(businessId, closureId))!);
         }

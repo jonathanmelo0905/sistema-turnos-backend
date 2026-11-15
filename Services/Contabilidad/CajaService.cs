@@ -33,9 +33,11 @@ namespace AgendaApp.Services.Contabilidad
         private readonly AgendaProDbContext _context;
         private readonly IPeriodosCerrados _periodos;
         private readonly IAuditoria _audit;
+        private readonly IBloqueoContable _bloqueo;
 
-        public CajaService(AgendaProDbContext context, IPeriodosCerrados periodos, IAuditoria audit)
+        public CajaService(AgendaProDbContext context, IPeriodosCerrados periodos, IAuditoria audit, IBloqueoContable bloqueo)
         {
+            _bloqueo = bloqueo;
             _context = context;
             _periodos = periodos;
             _audit = audit;
@@ -231,14 +233,14 @@ namespace AgendaApp.Services.Contabilidad
         public async Task<ServiceResult<SesionCajaDto>> AbrirAsync(Guid businessId, Guid byUserId, AbrirCajaDto dto)
         {
             var hoy = FechaColombia.Hoy;
-            var bloqueo = await _periodos.BloqueoAsync(businessId, hoy, "Hoy");
-            if (bloqueo != null) return ServiceResult<SesionCajaDto>.Conflict(bloqueo);
             var responsable = dto.ResponsibleUserId ?? byUserId;
             if (!await EsDelEquipoAsync(businessId, responsable))
                 return ServiceResult<SesionCajaDto>.BadRequest("El responsable debe ser alguien activo del equipo.");
 
-            await using var tx = await _context.Database.BeginTransactionAsync();
-            await _context.Database.ExecuteSqlInterpolatedAsync($"SELECT BusinessId FROM Businesses WHERE BusinessId = {businessId} FOR UPDATE");
+            // 🔒 Protocolo de bloqueo (REGLAS-CONTABLES §10.1): empresa → periodo. Una sola apertura a la vez y nunca
+            // dentro de un periodo que se está cerrando (P-21).
+            await using var b = await _bloqueo.EntrarAsync(businessId, (hoy, "Hoy"));
+            if (b.Bloqueado) return ServiceResult<SesionCajaDto>.Conflict(b.Error!);
             var abierta = await AbiertaAsync(businessId);
             if (abierta != null) return ServiceResult<SesionCajaDto>.Conflict($"La caja {abierta.Code} ya está abierta. Ciérrala o haz un relevo.");
 
@@ -257,17 +259,21 @@ namespace AgendaApp.Services.Contabilidad
             _context.CashSessions.Add(s);
             _audit.Registrar(businessId, byUserId, AuditEntities.CashSession, s.CashSessionId, AuditActions.Open, base_, null,
                 new { s.Code, BusinessDate = hoy.ToString("yyyy-MM-dd"), s.OpeningBase, s.OpeningSuggested, s.ResponsibleUserId }, s.OpeningNote);
+            await AgendaApp.Middleware.PuntoDePrueba.EsperarAsync();
             await _context.SaveChangesAsync();
-            await tx.CommitAsync();
+            await b.ConfirmarAsync();
             return ServiceResult<SesionCajaDto>.Ok((await DetalleAsync(businessId, s.CashSessionId))!);
         }
 
         public async Task<ServiceResult<SesionCajaDto>> RelevarAsync(Guid businessId, Guid id, Guid byUserId, RelevoCajaDto dto)
         {
-            await using var tx = await _context.Database.BeginTransactionAsync();
+            // 🔒 Protocolo de bloqueo: empresa → sesión → periodo (el día de la caja y hoy)
+            await using var b = await _bloqueo.EntrarAsync(businessId);
             var s = await AbiertaBloqueadaAsync(businessId, id);
             if (s == null) return ServiceResult<SesionCajaDto>.NotFound("Caja no encontrada.");
             if (s.Status != CashSessionStatus.Open) return ServiceResult<SesionCajaDto>.Conflict($"La caja {s.Code} ya está cerrada.");
+            if (await _bloqueo.PeriodoAsync(businessId, (s.BusinessDate, "Esa caja"), (FechaColombia.Hoy, "Hoy")) is { } periodo)
+                return ServiceResult<SesionCajaDto>.Conflict(periodo);
             if (dto.ToUserId == s.ResponsibleUserId) return ServiceResult<SesionCajaDto>.BadRequest("Esa persona ya es la responsable de la caja.");
             if (!await EsDelEquipoAsync(businessId, dto.ToUserId))
                 return ServiceResult<SesionCajaDto>.BadRequest("Quien recibe debe ser alguien activo del equipo.");
@@ -288,18 +294,22 @@ namespace AgendaApp.Services.Contabilidad
             s.ResponsibleUserId = dto.ToUserId;
             _audit.Registrar(businessId, byUserId, AuditEntities.CashSession, id, AuditActions.Handover, contado,
                 new { acta.FromUserId }, new { s.Code, acta.ToUserId, acta.Expected, acta.Counted, acta.Difference }, acta.Note);
+            await AgendaApp.Middleware.PuntoDePrueba.EsperarAsync();
             await _context.SaveChangesAsync();
-            await tx.CommitAsync();
+            await b.ConfirmarAsync();
             return ServiceResult<SesionCajaDto>.Ok((await DetalleAsync(businessId, id))!);
         }
 
         public async Task<ServiceResult<SesionCajaDto>> MovimientoAsync(Guid businessId, Guid id, Guid byUserId, MovimientoCajaDto dto)
         {
             if (dto.Type is not (CashMovementTypes.In or CashMovementTypes.Out)) return ServiceResult<SesionCajaDto>.BadRequest("Tipo de movimiento no válido.");
-            await using var tx = await _context.Database.BeginTransactionAsync();
+            // 🔒 Protocolo de bloqueo: empresa → sesión → periodo (el día de la caja y hoy)
+            await using var b = await _bloqueo.EntrarAsync(businessId);
             var s = await AbiertaBloqueadaAsync(businessId, id);
             if (s == null) return ServiceResult<SesionCajaDto>.NotFound("Caja no encontrada.");
             if (s.Status != CashSessionStatus.Open) return ServiceResult<SesionCajaDto>.Conflict($"La caja {s.Code} ya está cerrada.");
+            if (await _bloqueo.PeriodoAsync(businessId, (s.BusinessDate, "Esa caja"), (FechaColombia.Hoy, "Hoy")) is { } periodo)
+                return ServiceResult<SesionCajaDto>.Conflict(periodo);
             var monto = Dinero.Redondear(dto.Amount);
             if (dto.Type == CashMovementTypes.Out)
             {
@@ -315,17 +325,21 @@ namespace AgendaApp.Services.Contabilidad
             _context.CashMovements.Add(m);
             _audit.Registrar(businessId, byUserId, AuditEntities.CashMovement, m.MovementId, AuditActions.Create, monto, null,
                 new { s.Code, m.Type, m.Amount, m.Reason });
+            await AgendaApp.Middleware.PuntoDePrueba.EsperarAsync();
             await _context.SaveChangesAsync();
-            await tx.CommitAsync();
+            await b.ConfirmarAsync();
             return ServiceResult<SesionCajaDto>.Ok((await DetalleAsync(businessId, id))!);
         }
 
         public async Task<ServiceResult<SesionCajaDto>> AnularMovimientoAsync(Guid businessId, Guid id, Guid movementId, Guid byUserId, string motivo)
         {
-            await using var tx = await _context.Database.BeginTransactionAsync();
+            // 🔒 Protocolo de bloqueo: empresa → sesión → periodo (el día de la caja y hoy)
+            await using var b = await _bloqueo.EntrarAsync(businessId);
             var s = await AbiertaBloqueadaAsync(businessId, id);
             if (s == null) return ServiceResult<SesionCajaDto>.NotFound("Caja no encontrada.");
             if (s.Status != CashSessionStatus.Open) return ServiceResult<SesionCajaDto>.Conflict($"La caja {s.Code} ya está cerrada: sus movimientos ya no cambian.");
+            if (await _bloqueo.PeriodoAsync(businessId, (s.BusinessDate, "Esa caja"), (FechaColombia.Hoy, "Hoy")) is { } periodo)
+                return ServiceResult<SesionCajaDto>.Conflict(periodo);
             var m = await _context.CashMovements.FirstOrDefaultAsync(x => x.MovementId == movementId && x.CashSessionId == id);
             if (m == null) return ServiceResult<SesionCajaDto>.NotFound("Movimiento no encontrado.");
             if (m.VoidedAt != null) return ServiceResult<SesionCajaDto>.Conflict("Ese movimiento ya estaba anulado.");
@@ -334,17 +348,21 @@ namespace AgendaApp.Services.Contabilidad
             m.VoidedByUserId = byUserId;
             _audit.Registrar(businessId, byUserId, AuditEntities.CashMovement, m.MovementId, AuditActions.Void, m.Amount,
                 new { s.Code, m.Type, m.Amount, m.Reason }, null, m.VoidReason);
+            await AgendaApp.Middleware.PuntoDePrueba.EsperarAsync();
             await _context.SaveChangesAsync();
-            await tx.CommitAsync();
+            await b.ConfirmarAsync();
             return ServiceResult<SesionCajaDto>.Ok((await DetalleAsync(businessId, id))!);
         }
 
         public async Task<ServiceResult<SesionCajaDto>> CerrarAsync(Guid businessId, Guid id, Guid byUserId, CerrarCajaDto dto)
         {
-            await using var tx = await _context.Database.BeginTransactionAsync();
+            // 🔒 Protocolo de bloqueo: empresa → sesión → periodo (el día de la caja y hoy)
+            await using var b = await _bloqueo.EntrarAsync(businessId);
             var s = await AbiertaBloqueadaAsync(businessId, id);
             if (s == null) return ServiceResult<SesionCajaDto>.NotFound("Caja no encontrada.");
             if (s.Status != CashSessionStatus.Open) return ServiceResult<SesionCajaDto>.Conflict($"La caja {s.Code} ya estaba cerrada.");
+            if (await _bloqueo.PeriodoAsync(businessId, (s.BusinessDate, "Esa caja"), (FechaColombia.Hoy, "Hoy")) is { } periodo)
+                return ServiceResult<SesionCajaDto>.Conflict(periodo);
 
             var actual = await ArmarAsync(s, await NombresAsync(businessId));
             var contado = Dinero.Redondear(dto.Counted);
@@ -374,8 +392,9 @@ namespace AgendaApp.Services.Contabilidad
             }, CalculoPago.Json);
             _audit.Registrar(businessId, byUserId, AuditEntities.CashSession, id, AuditActions.Close, contado, null,
                 new { s.Code, s.Expected, s.Counted, s.Difference, Reported = reportados }, s.CloseNote);
+            await AgendaApp.Middleware.PuntoDePrueba.EsperarAsync();
             await _context.SaveChangesAsync();
-            await tx.CommitAsync();
+            await b.ConfirmarAsync();
             return ServiceResult<SesionCajaDto>.Ok((await DetalleAsync(businessId, id))!);
         }
     }

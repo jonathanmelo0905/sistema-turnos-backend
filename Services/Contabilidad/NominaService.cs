@@ -23,8 +23,11 @@ namespace AgendaApp.Services.Contabilidad
         private readonly ICajaService _caja;
         private readonly IAuditoria _audit;
 
-        public NominaService(AgendaProDbContext context, ICierresService cierres, ICajaService caja, IAuditoria audit)
+        private readonly IBloqueoContable _bloqueo;
+
+        public NominaService(AgendaProDbContext context, ICierresService cierres, ICajaService caja, IAuditoria audit, IBloqueoContable bloqueo)
         {
+            _bloqueo = bloqueo;
             _context = context;
             _cierres = cierres;
             _caja = caja;
@@ -90,9 +93,11 @@ namespace AgendaApp.Services.Contabilidad
             var fecha = metodo == Efectivo ? hoy : (dto.Date?.Date ?? hoy);
             if (fecha > hoy) return ServiceResult<EstadoPagoDto>.BadRequest("La fecha del pago no puede ser futura.");
 
-            // 🔒 Un pago a la vez por liquidación (dos a la vez no pueden pasar lo pendiente)
-            await using var tx = await _context.Database.BeginTransactionAsync();
-            await _context.Database.ExecuteSqlInterpolatedAsync(
+            // 🔒 Protocolo de bloqueo (REGLAS-CONTABLES §10.1): empresa → caja → liquidación. Un pago a la vez por liquidación
+            // (dos a la vez no pasan lo pendiente) y el efectivo nunca entra en una caja que se está cerrando (AZ-018).
+            await using var b = await _bloqueo.EntrarAsync(businessId);
+            var abierta = metodo == Efectivo ? await _bloqueo.CajaAbiertaAsync(businessId) : null;
+            await _bloqueo.FilaAsync(
                 $"SELECT ClosureWorkerId FROM PayClosureWorkers WHERE ClosureWorkerId = {closureWorkerId} AND BusinessId = {businessId} FOR UPDATE");
             var w = await _context.PayClosureWorkers.AsNoTracking().Include(x => x.Closure)
                 .FirstOrDefaultAsync(x => x.ClosureWorkerId == closureWorkerId && x.BusinessId == businessId);
@@ -110,7 +115,6 @@ namespace AgendaApp.Services.Contabilidad
             Guid? sesion = null;
             if (metodo == Efectivo)
             {
-                var abierta = await _caja.AbiertaAsync(businessId);
                 if (abierta != null) sesion = abierta.CashSessionId;
                 else if (await _caja.RequiereCajaAsync(businessId))
                     return ServiceResult<EstadoPagoDto>.Conflict("No hay caja abierta: el pago en efectivo sale de la caja. Ábrela o paga con otro medio.");
@@ -126,23 +130,28 @@ namespace AgendaApp.Services.Contabilidad
             };
             _context.WorkerPayouts.Add(p);
             _audit.Registrar(businessId, byUserId, AuditEntities.Payout, p.PayoutId, AuditActions.Create, monto, null, Foto(p), $"{w.Closure.Code}-{w.Seq:00}");
+            await AgendaApp.Middleware.PuntoDePrueba.EsperarAsync();
             await _context.SaveChangesAsync();
-            await tx.CommitAsync();
+            await b.ConfirmarAsync();
             return ServiceResult<EstadoPagoDto>.Ok(await EstadoAsync(businessId, closureWorkerId));
         }
 
         public async Task<ServiceResult<EstadoPagoDto>> AnularAsync(Guid businessId, Guid payoutId, Guid byUserId, string motivo)
         {
+            // 🔒 Protocolo de bloqueo: empresa → caja del pago; el pago se lee ya con el bloqueo tomado
+            await using var b = await _bloqueo.EntrarAsync(businessId);
             var p = await _context.WorkerPayouts.FirstOrDefaultAsync(x => x.PayoutId == payoutId && x.BusinessId == businessId);
             if (p == null) return ServiceResult<EstadoPagoDto>.NotFound("Pago no encontrado.");
             if (p.VoidedAt != null) return ServiceResult<EstadoPagoDto>.Conflict("Ese pago ya estaba anulado.");
-            if (await _caja.SesionCerradaAsync(p.CashSessionId))
+            if (p.CashSessionId is Guid sesion && (await _bloqueo.SesionAsync(businessId, sesion))?.Status == CashSessionStatus.Closed)
                 return ServiceResult<EstadoPagoDto>.Conflict("Ese pago salió de una caja que ya se cerró: ya no se anula.");
             p.VoidedAt = DateTime.UtcNow;
             p.VoidReason = motivo.Trim();
             p.VoidedByUserId = byUserId;
             _audit.Registrar(businessId, byUserId, AuditEntities.Payout, p.PayoutId, AuditActions.Void, p.Amount, Foto(p), null, p.VoidReason);
+            await AgendaApp.Middleware.PuntoDePrueba.EsperarAsync();
             await _context.SaveChangesAsync();
+            await b.ConfirmarAsync();
             return ServiceResult<EstadoPagoDto>.Ok(await EstadoAsync(businessId, p.ClosureWorkerId));
         }
 
@@ -157,8 +166,8 @@ namespace AgendaApp.Services.Contabilidad
             var fecha = dto.Date.Date;
             if (fecha > FechaColombia.Hoy) return ServiceResult<List<EstadoPagoDto>>.BadRequest("La fecha del pago no puede ser futura.");
 
-            await using var tx = await _context.Database.BeginTransactionAsync();
-            await _context.Database.ExecuteSqlInterpolatedAsync($"SELECT BusinessId FROM Businesses WHERE BusinessId = {businessId} FOR UPDATE");
+            // 🔒 Protocolo de bloqueo: empresa (no pasa por la caja: nunca es en efectivo)
+            await using var b = await _bloqueo.EntrarAsync(businessId);
             var c = await _context.PayClosures.AsNoTracking().Include(x => x.Workers)
                 .FirstOrDefaultAsync(x => x.ClosureId == closureId && x.BusinessId == businessId);
             if (c == null) return ServiceResult<List<EstadoPagoDto>>.NotFound("Cierre no encontrado.");
@@ -187,7 +196,7 @@ namespace AgendaApp.Services.Contabilidad
             }
             if (marcados.Count == 0) return ServiceResult<List<EstadoPagoDto>>.Conflict("No hay liquidaciones pendientes en este cierre.");
             await _context.SaveChangesAsync();
-            await tx.CommitAsync();
+            await b.ConfirmarAsync();
             var r = new List<EstadoPagoDto>();
             foreach (var id in marcados) r.Add(await EstadoAsync(businessId, id));
             return ServiceResult<List<EstadoPagoDto>>.Ok(r);

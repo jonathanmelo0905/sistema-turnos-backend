@@ -25,9 +25,12 @@ namespace AgendaApp.Services.Contabilidad
         private readonly AgendaProDbContext _context;
         private readonly IPeriodosCerrados _periodos;
         private readonly AgendaApp.Services.Auditoria.IAuditoria _audit;
+        private readonly IBloqueoContable _bloqueo;
 
-        public AdicionalesService(AgendaProDbContext context, IPeriodosCerrados periodos, AgendaApp.Services.Auditoria.IAuditoria audit)
+        public AdicionalesService(AgendaProDbContext context, IPeriodosCerrados periodos, AgendaApp.Services.Auditoria.IAuditoria audit,
+            IBloqueoContable bloqueo)
         {
+            _bloqueo = bloqueo;
             _context = context;
             _periodos = periodos;
             _audit = audit;
@@ -214,6 +217,10 @@ namespace AgendaApp.Services.Contabilidad
 
         public async Task<ServiceResult<AdicionalesTurnoDto>> AgregarAsync(Guid businessId, Guid appointmentId, Guid callerId, bool puedeGestionar, AdicionalAgregarDto dto)
         {
+            // 🔒 Protocolo de bloqueo (REGLAS-CONTABLES §10.1): empresa → turno → periodo (NoEditableAsync). Un cierre no toma
+            // el turno a medias, y un cobro y un adicional del mismo turno no se cruzan.
+            await using var b = await _bloqueo.EntrarAsync(businessId);
+            await _bloqueo.FilaAsync($"SELECT AppointmentId FROM Appointments WHERE AppointmentId = {appointmentId} AND BusinessId = {businessId} FOR UPDATE");
             var a = await TurnoAsync(businessId, appointmentId);
             if (a == null) return ServiceResult<AdicionalesTurnoDto>.NotFound("Turno no encontrado.");
             if (await NoEditableAsync(businessId, a, callerId, puedeGestionar) is { } e) return Error(e);
@@ -257,12 +264,18 @@ namespace AgendaApp.Services.Contabilidad
             _audit.Registrar(businessId, callerId, AuditEntities.Extra, lineaId, AuditActions.Create, precio * dto.Quantity, null,
                 new { appointmentId, extra.Name, dto.Quantity, UnitPrice = precio, ListPrice = extra.Price, PriceNote = Limpio(dto.PriceNote) });
             a.UpdatedAt = DateTime.UtcNow;
+            await AgendaApp.Middleware.PuntoDePrueba.EsperarAsync();
             await _context.SaveChangesAsync();
+            await b.ConfirmarAsync();
             return await DelTurnoAsync(businessId, appointmentId, callerId, puedeGestionar);
         }
 
         public async Task<ServiceResult<AdicionalesTurnoDto>> AjustarAsync(Guid businessId, Guid appointmentId, Guid lineId, Guid callerId, bool puedeGestionar, AdicionalAjustarDto dto)
         {
+            // 🔒 Protocolo de bloqueo (REGLAS-CONTABLES §10.1): empresa → turno → periodo (NoEditableAsync). Un cierre no toma
+            // el turno a medias, y un cobro y un adicional del mismo turno no se cruzan.
+            await using var b = await _bloqueo.EntrarAsync(businessId);
+            await _bloqueo.FilaAsync($"SELECT AppointmentId FROM Appointments WHERE AppointmentId = {appointmentId} AND BusinessId = {businessId} FOR UPDATE");
             var a = await TurnoAsync(businessId, appointmentId);
             if (a == null) return ServiceResult<AdicionalesTurnoDto>.NotFound("Turno no encontrado.");
             if (await NoEditableAsync(businessId, a, callerId, puedeGestionar) is { } e) return Error(e);
@@ -289,12 +302,18 @@ namespace AgendaApp.Services.Contabilidad
             _audit.Registrar(businessId, callerId, AuditEntities.Extra, linea.AppointmentExtraId, AuditActions.Update, linea.UnitPrice * linea.Quantity,
                 fotoAntes, new { appointmentId, linea.Name, linea.Quantity, linea.UnitPrice, linea.PriceNote });
             a.UpdatedAt = DateTime.UtcNow;
+            await AgendaApp.Middleware.PuntoDePrueba.EsperarAsync();
             await _context.SaveChangesAsync();
+            await b.ConfirmarAsync();
             return await DelTurnoAsync(businessId, appointmentId, callerId, puedeGestionar);
         }
 
         public async Task<ServiceResult<AdicionalesTurnoDto>> QuitarAsync(Guid businessId, Guid appointmentId, Guid lineId, Guid callerId, bool puedeGestionar)
         {
+            // 🔒 Protocolo de bloqueo (REGLAS-CONTABLES §10.1): empresa → turno → periodo (NoEditableAsync). Un cierre no toma
+            // el turno a medias, y un cobro y un adicional del mismo turno no se cruzan.
+            await using var b = await _bloqueo.EntrarAsync(businessId);
+            await _bloqueo.FilaAsync($"SELECT AppointmentId FROM Appointments WHERE AppointmentId = {appointmentId} AND BusinessId = {businessId} FOR UPDATE");
             var a = await TurnoAsync(businessId, appointmentId);
             if (a == null) return ServiceResult<AdicionalesTurnoDto>.NotFound("Turno no encontrado.");
             if (await NoEditableAsync(businessId, a, callerId, puedeGestionar) is { } e) return Error(e);
@@ -313,7 +332,9 @@ namespace AgendaApp.Services.Contabilidad
                 new { appointmentId, linea.Name, linea.Quantity, linea.UnitPrice, linea.PriceNote }, null);
             Historial(appointmentId, "ExtraRemoved", callerId, $"{(linea.Quantity > 1 ? $"{linea.Quantity} × " : "")}{linea.Name} · {Pesos(linea.UnitPrice * linea.Quantity)}");
             a.UpdatedAt = DateTime.UtcNow;
+            await AgendaApp.Middleware.PuntoDePrueba.EsperarAsync();
             await _context.SaveChangesAsync();
+            await b.ConfirmarAsync();
             return await DelTurnoAsync(businessId, appointmentId, callerId, puedeGestionar);
         }
 
