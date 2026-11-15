@@ -209,6 +209,16 @@ namespace AgendaApp.Services.Contabilidad
                 Method = p.Method, Amount = p.Amount, Tip = p.Tip, Voided = p.VoidedAt != null, VoidReason = p.VoidReason,
                 RecordedByName = p.RecordedByUserId is Guid u ? nombres.GetValueOrDefault(u) : null
             }));
+            // T10: ajustes de los cobros y gastos de esta caja (la corrigen sin cambiar su acta)
+            var ids = acta.Movements.Where(m => m.Kind is "Cobro" or "Gasto").Select(m => m.Id).ToList();
+            var ajustes = await _context.FinancialAdjustments.AsNoTracking().Where(a => a.BusinessId == businessId && ids.Contains(a.SourceId)).ToListAsync();
+            r.AddRange(ajustes.Select(a => new MovimientoSesionDto
+            {
+                Id = a.AdjustmentId, Kind = "Ajuste", At = a.CreatedAt, Title = $"Ajuste {a.Code}",
+                Detail = $"Corrige: {a.SourceText} · {a.Reason}{(a.CashEffect ? " · con efectivo hoy" : " · sin mover efectivo")}",
+                Method = a.Method ?? "—", Amount = a.Amount, Voided = a.VoidedAt != null, VoidReason = a.VoidReason,
+                RecordedByName = nombres.GetValueOrDefault(a.RecordedByUserId)
+            }));
             return r.OrderBy(m => m.At).ToList();
         }
 
@@ -234,6 +244,9 @@ namespace AgendaApp.Services.Contabilidad
                 .ToListAsync();
             var manuales = await _context.CashMovements.AsNoTracking().Where(m => m.CashSessionId == id).ToListAsync();
             var relevos = await _context.CashHandovers.AsNoTracking().Where(h => h.CashSessionId == id).OrderBy(h => h.At).ToListAsync();
+            // T10: ajustes con efecto en caja (efectivo real de hoy): + entra (más ingreso o gasto menor), − sale
+            var ajustes = await _context.FinancialAdjustments.AsNoTracking().Where(a => a.CashSessionId == id).ToListAsync();
+            decimal Efecto(FinancialAdjustment a) => a.Kind == AdjustmentKinds.Income ? a.Amount : -a.Amount;
 
             var cobrosV = cobros.Where(p => p.VoidedAt == null).ToList();
             // El traslado del cierre sale después de contar: no entra en el esperado
@@ -246,6 +259,8 @@ namespace AgendaApp.Services.Contabilidad
                        + anticipos.Where(a => a.VoidedAt == null).Sum(a => a.Amount)
                        + nomina.Where(p => p.VoidedAt == null).Sum(p => p.Amount)
                        + manuales.Where(m => m.VoidedAt == null && m.Type == CashMovementTypes.Out).Sum(m => m.Amount);
+            entra += ajustes.Where(a => a.VoidedAt == null && Efecto(a) > 0).Sum(Efecto);
+            sale += ajustes.Where(a => a.VoidedAt == null && Efecto(a) < 0).Sum(a => -Efecto(a));
 
             var movs = new List<MovimientoSesionDto>();
             movs.AddRange(cobros.Select(p => new MovimientoSesionDto
@@ -271,6 +286,11 @@ namespace AgendaApp.Services.Contabilidad
                 Amount = -p.Amount, Voided = p.VoidedAt != null, VoidReason = p.VoidReason, RecordedByName = N(p.RecordedByUserId)
             }));
             movs.AddRange(manuales.Select(m => Manual(m, N, abierta)));
+            movs.AddRange(ajustes.Select(a => new MovimientoSesionDto
+            {
+                Id = a.AdjustmentId, Kind = "Ajuste", At = a.CreatedAt, Title = $"Ajuste {a.Code}", Detail = $"{a.SourceText} · {a.Reason}",
+                Method = Efectivo, Amount = Efecto(a), Voided = a.VoidedAt != null, VoidReason = a.VoidReason, RecordedByName = N(a.RecordedByUserId)
+            }));
 
             // Al cerrar quedó una copia fija de lo reportado por medio; abierta, todo en vivo
             var reportado = new Dictionary<string, decimal>();

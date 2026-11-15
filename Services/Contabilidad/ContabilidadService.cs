@@ -167,6 +167,9 @@ namespace AgendaApp.Services.Contabilidad
                     TipStatus = p.TipStatus, TipAlert = p.TipAlert, TipApprovalNote = p.TipApprovalNote,
                     IsRegularization = p.RegularizationNote != null, RegularizationNote = p.RegularizationNote,
                     WithoutCash = p.WithoutCash, AssignNote = p.AssignNote,
+                    Locked = _context.PayClosures.Any(c => c.BusinessId == p.BusinessId && c.VoidedAt == null && c.ReplacedByClosureId == null && c.From <= p.PaidOn && c.To >= p.PaidOn)
+                             || _context.CashSessions.Any(x => (x.CashSessionId == p.CashSessionId || x.CashSessionId == p.CountedInSessionId) && x.Status == CashSessionStatus.Closed),
+                    Adjusted = _context.FinancialAdjustments.Where(a => a.SourceId == p.PaymentId && a.VoidedAt == null).Sum(a => (decimal?)a.Amount) ?? 0,
                     AssignedSession = p.WithoutCash ? _context.CashSessions.Where(x => x.CashSessionId == p.CashSessionId).Select(x => "CAJ-" + x.Number.ToString().PadLeft(4, '0')).FirstOrDefault() : null,
                     RegularizationApprovedByName = _context.Users.Where(u => u.UserId == p.RegularizationApprovedByUserId).Select(u => u.Name).FirstOrDefault(),
                     CountedInSession = _context.CashSessions.Where(x => x.CashSessionId == p.CountedInSessionId).Select(x => "CAJ-" + x.Number.ToString().PadLeft(4, '0')).FirstOrDefault(),
@@ -548,7 +551,10 @@ namespace AgendaApp.Services.Contabilidad
             CreatedAt = e.CreatedAt, VoidedAt = e.VoidedAt, VoidReason = e.VoidReason,
             RecordedByName = _context.Users.Where(u => u.UserId == e.RecordedByUserId).Select(u => u.Name).FirstOrDefault(),
             ClosedNumber = _context.PayClosures.Where(c => c.BusinessId == e.BusinessId && c.VoidedAt == null && c.ReplacedByClosureId == null && c.From <= e.Date && c.To >= e.Date)
-                .Select(c => (int?)c.Number).FirstOrDefault()
+                .Select(c => (int?)c.Number).FirstOrDefault(),
+            Locked = _context.PayClosures.Any(c => c.BusinessId == e.BusinessId && c.VoidedAt == null && c.ReplacedByClosureId == null && c.From <= e.Date && c.To >= e.Date)
+                     || _context.CashSessions.Any(x => x.CashSessionId == e.CashSessionId && x.Status == CashSessionStatus.Closed),
+            Adjusted = _context.FinancialAdjustments.Where(a => a.SourceId == e.ExpenseId && a.VoidedAt == null).Sum(a => (decimal?)a.Amount) ?? 0
         });
 
         public async Task<List<GastoDto>> GastosAsync(Guid businessId, DateTime from, DateTime to)
@@ -733,6 +739,9 @@ namespace AgendaApp.Services.Contabilidad
                     TipStatus = p.TipStatus, TipAlert = p.TipAlert, TipApprovalNote = p.TipApprovalNote,
                     IsRegularization = p.RegularizationNote != null, RegularizationNote = p.RegularizationNote,
                     WithoutCash = p.WithoutCash, AssignNote = p.AssignNote,
+                    Locked = _context.PayClosures.Any(c => c.BusinessId == p.BusinessId && c.VoidedAt == null && c.ReplacedByClosureId == null && c.From <= p.PaidOn && c.To >= p.PaidOn)
+                             || _context.CashSessions.Any(x => (x.CashSessionId == p.CashSessionId || x.CashSessionId == p.CountedInSessionId) && x.Status == CashSessionStatus.Closed),
+                    Adjusted = _context.FinancialAdjustments.Where(a => a.SourceId == p.PaymentId && a.VoidedAt == null).Sum(a => (decimal?)a.Amount) ?? 0,
                     AssignedSession = p.WithoutCash ? _context.CashSessions.Where(x => x.CashSessionId == p.CashSessionId).Select(x => "CAJ-" + x.Number.ToString().PadLeft(4, '0')).FirstOrDefault() : null,
                     RegularizationApprovedByName = _context.Users.Where(u => u.UserId == p.RegularizationApprovedByUserId).Select(u => u.Name).FirstOrDefault(),
                     CountedInSession = _context.CashSessions.Where(x => x.CashSessionId == p.CountedInSessionId).Select(x => "CAJ-" + x.Number.ToString().PadLeft(4, '0')).FirstOrDefault(),

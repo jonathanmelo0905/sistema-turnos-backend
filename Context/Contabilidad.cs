@@ -386,4 +386,47 @@ namespace AgendaApp.Context
             ("Mantenimiento", "build"), ("Impuestos y trámites", "account_balance"), ("Otros", "receipt_long")
         };
     }
+
+    // Documento de ajuste de ingreso o gasto (Finanzas 2 T10; REGLAS-CONTABLES §7). Corrige un cobro o un gasto que ya no se
+    // toca (caja o periodo cerrado) sin cambiar el original: va en el periodo de hoy, con motivo, autorización y, si hoy se
+    // movió efectivo, ligado a la caja abierta. Amount con signo: + suma (más ingreso o más gasto), − resta.
+    public class FinancialAdjustment
+    {
+        [Key] public Guid AdjustmentId { get; set; }
+        [Required] public Guid BusinessId { get; set; }
+        public int Number { get; set; }
+        [MaxLength(10)] public string Kind { get; set; } = AdjustmentKinds.Income;
+        [MaxLength(10)] public string SourceType { get; set; } = AdjustmentSources.Payment;
+        public Guid SourceId { get; set; }
+        public DateTime SourceDate { get; set; }                       // fecha del original (su periodo de origen)
+        [MaxLength(200)] public string SourceText { get; set; } = "";
+        [Column(TypeName = "decimal(12,2)")] public decimal Amount { get; set; }
+        public DateTime Date { get; set; }                             // día del ajuste (periodo actual)
+        [Required, MaxLength(300)] public string Reason { get; set; } = null!;
+        public bool CashEffect { get; set; }
+        [MaxLength(20)] public string? Method { get; set; }
+        public Guid? CashSessionId { get; set; }
+        public Guid RecordedByUserId { get; set; }
+        public Guid AuthorizedByUserId { get; set; }
+        public bool SelfAuthorized { get; set; }                        // el dueño se autorizó a sí mismo (decisión 17)
+        [MaxLength(300)] public string? AuthorizationNote { get; set; }
+        public DateTime CreatedAt { get; set; } = DateTime.UtcNow;
+        public DateTime? VoidedAt { get; set; }
+        [MaxLength(300)] public string? VoidReason { get; set; }
+        public Guid? VoidedByUserId { get; set; }
+
+        [NotMapped] public string Code => $"AJU-{Number:0000}";
+    }
+
+    public static class AdjustmentKinds
+    {
+        public const string Income = "Income";     // ajuste de ingreso (corrige un cobro)
+        public const string Expense = "Expense";   // ajuste de gasto (corrige un gasto)
+    }
+
+    public static class AdjustmentSources
+    {
+        public const string Payment = "Payment";
+        public const string Expense = "Expense";
+    }
 }

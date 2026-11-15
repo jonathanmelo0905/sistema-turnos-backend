@@ -126,6 +126,29 @@ namespace AgendaApp.Controllers
             return Ok(await _conta.ConSaldoAsync(B, from, to, clientId, false));
         }
 
+        // T10: documentos de ajuste de ingreso y gasto (ver: quien ve la contabilidad; crear y anular: quien la gestiona)
+        [HttpGet("adjustments")]
+        public async Task<ActionResult> Adjustments([FromQuery] DateTime? from, [FromQuery] DateTime? to, [FromQuery] Guid? sourceId,
+            [FromServices] IAjustesService ajustes)
+        {
+            if (!await PuedeVer()) return SinVer();
+            return Ok(await ajustes.ListarAsync(B, from, to, sourceId));
+        }
+
+        [HttpPost("adjustments"), Idempotente]
+        public async Task<ActionResult> CreateAdjustment([FromBody] AjusteCrearDto dto, [FromServices] IAjustesService ajustes)
+        {
+            if (!await PuedeGestionar()) return SinGestionar();
+            return Responder(await ajustes.CrearAsync(B, U, _tenant.IsOwner, dto));
+        }
+
+        [HttpPost("adjustments/{id:guid}/void")]
+        public async Task<ActionResult> VoidAdjustment(Guid id, [FromBody] AnularDto dto, [FromServices] IAjustesService ajustes)
+        {
+            if (!await PuedeGestionar()) return SinGestionar();
+            return Responder(await ajustes.AnularAsync(B, id, U, dto.Reason));
+        }
+
         // T8: cobros sin caja por regularizar y pasar uno a la caja abierta (quien gestiona la contabilidad)
         [HttpGet("without-cash")]
         public async Task<ActionResult> WithoutCash()

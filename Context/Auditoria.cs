@@ -85,6 +85,7 @@ namespace AgendaApp.Context
         public const string SafeDeposit = "SafeDeposit";
         public const string ChargeStatus = "ChargeStatus";
         public const string CashContingency = "CashContingency";
+        public const string FinancialAdjustment = "FinancialAdjustment";
         public const string Payout = "Payout";
         public const string ClosureAdjustment = "ClosureAdjustment";
     }

@@ -112,6 +112,9 @@ namespace AgendaApp.Dtos
         public bool WithoutCash { get; set; }
         public string? AssignedSession { get; set; }
         public string? AssignNote { get; set; }
+        // T10: ya no se anula (caja o periodo cerrado): se corrige con un ajuste; suma de los ajustes vigentes
+        public bool Locked { get; set; }
+        public decimal Adjusted { get; set; }
         // Datos del turno (para la caja)
         public string? ClientName { get; set; }
         public string? ServiceName { get; set; }
@@ -199,6 +202,9 @@ namespace AgendaApp.Dtos
         public string? VoidReason { get; set; }
         public string? ClosedIn { get; set; }
         [System.Text.Json.Serialization.JsonIgnore] public int? ClosedNumber { get; set; }
+        // T10: su caja está cerrada (o su periodo): ya no se edita ni se anula, se corrige con un ajuste
+        public bool Locked { get; set; }
+        public decimal Adjusted { get; set; }
     }
 
     // ── Caja
@@ -488,6 +494,10 @@ namespace AgendaApp.Dtos
         // T8: cobros sin caja (contingencia) que siguen sin pasar a una caja
         public int WithoutCashCount { get; set; }
         public decimal WithoutCashAmount { get; set; }
+        // T10: ajustes de periodos anteriores hechos en el rango (entran al resultado de este periodo; el original no cambia)
+        public decimal AdjustmentsIncome { get; set; }
+        public decimal AdjustmentsExpense { get; set; }
+        public int Adjustments { get; set; }
     }
 
     public class DesgloseCierreDto
@@ -691,5 +701,44 @@ namespace AgendaApp.Dtos
         public decimal PerService { get; set; }
         public decimal? VsAveragePct { get; set; }      // % sobre o bajo el promedio del negocio por servicio
         public int Alerts { get; set; }
+    }
+
+    // Documento de ajuste de ingreso o gasto (T10)
+    public class AjusteCrearDto
+    {
+        [Required] public string SourceType { get; set; } = "";       // Payment | Expense
+        public Guid SourceId { get; set; }
+        // Con signo: + suma al original (más ingreso o más gasto), − resta (devolución, cobro de más, gasto menor)
+        [PesosEnteros] [Range(-100_000_000, 100_000_000, ErrorMessage = "El monto no es válido.")] public decimal Amount { get; set; }
+        [Required(ErrorMessage = "Escribe el motivo del ajuste."), MaxLength(300)] public string Reason { get; set; } = "";
+        // Solo si hoy se movió efectivo real: entra a la caja abierta
+        public bool CashEffect { get; set; }
+        // Si quien ajusta registró el original (solo el dueño puede autorizarse a sí mismo)
+        [MaxLength(300)] public string? AuthorizationNote { get; set; }
+    }
+
+    public class AjusteFinancieroDto
+    {
+        public Guid AdjustmentId { get; set; }
+        public string Code { get; set; } = "";
+        public string Kind { get; set; } = "";
+        public string SourceType { get; set; } = "";
+        public Guid SourceId { get; set; }
+        public string SourceText { get; set; } = "";
+        public DateTime SourceDate { get; set; }
+        public decimal Amount { get; set; }
+        public DateTime Date { get; set; }
+        public string Reason { get; set; } = "";
+        public bool CashEffect { get; set; }
+        public string? Method { get; set; }
+        public string? CashSession { get; set; }
+        public string? RecordedByName { get; set; }
+        public string? AuthorizedByName { get; set; }
+        public bool SelfAuthorized { get; set; }
+        public string? AuthorizationNote { get; set; }
+        public DateTime CreatedAt { get; set; }
+        public DateTime? VoidedAt { get; set; }
+        public string? VoidReason { get; set; }
+        public bool CanVoid { get; set; }
     }
 }

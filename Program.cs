@@ -100,6 +100,7 @@ builder.Services.AddScoped<IStatsService, StatsService>();
 builder.Services.AddScoped<AgendaApp.Services.Auditoria.IAuditoria, AgendaApp.Services.Auditoria.Auditoria>();
 builder.Services.AddScoped<AgendaApp.Services.Contabilidad.INominaService, AgendaApp.Services.Contabilidad.NominaService>();
 builder.Services.AddScoped<AgendaApp.Services.Contabilidad.ICajaService, AgendaApp.Services.Contabilidad.CajaService>();
+builder.Services.AddScoped<AgendaApp.Services.Contabilidad.IAjustesService, AgendaApp.Services.Contabilidad.AjustesService>();
 builder.Services.AddScoped<AgendaApp.Services.Contabilidad.IPeriodosCerrados, AgendaApp.Services.Contabilidad.PeriodosCerrados>();
 builder.Services.AddScoped<AgendaApp.Services.Contabilidad.IBloqueoContable, AgendaApp.Services.Contabilidad.BloqueoContable>();
 builder.Services.AddScoped<AgendaApp.Services.Contabilidad.ICierresService, AgendaApp.Services.Contabilidad.CierresService>();
@@ -259,6 +260,16 @@ if (args.Contains("limpiar-local") && app.Environment.IsDevelopment())
     using var scope = app.Services.CreateScope();
     Environment.ExitCode = await LimpiezaLocal.RunAsync(scope.ServiceProvider.GetRequiredService<AgendaProDbContext>(),
         scope.ServiceProvider.GetRequiredService<ILoggerFactory>().CreateLogger("Limpieza"), args);
+    return;
+}
+
+// Solo desarrollo: "dotnet run -- seed-sin-cobro [n]" repone turnos atendidos sin cobro en la Barbería Demo (para las pruebas)
+if (args.Contains("seed-sin-cobro") && app.Environment.IsDevelopment())
+{
+    using var scope = app.Services.CreateScope();
+    var n = int.TryParse(args.ElementAtOrDefault(Array.IndexOf(args, "seed-sin-cobro") + 1), out var cuantos) ? cuantos : 12;
+    await DemoHistorySeeder.SinCobroAsync(scope.ServiceProvider.GetRequiredService<AgendaProDbContext>(),
+        scope.ServiceProvider.GetRequiredService<ILoggerFactory>().CreateLogger("Seed"), n);
     return;
 }
 

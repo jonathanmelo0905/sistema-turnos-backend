@@ -111,6 +111,34 @@ namespace AgendaApp.Services
             await CobrosAsync(db, b.BusinessId, logger);
         }
 
+        // Solo desarrollo: "dotnet run -- seed-sin-cobro [n]" agrega n turnos atendidos SIN cobro en días pasados (8 a 25
+        // días atrás, por defecto 12) a la Barbería Demo. Las pruebas de cobro los van gastando: este comando los repone.
+        public static async Task SinCobroAsync(AgendaProDbContext db, ILogger logger, int n)
+        {
+            var b = await db.Businesses.FirstOrDefaultAsync(x => x.Name == Empresa);
+            if (b == null) { logger.LogWarning("No existe la empresa {Empresa}.", Empresa); return; }
+            var staff = await db.UserServices.Where(us => us.User.BusinessId == b.BusinessId && us.User.Active && us.Service.Active)
+                .Select(us => new { us.UserId, us.ServiceId, us.Service.DurationMin, us.Service.Price }).ToListAsync();
+            var clientes = await db.Clients.Where(c => c.BusinessId == b.BusinessId).Select(c => c.ClientId).ToListAsync();
+            if (staff.Count == 0 || clientes.Count == 0) return;
+            var rnd = new Random();
+            var hoy = FechaColombia.Hoy;
+            for (var i = 0; i < n; i++)
+            {
+                var s = staff[rnd.Next(staff.Count)];
+                var inicio = hoy.AddDays(-rnd.Next(8, 26)).AddHours(rnd.Next(9, 17)).AddMinutes(15 * rnd.Next(4));
+                db.Appointments.Add(new Appointment
+                {
+                    AppointmentId = Guid.NewGuid(), BusinessId = b.BusinessId, ClientId = clientes[rnd.Next(clientes.Count)], UserId = s.UserId,
+                    serviceId = s.ServiceId, DateTimeStart = inicio, DateTimeEnd = inicio.AddMinutes(s.DurationMin), Price = s.Price,
+                    Status = AppointmentStatus.Completed, Source = "Mostrador", Notes = Marca,
+                    CreatedAt = inicio.AddDays(-1).ToUniversalTime(), CompletedAt = inicio.AddMinutes(s.DurationMin)
+                });
+            }
+            await db.SaveChangesAsync();
+            logger.LogInformation("Turnos atendidos sin cobro agregados: {N}.", n);
+        }
+
         // Contabilidad: cobra los turnos atendidos del historial que aún no tienen cobro (medios y propinas variados)
         private static async Task CobrosAsync(AgendaProDbContext db, Guid businessId, ILogger logger)
         {

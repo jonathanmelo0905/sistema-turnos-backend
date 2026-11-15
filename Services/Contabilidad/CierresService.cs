@@ -259,10 +259,17 @@ namespace AgendaApp.Services.Contabilidad
                 && (a.Status == AppointmentStatus.Pending || a.Status == AppointmentStatus.Confirmed
                     || a.Status == AppointmentStatus.InProgress || a.Status == AppointmentStatus.PendingOutOfHours));
 
+            // T10: ajustes de periodos anteriores hechos en este rango (el original no cambia; la diferencia se explica aquí)
+            var docsAjuste = await _context.FinancialAdjustments.AsNoTracking()
+                .Where(a => a.BusinessId == businessId && a.VoidedAt == null && a.Date >= from && a.Date <= to)
+                .Select(a => new { a.Kind, a.Amount }).ToListAsync();
+            var ajIngreso = docsAjuste.Where(a => a.Kind == AdjustmentKinds.Income).Sum(a => a.Amount);
+            var ajGasto = docsAjuste.Where(a => a.Kind == AdjustmentKinds.Expense).Sum(a => a.Amount);
+
             var recaudo = cobros.Sum(c => c.Amount);
             var gastosTotal = gastos.Sum(g => g.Amount);
             var costo = equipo.Sum(e => e.Cost);
-            var utilidad = recaudo - gastosTotal - costo;
+            var utilidad = recaudo + ajIngreso - gastosTotal - ajGasto - costo;
             var produccion = filas.Sum(f => f.Total);
 
             var totales = new TotalesCierreDto
@@ -286,7 +293,10 @@ namespace AgendaApp.Services.Contabilidad
                 Regularized = cobros.Where(c => c.Regularizado).Sum(c => c.Amount),
                 // T8: cobros sin caja (contingencia) que aún no pasan a una caja
                 WithoutCashCount = cobros.Count(c => c.SinCaja),
-                WithoutCashAmount = cobros.Where(c => c.SinCaja).Sum(c => c.Amount + c.Tip)
+                WithoutCashAmount = cobros.Where(c => c.SinCaja).Sum(c => c.Amount + c.Tip),
+                AdjustmentsIncome = ajIngreso,
+                AdjustmentsExpense = ajGasto,
+                Adjustments = docsAjuste.Count
             };
 
             var desglose = new DesgloseCierreDto

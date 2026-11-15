@@ -58,6 +58,7 @@ namespace AgendaApp.Context
         public DbSet<CashHandover> CashHandovers { get; set; }
         public DbSet<CashMovement> CashMovements { get; set; }
         public DbSet<SafeDeposit> SafeDeposits { get; set; }
+        public DbSet<FinancialAdjustment> FinancialAdjustments { get; set; }
         public DbSet<AuditChainHead> AuditChainHeads { get; set; }
         public DbSet<IdempotencyKey> IdempotencyKeys { get; set; }
 
@@ -373,6 +374,12 @@ namespace AgendaApp.Context
             ColN<AppointmentPayment>(x => x.RegularizationApprovedByUserId); ColN<AppointmentPayment>(x => x.CountedInSessionId);
             ColN<Appointment>(x => x.ChargeDecidedByUserId);
             ColN<AppointmentPayment>(x => x.AssignedByUserId); ColN<Business>(x => x.CashContingencyByUserId);
+            Col<FinancialAdjustment>(x => x.AdjustmentId); Col<FinancialAdjustment>(x => x.BusinessId); Col<FinancialAdjustment>(x => x.SourceId);
+            Col<FinancialAdjustment>(x => x.RecordedByUserId); Col<FinancialAdjustment>(x => x.AuthorizedByUserId);
+            ColN<FinancialAdjustment>(x => x.CashSessionId); ColN<FinancialAdjustment>(x => x.VoidedByUserId);
+            modelBuilder.Entity<FinancialAdjustment>().HasIndex(x => new { x.BusinessId, x.Number }).IsUnique().HasDatabaseName("IX_FinancialAdjustments_Business_Number");
+            modelBuilder.Entity<FinancialAdjustment>().HasIndex(x => x.SourceId).HasDatabaseName("IX_FinancialAdjustments_Source");
+            modelBuilder.Entity<FinancialAdjustment>().HasIndex(x => x.CashSessionId).HasDatabaseName("IX_FinancialAdjustments_CashSession");
             modelBuilder.Entity<SafeDeposit>().HasIndex(x => new { x.BusinessId, x.Date }).HasDatabaseName("IX_SafeDeposits_Business_Date");
             ColN<AppointmentPayment>(x => x.CashSessionId); ColN<Expense>(x => x.CashSessionId); ColN<WorkerAdvance>(x => x.CashSessionId);
             modelBuilder.Entity<AppointmentPayment>().HasIndex(x => x.CashSessionId).HasDatabaseName("IX_AppointmentPayments_CashSession");
