@@ -68,6 +68,8 @@ namespace AgendaApp.Dtos
     public class AdicionalesTurnoDto
     {
         public decimal ServicePrice { get; set; }
+        // T13: el turno no tiene precio congelado (cuenta como 0; no se cobra ni se agregan adicionales)
+        public bool PriceUnavailable { get; set; }
         public decimal ExtrasTotal { get; set; }
         public decimal Total { get; set; }
         public decimal Paid { get; set; }

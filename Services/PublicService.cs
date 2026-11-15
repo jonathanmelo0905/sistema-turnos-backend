@@ -855,7 +855,7 @@ namespace AgendaApp.Services
                     End = a.DateTimeEnd,
                     ServiceId = a.serviceId,
                     ServiceName = a.Service.Name,
-                    Price = a.Price ?? a.Service.Price,
+                    Price = a.Price,
                     ListPrice = a.ListPrice,
                     ValleyDiscountPct = a.ValleyDiscountPct,
                     UserId = a.UserId,

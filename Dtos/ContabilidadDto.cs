@@ -143,6 +143,8 @@ namespace AgendaApp.Dtos
         // Total a cobrar: precio del servicio + adicionales
         public decimal Price { get; set; }
         public decimal ServicePrice { get; set; }
+        // T13: el turno no tiene precio congelado (cuenta como 0; no se cobra)
+        public bool PriceUnavailable { get; set; }
         public decimal ExtrasTotal { get; set; }
         public decimal Paid { get; set; }
         public decimal Tips { get; set; }

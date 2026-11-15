@@ -698,7 +698,7 @@ namespace AgendaApp.Services.Contabilidad
             {
                 a.AppointmentId, a.DateTimeStart, a.ClientId, Cliente = a.Client.Name, Servicio = a.Service.Name, a.UserId,
                 a.ChargeStatus, a.ChargeNote, a.ChargeDecidedByUserId,
-                Total = (a.Price ?? a.Service.Price)
+                Total = (a.Price ?? 0)
                         + (_context.AppointmentExtras.Where(x => x.AppointmentId == a.AppointmentId && x.VoidedAt == null).Sum(x => (decimal?)(x.UnitPrice * x.Quantity)) ?? 0),
                 Pagado = a.Payments.Where(p => p.VoidedAt == null).Sum(p => (decimal?)p.Amount) ?? 0
             }).ToListAsync();

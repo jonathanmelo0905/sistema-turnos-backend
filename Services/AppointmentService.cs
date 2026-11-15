@@ -869,7 +869,7 @@ namespace AgendaApp.Services
             ServiceId = a.serviceId,
             ServiceName = a.Service.Name,
             DurationMin = MySqlDbFunctionsExtensions.DateDiffMinute(EF.Functions, a.DateTimeStart, a.DateTimeEnd),
-            Price = a.Price ?? a.Service.Price,
+            Price = a.Price,
             ListPrice = a.ListPrice,
             ValleyDiscountPct = a.ValleyDiscountPct,
             DateTimeStart = a.DateTimeStart,

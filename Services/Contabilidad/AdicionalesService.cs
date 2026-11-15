@@ -126,6 +126,7 @@ namespace AgendaApp.Services.Contabilidad
                 return ("Solo quien atiende el turno o quien gestiona la contabilidad agrega adicionales.", ServiceErrorType.Unauthorized);
             if (a.Status is not (AppointmentStatus.Completed or AppointmentStatus.InProgress))
                 return ("Los adicionales se agregan con el turno en atención o finalizado.", ServiceErrorType.BadRequest);
+            if (a.Price == null) return (PrecioHistorico.NoDisponible, ServiceErrorType.Conflict);
             var bloqueo = await _periodos.BloqueoAsync(businessId, a.DateTimeStart)
                           ?? await _periodos.BloqueoAsync(businessId, FechaColombia.Hoy, "Hoy");
             return bloqueo != null ? (bloqueo, ServiceErrorType.Conflict) : null;
@@ -185,12 +186,13 @@ namespace AgendaApp.Services.Contabilidad
                 .ThenByDescending(o => vendidos.GetValueOrDefault(o.ExtraId))
                 .ThenBy(o => o.Name).ToList();
 
-            var precio = a.Price ?? a.Service.Price;
+            var precio = a.Price ?? 0;
             var extras = lineas.Sum(l => l.Total);
             var bloqueo = await NoEditableAsync(businessId, a, callerId, puedeGestionar);
             return ServiceResult<AdicionalesTurnoDto>.Ok(new AdicionalesTurnoDto
             {
                 ServicePrice = precio,
+                PriceUnavailable = a.Price == null,
                 ExtrasTotal = extras,
                 Total = precio + extras,
                 Paid = await PagadoAsync(appointmentId),
@@ -287,7 +289,7 @@ namespace AgendaApp.Services.Contabilidad
             var precio = Dinero.Redondear(dto.UnitPrice);
             if (ValidarPrecio(linea.ListPrice, precio, dto.PriceNote) is { } m) return ServiceResult<AdicionalesTurnoDto>.BadRequest(m);
 
-            var nuevoTotal = (a.Price ?? a.Service.Price) + await ExtrasVigentesAsync(appointmentId, lineId) + precio * dto.Quantity;
+            var nuevoTotal = (a.Price ?? 0) + await ExtrasVigentesAsync(appointmentId, lineId) + precio * dto.Quantity;
             var pagado = await PagadoAsync(appointmentId);
             if (pagado > nuevoTotal)
                 return ServiceResult<AdicionalesTurnoDto>.Conflict($"Ya se cobraron {Pesos(pagado)} y el turno quedaría en {Pesos(nuevoTotal)}. Anula primero el cobro.");
@@ -321,7 +323,7 @@ namespace AgendaApp.Services.Contabilidad
             var linea = await _context.AppointmentExtras.FirstOrDefaultAsync(x => x.AppointmentExtraId == lineId && x.AppointmentId == appointmentId && x.VoidedAt == null);
             if (linea == null) return ServiceResult<AdicionalesTurnoDto>.NotFound("Ese adicional ya no está en el turno.");
 
-            var nuevoTotal = (a.Price ?? a.Service.Price) + await ExtrasVigentesAsync(appointmentId, lineId);
+            var nuevoTotal = (a.Price ?? 0) + await ExtrasVigentesAsync(appointmentId, lineId);
             var pagado = await PagadoAsync(appointmentId);
             if (pagado > nuevoTotal)
                 return ServiceResult<AdicionalesTurnoDto>.Conflict($"Ya se cobraron {Pesos(pagado)} y sin este adicional el turno queda en {Pesos(nuevoTotal)}. Anula primero el cobro.");

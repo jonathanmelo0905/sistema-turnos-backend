@@ -40,7 +40,6 @@ namespace AgendaApp.Services.Contabilidad
                     .Select(a => new
                     {
                         a.AppointmentId, a.Status, a.DateTimeStart, a.Price, a.Notes,
-                        ServicePrice = a.Service.Price,
                         Extras = a.Extras.Where(x => x.VoidedAt == null).Sum(x => (decimal?)(x.UnitPrice * x.Quantity)) ?? 0
                     }).ToListAsync();
                 var porTurno = turnos.ToDictionary(t => t.AppointmentId);
@@ -85,7 +84,7 @@ namespace AgendaApp.Services.Contabilidad
                 foreach (var g in pagosVig.GroupBy(p => p.AppointmentId))
                 {
                     if (!porTurno.TryGetValue(g.Key, out var t)) { hallazgos.Add($"Cobro de un turno que no existe ({g.Key})."); continue; }
-                    var total = (t.Price ?? t.ServicePrice) + t.Extras;
+                    var total = (t.Price ?? 0) + t.Extras;
                     var cobrado = g.Sum(p => p.Amount);
                     if (cobrado > total)
                         hallazgos.Add($"Turno {t.DateTimeStart:yyyy-MM-dd HH:mm} ({g.Key}): cobrado {cobrado:N0} > total {total:N0}.");
@@ -138,7 +137,11 @@ namespace AgendaApp.Services.Contabilidad
 
                 // 8. Datos que el cálculo en vivo toma de valores actuales
                 var completados = turnos.Where(t => t.Status == AppointmentStatus.Completed).ToList();
+                // T13: sin precio congelado = "precio histórico no disponible" (cuenta como 0; nunca el precio del catálogo)
                 var sinPrecio = completados.Count(t => t.Price == null);
+                foreach (var t in turnos.Where(t => t.Price == null && t.Status is AppointmentStatus.Completed or AppointmentStatus.InProgress))
+                    hallazgos.Add($"Turno {t.DateTimeStart:yyyy-MM-dd HH:mm} ({t.AppointmentId}, {t.Status}): precio histórico no disponible (cuenta como 0).");
+                var sinPrecioTodos = turnos.Count(t => t.Price == null);
                 var demo = turnos.Count(t => t.Notes != null && t.Notes.Contains("[historial-demo]"));
 
                 R("");
@@ -155,7 +158,7 @@ namespace AgendaApp.Services.Contabilidad
 
                 // Huella: igual antes y después de una migración que no debe tocar datos
                 huella.AppendLine($"empresa {b}");
-                huella.AppendLine($"  turnos {turnos.Count} finalizados {completados.Count} produccion {completados.Sum(t => (t.Price ?? t.ServicePrice) + t.Extras):F0}");
+                huella.AppendLine($"  turnos {turnos.Count} finalizados {completados.Count} produccion {completados.Sum(t => (t.Price ?? 0) + t.Extras):F0} sinprecio {sinPrecioTodos}");
                 huella.AppendLine($"  cobros {pagos.Count} vigentes {pagosVig.Count} monto {pagosVig.Sum(p => p.Amount):F0} propina {pagosVig.Sum(p => p.Tip):F0}");
                 huella.AppendLine($"  gastos {gastos.Count} vigentes {gastos.Where(x => x.VoidedAt == null).Sum(x => x.Amount):F0}");
                 huella.AppendLine($"  cuadres {cuadres.Count} contado {cuadres.Sum(c => c.Counted):F0} diferencia {cuadres.Sum(c => c.Difference):F0}");

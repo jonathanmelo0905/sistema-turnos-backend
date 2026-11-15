@@ -144,7 +144,7 @@ namespace AgendaApp.Services
         {
             var sinCobro = await db.Appointments
                 .Where(a => a.BusinessId == businessId && a.Notes == Marca && a.Status == AppointmentStatus.Completed && !a.Payments.Any())
-                .Select(a => new { a.AppointmentId, a.DateTimeStart, Precio = a.Price ?? a.Service.Price })
+                .Select(a => new { a.AppointmentId, a.DateTimeStart, Precio = a.Price ?? 0 })
                 .ToListAsync();
             var rnd = new Random(7);
             string[] medios = { "Efectivo", "Efectivo", "Efectivo", "Nequi", "Nequi", "Daviplata", "Tarjeta", "Transferencia" };

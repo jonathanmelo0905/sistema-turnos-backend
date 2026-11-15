@@ -82,7 +82,7 @@ namespace AgendaApp.Services.Contabilidad
                             && a.DateTimeStart >= desde && a.DateTimeStart < hasta
                             && (userId == null || a.UserId == userId))
                 .Select(a => new Fila(a.AppointmentId, a.UserId, a.DateTimeStart, a.Client.Name ?? "Cliente", a.serviceId, a.Service.Name,
-                    a.Price ?? a.Service.Price,
+                    a.Price ?? 0,
                     a.Payments.Where(p => p.VoidedAt == null).Sum(p => (decimal?)p.Tip) ?? 0,
                     a.Payments.Where(p => p.VoidedAt == null).Sum(p => (decimal?)p.Amount) ?? 0,
                     a.Payments.Where(p => p.VoidedAt == null && p.TipStatus == TipStatuses.Delivered).Sum(p => (decimal?)p.Tip) ?? 0,
@@ -180,7 +180,7 @@ namespace AgendaApp.Services.Contabilidad
                 {
                     p.PaymentId, p.AppointmentId, p.Appointment.UserId, Fecha = p.Appointment.DateTimeStart, Cliente = p.Appointment.Client.Name ?? "Cliente",
                     ServiceId = p.Appointment.serviceId, Servicio = p.Appointment.Service.Name, p.Appointment.ListPrice,
-                    Precio = p.Appointment.Price ?? p.Appointment.Service.Price, p.Amount, p.Tip, p.TipStatus,
+                    Precio = p.Appointment.Price ?? 0, p.Amount, p.Tip, p.TipStatus,
                     Ajustes = _context.FinancialAdjustments.Where(a => a.SourceId == p.PaymentId && a.VoidedAt == null).Sum(a => (decimal?)a.Amount) ?? 0
                 })
                 .ToListAsync();
@@ -507,7 +507,7 @@ namespace AgendaApp.Services.Contabilidad
                 .Select(e => new { e.Date, e.Amount }).ToListAsync();
             var prod = await _context.Appointments.AsNoTracking()
                 .Where(a => a.BusinessId == businessId && a.Status == AppointmentStatus.Completed && a.DateTimeStart >= inicio && a.DateTimeStart < fin)
-                .Select(a => new { a.DateTimeStart, Precio = (a.Price ?? a.Service.Price)
+                .Select(a => new { a.DateTimeStart, Precio = (a.Price ?? 0)
                     + (a.Extras.Where(x => x.VoidedAt == null).Sum(x => (decimal?)(x.UnitPrice * x.Quantity)) ?? 0) }).ToListAsync();
 
             var meses = new List<MesContableDto>();

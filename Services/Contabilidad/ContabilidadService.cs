@@ -209,7 +209,7 @@ namespace AgendaApp.Services.Contabilidad
                 .ToListAsync();
 
             var cierre = await _periodos.CierreEnAsync(businessId, a.DateTimeStart);
-            var precioServicio = a.Price ?? a.Service.Price;
+            var precioServicio = a.Price ?? 0;
             var extras = await ExtrasAsync(appointmentId);
             var precio = precioServicio + extras;
             var pagado = pagos.Where(p => p.VoidedAt == null).Sum(p => p.Amount);
@@ -228,6 +228,7 @@ namespace AgendaApp.Services.Contabilidad
                 CashResponsible = caja == null ? null : await _context.Users.Where(u => u.UserId == caja.ResponsibleUserId).Select(u => u.Name).FirstOrDefaultAsync(),
                 Price = precio,
                 ServicePrice = precioServicio,
+                PriceUnavailable = a.Price == null,
                 ExtrasTotal = extras,
                 Paid = pagado,
                 Tips = pagos.Where(p => p.VoidedAt == null).Sum(p => p.Tip),
@@ -318,7 +319,8 @@ namespace AgendaApp.Services.Contabilidad
             if (caja == null && dto.Items.Any(i => Metodo(i.Method) == Efectivo) && await CajaCuadradaAsync(businessId, hoy, Efectivo))
                 return ServiceResult<CobrosTurnoDto>.Conflict("La caja de hoy ya se cuadró: un cobro en efectivo ya no entra en ese cuadre. Regístralo con otro medio o pídele a quien gestiona la contabilidad que lo resuelva.");
 
-            var precio = (a.Price ?? a.Service.Price) + await ExtrasAsync(appointmentId);
+            if (a.Price == null) return ServiceResult<CobrosTurnoDto>.Conflict(PrecioHistorico.NoDisponible);
+            var precio = a.Price.Value + await ExtrasAsync(appointmentId);
             var pagado = await _context.AppointmentPayments.Where(p => p.AppointmentId == appointmentId && p.VoidedAt == null)
                 .SumAsync(p => (decimal?)p.Amount) ?? 0;
             var nuevo = dto.Items.Sum(i => i.Amount);
@@ -420,7 +422,8 @@ namespace AgendaApp.Services.Contabilidad
             var extras = await ExtrasAsync(appointmentId);
             var pagado = await _context.AppointmentPayments.Where(p => p.AppointmentId == appointmentId && p.VoidedAt == null)
                 .SumAsync(p => (decimal?)p.Amount) ?? 0;
-            var precio = a.Price ?? a.Service.Price;
+            if (a.Price == null) return ServiceResult<CobrosTurnoDto>.Conflict(PrecioHistorico.NoDisponible);
+            var precio = a.Price ?? 0;
             if (estado == ChargeStatuses.Courtesy)
             {
                 if (pagado > 0) return ServiceResult<CobrosTurnoDto>.BadRequest("Ya tiene cobros: una cortesía es del servicio completo. Anula los cobros o déjalo pendiente.");
