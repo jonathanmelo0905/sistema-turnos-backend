@@ -33,4 +33,9 @@
     <None Remove="Tests\**" />
   </ItemGroup>
 
+  <!-- Finanzas 2 T16: la guía para el contador va dentro de la API y sale en cada exportación -->
+  <ItemGroup>
+    <EmbeddedResource Include="Recursos\GuiaContador.md" LogicalName="AgendaApp.Recursos.GuiaContador.md" />
+  </ItemGroup>
+
 </Project>

@@ -107,6 +107,7 @@ namespace AgendaApp.Context
         public const string Payout = "Payout";
         public const string ClosureAdjustment = "ClosureAdjustment";
         public const string PersonalData = "PersonalData";
+        public const string Export = "Export";         // T16: exportación para el contador (con el hash del manifiesto)
     }
 
     // Hash de cada fila de la bitácora: SHA-256 de sus datos + el hash de la fila anterior de la empresa

@@ -400,6 +400,20 @@ namespace AgendaApp.Controllers
             return Ok(new VerificacionAuditoriaDto { Records = r.Filas, Intact = r.Integra, Problem = r.Problema });
         }
 
+        // T16 (REGLAS-CONTABLES §11): exportación para el contador (ZIP con 12 CSV, diccionario, guía y manifiesto).
+        // Trae la bitácora: solo quien gestiona la contabilidad. Queda registrada con el hash del manifiesto.
+        [HttpGet("export")]
+        public async Task<ActionResult> Export([FromQuery] DateTime from, [FromQuery] DateTime to,
+            [FromServices] AgendaApp.Services.Contabilidad.IExportacionContable exportacion)
+        {
+            if (!await PuedeGestionar()) return SinGestionar();
+            if (from == default || to == default) return BadRequest("Elige el periodo (desde y hasta).");
+            var (zip, nombre, hash) = await exportacion.GenerarAsync(B, U, from, to);
+            Response.Headers["X-Manifest-Sha256"] = hash;
+            Response.Headers.AccessControlExposeHeaders = "Content-Disposition, X-Manifest-Sha256";
+            return File(zip, "application/zip", nombre);
+        }
+
         // T14: el dueño compara la cadena con el conteo y el hash de un correo de ancla
         [HttpPost("audit/verify-anchor")]
         public async Task<ActionResult> VerifyAnchor([FromBody] VerificarAnclaDto dto)
