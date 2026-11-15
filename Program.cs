@@ -202,7 +202,7 @@ if (string.IsNullOrWhiteSpace(app.Configuration["Turnstile:SecretKey"]))
 // Producción (Railway): con Db:MigrarAlIniciar=true aplica las migraciones pendientes al arrancar,
 // antes que cualquier otra cosa que lea la base
 if (app.Configuration.GetValue<bool>("Db:MigrarAlIniciar") && !args.Contains("crear-operador") && !args.Contains("probar-correo")
-    && !args.Contains("revisar-contabilidad"))
+    && !args.Contains("revisar-contabilidad") && !args.Contains("limpiar-local"))
 {
     using var scope = app.Services.CreateScope();
     var db = scope.ServiceProvider.GetRequiredService<AgendaProDbContext>();
@@ -250,6 +250,15 @@ if (args.Contains("seed-historial") && app.Environment.IsDevelopment())
     using var scope = app.Services.CreateScope();
     await DemoHistorySeeder.RunAsync(scope.ServiceProvider.GetRequiredService<AgendaProDbContext>(),
         scope.ServiceProvider.GetRequiredService<ILoggerFactory>().CreateLogger("Seed"));
+    return;
+}
+
+// Solo desarrollo: "dotnet run -- limpiar-local --conservar "A|B" [--confirmar]" deja la base local limpia (Services/LimpiezaLocal.cs)
+if (args.Contains("limpiar-local") && app.Environment.IsDevelopment())
+{
+    using var scope = app.Services.CreateScope();
+    Environment.ExitCode = await LimpiezaLocal.RunAsync(scope.ServiceProvider.GetRequiredService<AgendaProDbContext>(),
+        scope.ServiceProvider.GetRequiredService<ILoggerFactory>().CreateLogger("Limpieza"), args);
     return;
 }
 

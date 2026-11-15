@@ -120,15 +120,22 @@ namespace AgendaApp.Services
                 .ToListAsync();
             var rnd = new Random(7);
             string[] medios = { "Efectivo", "Efectivo", "Efectivo", "Nequi", "Nequi", "Daviplata", "Tarjeta", "Transferencia" };
+            var cobrados = 0;
             foreach (var a in sinCobro)
+            {
+                // Uno de cada diez queda sin cobro (como en la vida real; las pruebas de cobro los usan)
+                if (rnd.Next(10) == 0) continue;
+                var propina = rnd.Next(5) == 0 ? 5000 : 0;
                 db.AppointmentPayments.Add(new AppointmentPayment
                 {
                     PaymentId = Guid.NewGuid(), BusinessId = businessId, AppointmentId = a.AppointmentId, Amount = a.Precio,
-                    Tip = rnd.Next(5) == 0 ? 5000 : 0, Method = medios[rnd.Next(medios.Length)], PaidOn = a.DateTimeStart.Date,
-                    CreatedAt = DateTime.UtcNow
+                    Tip = propina, TipStatus = propina > 0 ? TipStatuses.Held : null, Method = medios[rnd.Next(medios.Length)],
+                    PaidOn = a.DateTimeStart.Date, CreatedAt = DateTime.UtcNow
                 });
+                cobrados++;
+            }
             await db.SaveChangesAsync();
-            if (sinCobro.Count > 0) logger.LogInformation("Cobros demo: {N} turnos atendidos del historial quedaron cobrados.", sinCobro.Count);
+            if (sinCobro.Count > 0) logger.LogInformation("Cobros demo: {N} de {T} turnos atendidos del historial quedaron cobrados (el resto, sin cobro).", cobrados, sinCobro.Count);
         }
 
         private static int ElegirHora(Random rnd, int[] peso, int cierre)

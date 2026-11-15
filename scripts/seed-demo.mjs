@@ -7,7 +7,7 @@ const PASSWORD = 'Demo1234*';
 async function call(method, path, body, token) {
   const res = await fetch(API + path, {
     method,
-    headers: { 'Content-Type': 'application/json', ...(token && { Authorization: `Bearer ${token}` }) },
+    headers: { 'Content-Type': 'application/json', 'X-Captcha-Token': 'XXXX.DUMMY.TOKEN.XXXX', ...(token && { Authorization: `Bearer ${token}` }) },
     body: body ? JSON.stringify(body) : undefined
   });
   const text = await res.text();
@@ -23,6 +23,13 @@ await call('POST', '/Auth/register-business', {
   phone: '3001234567', address: 'Calle 10 #5-20',
   adminName: 'Daniela Dueña', adminEmail: 'owner@demo.com', password: PASSWORD, planId: 2, acceptTerms: true
 });
+// La empresa nace pendiente: la aprueba el operador local (TURNOS_OPERADOR / TURNOS_OPERADOR_CLAVE; por defecto el de prueba)
+{
+  const op = await call('POST', '/Auth/login', { email: process.env.TURNOS_OPERADOR ?? 'operador@turnos.local', password: process.env.TURNOS_OPERADOR_CLAVE ?? 'Operador1234' });
+  const pendientes = await call('GET', '/platform/businesses?status=Pending', null, op.token);
+  const demo = (Array.isArray(pendientes) ? pendientes : pendientes.items ?? []).find(b => b.name === 'Barbería Demo');
+  await call('POST', `/platform/businesses/${demo.businessId}/approve`, {}, op.token);
+}
 const owner = await login('owner@demo.com');
 const { token, businessId } = owner;
 console.log('Empresa creada', businessId);
@@ -60,9 +67,13 @@ const catalog = [
   ['Tinte', 'Coloración completa', 60, 60000],
   ['Corte infantil', 'Menores de 12 años', 25, 18000]
 ];
+// Dos categorías (los adicionales se ofrecen por categoría): cortes, y barba y color
+const catCortes = await call('POST', '/Categories', { name: 'Cortes' }, token);
+const catBarba = await call('POST', '/Categories', { name: 'Barba y color' }, token);
+const categoriaDe = n => ['Arreglo de barba', 'Tinte'].includes(n) ? catBarba.categoryId : catCortes.categoryId;
 const services = [];
 for (const [name, description, durationMin, price] of catalog)
-  services.push(await call('POST', '/Services', { businessId, name, description, durationMin, price }, token));
+  services.push(await call('POST', '/Services', { businessId, name, description, durationMin, price, categoryId: categoriaDe(name) }, token));
 const sid = services.map(s => s.serviceId);
 
 // 5. Servicios y horario de cada colaborador (con pausa de almuerzo)
