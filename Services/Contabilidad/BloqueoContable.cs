@@ -14,10 +14,12 @@ namespace AgendaApp.Services.Contabilidad
     // El cierre de periodo, el de caja y cada movimiento toman el mismo bloqueo de empresa: una operación que llega
     // mientras otra cierra espera, y al entrar ve lo que la otra dejó (o el cierre la rechaza, o queda en el acta).
     //
-    // Por qué la revisión va después del bloqueo: en MySQL (REPEATABLE READ) la foto de lectura de la transacción se toma
-    // en la primera lectura normal. El bloqueo (lectura con FOR UPDATE) va primero, así que la revisión ya ve el cierre
-    // que otra transacción confirmó mientras esta esperaba. Ninguna lectura normal debe ir antes de EntrarAsync dentro
-    // de la misma transacción.
+    // Por qué la revisión va después del bloqueo: así ve el cierre que otra transacción confirmó mientras esta esperaba.
+    // La transacción es READ COMMITTED (la abra este protocolo o el filtro [Idempotente], que la abre antes y este la
+    // reusa): cada lectura ve lo último confirmado. Con REPEATABLE READ la foto se tomaría en la primera lectura normal y
+    // una lectura anterior al bloqueo (por ejemplo, validar la categoría de un gasto) dejaría la revisión con datos viejos.
+    // Solo las transacciones propias de la agenda (reservar, reprogramar, cambiar servicio) siguen en REPEATABLE READ por
+    // sus bloqueos de rango; ellas llaman a EntrarAsync antes de cualquier otra lectura.
     public interface IBloqueoContable
     {
         // Pasos 1–3. Si alguna fecha cae en un periodo cerrado, Error trae el mensaje (responder 409) y no se escribe nada.
@@ -63,7 +65,7 @@ namespace AgendaApp.Services.Contabilidad
         public async Task<Entrada> EntrarAsync(Guid businessId, params (DateTime Fecha, string Que)[] fechas)
         {
             var propia = _context.Database.CurrentTransaction == null;
-            var entrada = new Entrada(propia ? await _context.Database.BeginTransactionAsync() : null);
+            var entrada = new Entrada(propia ? await _context.Database.BeginTransactionAsync(System.Data.IsolationLevel.ReadCommitted) : null);
             await _context.Database.ExecuteSqlInterpolatedAsync($"SELECT BusinessId FROM Businesses WHERE BusinessId = {businessId} FOR UPDATE");
             entrada.Error = await PeriodoAsync(businessId, fechas);
             return entrada;
