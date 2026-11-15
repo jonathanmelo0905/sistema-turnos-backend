@@ -15,8 +15,12 @@ namespace AgendaApp.Services.Contabilidad
         // Una línea por turno; los adicionales vendidos van como líneas aparte del mismo turno con su modo de comisión
         // (ExtraModo: null = servicio; Service = igual que el servicio; Own = ExtraPct propio; None = todo para la empresa)
         // PropinaEntregada: la parte de Propina que se entregó en el momento (T6); el resto queda en custodia y se paga aquí
+        // T11 (base de la comisión): Base = "Attended" (por la fecha del servicio) o "Collected" (por cada pago: Precio es la
+        // parte pagada y Fraccion la proporción del servicio que cubre ese pago; un fijo por servicio se paga en esa proporción).
+        // Fecha es siempre la del servicio (define el porcentaje); PagoId y PrecioLista quedan en el comprobante.
         public record Linea(Guid AppointmentId, DateTime Fecha, string Cliente, Guid ServiceId, string Servicio, decimal Precio, decimal Propina,
-            string? ExtraModo = null, decimal? ExtraPct = null, decimal PropinaEntregada = 0)
+            string? ExtraModo = null, decimal? ExtraPct = null, decimal PropinaEntregada = 0,
+            string? Base = null, decimal Fraccion = 1, Guid? PagoId = null, decimal? PrecioLista = null)
         {
             public bool EsAdicional => ExtraModo != null;
             // Suma a la producción del trabajador (tope, tramos y % de comisión)
@@ -30,7 +34,7 @@ namespace AgendaApp.Services.Contabilidad
         public record Anticipo(Guid Id, DateTime Fecha, decimal Monto, string? Nota);
 
         public record LineaCalculada(Guid AppointmentId, DateTime Fecha, string Cliente, string Servicio, decimal Precio,
-            decimal Comision, string Tasa, decimal Propina);
+            decimal Comision, string Tasa, decimal Propina, Linea? Origen = null);
         public record TramoCalculado(decimal Desde, decimal? Hasta, decimal Pct, decimal Base, decimal Valor);
 
         public class Resultado
@@ -111,7 +115,7 @@ namespace AgendaApp.Services.Contabilidad
                     {
                         var (valor, tasa) = l.EsAdicional ? AdicionalComoServicio(e, l) : PorLinea(e, l);
                         variable += valor;
-                        calculadas.Add(new LineaCalculada(l.AppointmentId, l.Fecha, l.Cliente, l.Servicio, l.Precio, valor, tasa, l.Propina));
+                        calculadas.Add(new LineaCalculada(l.AppointmentId, l.Fecha, l.Cliente, l.Servicio, l.Precio, valor, tasa, l.Propina, l));
                     }
                     variableTexto = e.Tipo == PaySchemes.Commission
                         ? $"Comisión del {Pct(e.ComisionPct)} sobre lo producido" + (e.PorServicio.Count > 0 ? " (con tarifas por servicio)" : "")
@@ -128,7 +132,7 @@ namespace AgendaApp.Services.Contabilidad
                         : $"No superó el tope de {Pesos(tope)} (produjo {Pesos(produccion)})";
                     if (factor != 1 && e.Tope > 0) variableTexto += $". Tope mensual {Pesos(e.Tope)} × {TextoFactor(factor)}";
                     calculadas.AddRange(porEsquema.OrderBy(x => x.Fecha).Select(l =>
-                        new LineaCalculada(l.AppointmentId, l.Fecha, l.Cliente, l.Servicio, l.Precio, 0, "Sobre tope", l.Propina)));
+                        new LineaCalculada(l.AppointmentId, l.Fecha, l.Cliente, l.Servicio, l.Precio, 0, "Sobre tope", l.Propina, l)));
                     break;
                 }
 
@@ -149,14 +153,14 @@ namespace AgendaApp.Services.Contabilidad
                     variableTexto = "Escalonado: cada tramo de la producción paga su porcentaje"
                         + (factor != 1 ? $" (tramos ajustados a {TextoFactor(factor)})" : "");
                     calculadas.AddRange(porEsquema.OrderBy(x => x.Fecha).Select(l =>
-                        new LineaCalculada(l.AppointmentId, l.Fecha, l.Cliente, l.Servicio, l.Precio, 0, "Por tramos", l.Propina)));
+                        new LineaCalculada(l.AppointmentId, l.Fecha, l.Cliente, l.Servicio, l.Precio, 0, "Por tramos", l.Propina, l)));
                     break;
                 }
 
                 default:
                     variableTexto = "Sin variable: solo la base fija";
                     calculadas.AddRange(porEsquema.OrderBy(x => x.Fecha).Select(l =>
-                        new LineaCalculada(l.AppointmentId, l.Fecha, l.Cliente, l.Servicio, l.Precio, 0, "—", l.Propina)));
+                        new LineaCalculada(l.AppointmentId, l.Fecha, l.Cliente, l.Servicio, l.Precio, 0, "—", l.Propina, l)));
                     break;
             }
 
@@ -165,7 +169,7 @@ namespace AgendaApp.Services.Contabilidad
                 var valor = l.ExtraModo == ExtraCommission.Own ? R(l.Precio * (l.ExtraPct ?? 0) / 100m) : 0;
                 var tasa = l.ExtraModo == ExtraCommission.Own ? $"{Pct(l.ExtraPct ?? 0)} del adicional" : "Para la empresa";
                 variable += valor;
-                calculadas.Add(new LineaCalculada(l.AppointmentId, l.Fecha, l.Cliente, l.Servicio, l.Precio, valor, tasa, l.Propina));
+                calculadas.Add(new LineaCalculada(l.AppointmentId, l.Fecha, l.Cliente, l.Servicio, l.Precio, valor, tasa, l.Propina, l));
             }
             if (aparte.Any(l => l.ExtraModo == ExtraCommission.Own))
                 variableTexto += ". Incluye la comisión propia de los adicionales";
@@ -186,7 +190,8 @@ namespace AgendaApp.Services.Contabilidad
             return new Resultado
             {
                 Factor = factor,
-                Servicios = servicios.Count,
+                // Un servicio pagado en varias partes cuenta una vez
+                Servicios = servicios.Select(l => l.AppointmentId).Distinct().Count(),
                 Produccion = R(produccion),
                 Base = baseP,
                 BaseTexto = baseTexto,
@@ -219,10 +224,13 @@ namespace AgendaApp.Services.Contabilidad
         private static (decimal Valor, string Tasa) PorLinea(Esquema e, Linea l)
         {
             e.PorServicio.TryGetValue(l.ServiceId, out var t);
-            if (t?.Fijo is decimal fijo) return (R(fijo), Pesos(fijo));
+            // Base "cobrado": un fijo por servicio se paga en la proporción que cubre este pago
+            var fr = l.Fraccion;
+            string Fijo(decimal f) => fr == 1 ? Pesos(f) : $"{Pesos(f)} × {(fr * 100).ToString("0.#", Co)} %";
+            if (t?.Fijo is decimal fijo) return (R(fijo * fr), Fijo(fijo));
             if (t?.Pct is decimal pct) return (R(l.Precio * pct / 100m), Pct(pct));
             return e.Tipo == PaySchemes.FixedPerService
-                ? (R(e.FijoPorServicio), Pesos(e.FijoPorServicio))
+                ? (R(e.FijoPorServicio * fr), Fijo(e.FijoPorServicio))
                 : (R(l.Precio * e.ComisionPct / 100m), Pct(e.ComisionPct));
         }
 
@@ -306,12 +314,23 @@ namespace AgendaApp.Services.Contabilidad
                 if (efFin < fin) nota = (nota == null ? "" : nota + " y ") + $"hasta su retiro el {Dia(efFin)}";
                 partes.Add((efIni, efFin, e, susLineas, nota));
             }
-            if (partes.Count == 0) partes.Add((desde, hasta, orden.Count > 0 ? orden[^1].Esquema with { BaseMensual = 0 } : vacio, lineas.ToList(), null));
+            if (partes.Count == 0) partes.Add((desde, hasta, orden.Count > 0 ? orden[^1].Esquema with { BaseMensual = 0 } : vacio, new List<Linea>(), null));
+
+            // T11: líneas de servicios de fuera del periodo (base "cobrado": el servicio fue antes y se paga ahora). El porcentaje
+            // lo fija la fecha del servicio: van con la parte que tenga ese mismo esquema o en una parte propia, sin base fija.
+            Esquema EsquemaDe(DateTime f) => orden.LastOrDefault(v => v.Desde.Date <= f.Date)?.Esquema ?? vacio;
+            var fuera = lineas.Where(l => l.Fecha.Date < desde || l.Fecha.Date > hasta).ToList();
+            foreach (var g in fuera.GroupBy(l => EsquemaDe(l.Fecha)))
+            {
+                var i = partes.FindIndex(p => MismoEsquema(p.E with { BaseMensual = 0 }, g.Key with { BaseMensual = 0 }));
+                if (i >= 0) partes[i].L.AddRange(g);
+                else partes.Add((desde, hasta, g.Key with { BaseMensual = 0 }, g.ToList(), "Servicios de antes del periodo"));
+            }
 
             if (partes.Count == 1)
             {
                 var p = partes[0];
-                var r = Calcular(p.E, p.Ini, p.Fin, lineas, propinasEnCierre, ajustes, anticipos);
+                var r = Calcular(p.E, p.Ini, p.Fin, p.L, propinasEnCierre, ajustes, anticipos);
                 if (p.Nota == null) return r;
                 return Copiar(r, baseTexto: $"{p.Nota}: {r.BaseTexto}");
             }

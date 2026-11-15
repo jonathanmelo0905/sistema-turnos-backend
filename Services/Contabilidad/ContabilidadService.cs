@@ -117,9 +117,36 @@ namespace AgendaApp.Services.Contabilidad
 
         // ──────────────────────────────────────────── Ajustes
 
-        public async Task<AjustesContablesDto> AjustesAsync(Guid businessId) =>
-            await _context.Businesses.AsNoTracking().Where(b => b.BusinessId == businessId)
+        public async Task<AjustesContablesDto> AjustesAsync(Guid businessId)
+        {
+            var a = await _context.Businesses.AsNoTracking().Where(b => b.BusinessId == businessId)
                 .Select(b => new AjustesContablesDto { TaxId = b.TaxId, TipsPaidInClosure = b.TipsPaidInClosure, RequireOpenCash = b.RequireOpenCash, CashTargetBase = b.CashTargetBase, TipDeliveredCap = b.TipDeliveredCap }).FirstAsync();
+            // T11: la base de la comisión que rige hoy (sin filas: "cobrado" desde siempre)
+            var hoy = FechaColombia.Hoy;
+            var vigente = await _context.BusinessCommissionBases.AsNoTracking().Where(x => x.BusinessId == businessId && x.ValidFrom <= hoy)
+                .OrderByDescending(x => x.ValidFrom).ThenByDescending(x => x.CreatedAt).Select(x => new { x.Base, x.ValidFrom }).FirstOrDefaultAsync();
+            a.CommissionBase = vigente?.Base ?? CommissionBases.Collected;
+            a.CommissionBaseFrom = vigente?.ValidFrom;
+            return a;
+        }
+
+        // T11: cambiar la base de la comisión del negocio. Aplica desde el inicio del periodo sin cerrar (nunca dentro de un
+        // periodo cerrado): así un servicio nunca comisiona dos veces ni se queda sin comisión.
+        private async Task CambiarBaseComisionAsync(Guid businessId, Guid byUserId, string nueva)
+        {
+            var actual = (await AjustesAsync(businessId)).CommissionBase;
+            if (actual == nueva) return;
+            var ultimo = await _periodos.UltimoCierreAsync(businessId);
+            var desde = ultimo?.To.Date.AddDays(1) ?? CalculoPago.DesdeSiempre;
+            var mismaFecha = await _context.BusinessCommissionBases.FirstOrDefaultAsync(x => x.BusinessId == businessId && x.ValidFrom == desde);
+            if (mismaFecha != null) { mismaFecha.Base = nueva; mismaFecha.CreatedByUserId = byUserId; mismaFecha.CreatedAt = DateTime.UtcNow; }
+            else _context.BusinessCommissionBases.Add(new BusinessCommissionBase
+            {
+                Id = Guid.NewGuid(), BusinessId = businessId, ValidFrom = desde, Base = nueva, CreatedByUserId = byUserId, CreatedAt = DateTime.UtcNow
+            });
+            _audit.Registrar(businessId, byUserId, AuditEntities.Settings, businessId, AuditActions.Config, null,
+                new { CommissionBase = actual }, new { CommissionBase = nueva, ValidFrom = desde.ToString("yyyy-MM-dd") });
+        }
 
         public async Task GuardarAjustesAsync(Guid businessId, Guid byUserId, AjustesContablesDto dto)
         {
@@ -132,6 +159,8 @@ namespace AgendaApp.Services.Contabilidad
             b.CashTargetBase = dto.CashTargetBase is decimal tb ? Dinero.Redondear(tb) : null;
             b.TipDeliveredCap = dto.TipDeliveredCap is decimal tc ? Dinero.Redondear(tc) : null;
             var despues = new { b.TaxId, b.TipsPaidInClosure, b.RequireOpenCash, b.CashTargetBase, b.TipDeliveredCap };
+            if (dto.CommissionBase != null && CommissionBases.Todas.Contains(dto.CommissionBase))
+                await CambiarBaseComisionAsync(businessId, byUserId, dto.CommissionBase);
             if (JsonSerializer.Serialize(antes) != JsonSerializer.Serialize(despues))
                 _audit.Registrar(businessId, byUserId, AuditEntities.Settings, businessId, AuditActions.Config, null, antes, despues);
             await _context.SaveChangesAsync();
@@ -665,11 +694,17 @@ namespace AgendaApp.Services.Contabilidad
         public async Task<LibroPropinasDto> LibroPropinasAsync(Guid businessId, DateTime from, DateTime to)
         {
             var desde = from.Date; var hasta = to.Date.AddDays(1);
-            var pagos = await _context.AppointmentPayments.AsNoTracking()
+            // T11: como la liquidación, la propina va por la fecha del servicio (base "atendido") o la del pago (base "cobrado")
+            var baseDe = await _cierres.BaseComisionAsync(businessId);
+            var pagos = (await _context.AppointmentPayments.AsNoTracking()
                 .Where(p => p.BusinessId == businessId && p.VoidedAt == null && p.Tip > 0
-                            && p.Appointment.DateTimeStart >= desde && p.Appointment.DateTimeStart < hasta)
-                .Select(p => new { p.PaymentId, p.Tip, p.TipStatus, p.TipAlert, p.Appointment.UserId, Fecha = p.Appointment.DateTimeStart })
-                .ToListAsync();
+                            && ((p.Appointment.DateTimeStart >= desde && p.Appointment.DateTimeStart < hasta) || (p.PaidOn >= desde && p.PaidOn < hasta)))
+                .Select(p => new { p.PaymentId, p.Tip, p.TipStatus, p.TipAlert, p.Appointment.UserId, Servicio = p.Appointment.DateTimeStart, p.PaidOn })
+                .ToListAsync())
+                .Select(p => new { p.PaymentId, p.Tip, p.TipStatus, p.TipAlert, p.UserId,
+                    Fecha = baseDe(p.UserId, p.Servicio) == CommissionBases.Attended ? p.Servicio : p.PaidOn })
+                .Where(p => p.Fecha >= desde && p.Fecha < hasta)
+                .ToList();
             var servicios = await _context.Appointments.AsNoTracking()
                 .Where(a => a.BusinessId == businessId && a.Status == AppointmentStatus.Completed && a.DateTimeStart >= desde && a.DateTimeStart < hasta)
                 .GroupBy(a => a.UserId).Select(g => new { g.Key, N = g.Count() }).ToDictionaryAsync(x => x.Key, x => x.N);
@@ -873,7 +908,7 @@ namespace AgendaApp.Services.Contabilidad
             var e = CalculoPago.DesdePerfil(p);
             return new EsquemaPagoDto
             {
-                StartDate = p.StartDate, EndDate = p.EndDate,
+                StartDate = p.StartDate, EndDate = p.EndDate, CommissionBase = p.CommissionBase,
                 BaseMonthly = p.BaseMonthly, Scheme = p.Scheme, CommissionPct = p.CommissionPct, FixedPerService = p.FixedPerService,
                 Threshold = p.Threshold, OverThresholdPct = p.OverThresholdPct,
                 Tiers = e.Tramos.Select(t => new TramoDto { UpTo = t.Hasta, Pct = t.Pct }).ToList(),
@@ -1015,6 +1050,8 @@ namespace AgendaApp.Services.Contabilidad
             p.PaymentAccount = Limpio(dto.PaymentAccount);
             p.StartDate = dto.StartDate?.Date;
             p.EndDate = dto.EndDate?.Date;
+            // T11: base propia de la comisión (null = la del negocio)
+            p.CommissionBase = CommissionBases.Todas.Contains(dto.CommissionBase) ? dto.CommissionBase : null;
             p.UpdatedAt = DateTime.UtcNow;
             p.UpdatedByUserId = byUserId;
 
@@ -1024,7 +1061,7 @@ namespace AgendaApp.Services.Contabilidad
             var despuesPerfil = new
             {
                 p.BaseMonthly, p.Scheme, p.CommissionPct, p.FixedPerService, p.Threshold, p.OverThresholdPct, p.TiersJson,
-                p.DocumentNumber, p.PaymentAccount,
+                p.DocumentNumber, p.PaymentAccount, p.CommissionBase,
                 ServiceRates = tarifas.OrderBy(r => r.ServiceId).Select(r => new { r.ServiceId, r.Pct, r.Fixed }).ToList()
             };
             // Versión: la anterior (perfil sin versiones) queda escrita como inicial "desde siempre"; la nueva, desde "desde".
@@ -1033,7 +1070,8 @@ namespace AgendaApp.Services.Contabilidad
             {
                 BaseMonthly = p.BaseMonthly, Scheme = p.Scheme, CommissionPct = p.CommissionPct, FixedPerService = p.FixedPerService,
                 Threshold = p.Threshold, OverThresholdPct = p.OverThresholdPct, TiersJson = p.TiersJson,
-                ServiceRates = tarifas.OrderBy(r => r.ServiceId).Select(r => new TarifaVersionada { ServiceId = r.ServiceId, Pct = r.Pct, Fixed = r.Fixed }).ToList()
+                ServiceRates = tarifas.OrderBy(r => r.ServiceId).Select(r => new TarifaVersionada { ServiceId = r.ServiceId, Pct = r.Pct, Fixed = r.Fixed }).ToList(),
+                CommissionBase = p.CommissionBase
             };
             if (versionAnterior != null && !conVersiones)
                 _context.WorkerPayProfileVersions.Add(new WorkerPayProfileVersion

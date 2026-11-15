@@ -752,6 +752,46 @@ namespace AgendaApp.Migrations
                     b.ToTable("Businesses");
                 });
 
+            modelBuilder.Entity("AgendaApp.Context.BusinessCommissionBase", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("char(36)")
+                        .UseCollation("utf8mb4_0900_ai_ci");
+
+                    MySqlPropertyBuilderExtensions.HasCharSet(b.Property<Guid>("Id"), "utf8mb4");
+
+                    b.Property<string>("Base")
+                        .IsRequired()
+                        .HasMaxLength(12)
+                        .HasColumnType("varchar(12)");
+
+                    b.Property<Guid>("BusinessId")
+                        .HasColumnType("char(36)")
+                        .UseCollation("utf8mb4_0900_ai_ci");
+
+                    MySqlPropertyBuilderExtensions.HasCharSet(b.Property<Guid>("BusinessId"), "utf8mb4");
+
+                    b.Property<DateTime>("CreatedAt")
+                        .HasColumnType("datetime(6)");
+
+                    b.Property<Guid?>("CreatedByUserId")
+                        .HasColumnType("char(36)")
+                        .UseCollation("utf8mb4_0900_ai_ci");
+
+                    MySqlPropertyBuilderExtensions.HasCharSet(b.Property<Guid?>("CreatedByUserId"), "utf8mb4");
+
+                    b.Property<DateTime>("ValidFrom")
+                        .HasColumnType("datetime(6)");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("BusinessId", "ValidFrom")
+                        .HasDatabaseName("IX_BusinessCommissionBases_Business_From");
+
+                    b.ToTable("BusinessCommissionBases");
+                });
+
             modelBuilder.Entity("AgendaApp.Context.BusinessHolidayOverride", b =>
                 {
                     b.Property<Guid>("OverrideId")
@@ -2014,6 +2054,13 @@ namespace AgendaApp.Migrations
 
                     MySqlPropertyBuilderExtensions.HasCharSet(b.Property<Guid>("AppointmentId"), "utf8mb4");
 
+                    b.Property<string>("Base")
+                        .IsRequired()
+                        .ValueGeneratedOnAdd()
+                        .HasMaxLength(12)
+                        .HasColumnType("varchar(12)")
+                        .HasDefaultValue("Attended");
+
                     b.Property<string>("ClientName")
                         .IsRequired()
                         .HasMaxLength(150)
@@ -2030,6 +2077,15 @@ namespace AgendaApp.Migrations
 
                     b.Property<DateTime>("Date")
                         .HasColumnType("datetime(6)");
+
+                    b.Property<decimal?>("ListPrice")
+                        .HasColumnType("decimal(12,2)");
+
+                    b.Property<Guid?>("PaymentId")
+                        .HasColumnType("char(36)")
+                        .UseCollation("utf8mb4_0900_ai_ci");
+
+                    MySqlPropertyBuilderExtensions.HasCharSet(b.Property<Guid?>("PaymentId"), "utf8mb4");
 
                     b.Property<decimal>("Price")
                         .HasColumnType("decimal(12,2)");
@@ -3200,6 +3256,10 @@ namespace AgendaApp.Migrations
                         .UseCollation("utf8mb4_0900_ai_ci");
 
                     MySqlPropertyBuilderExtensions.HasCharSet(b.Property<Guid>("BusinessId"), "utf8mb4");
+
+                    b.Property<string>("CommissionBase")
+                        .HasMaxLength(12)
+                        .HasColumnType("varchar(12)");
 
                     b.Property<decimal>("CommissionPct")
                         .HasColumnType("decimal(5,2)");

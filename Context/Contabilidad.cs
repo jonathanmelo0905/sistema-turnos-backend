@@ -138,6 +138,9 @@ namespace AgendaApp.Context
         [MaxLength(30)] public string? DocumentNumber { get; set; }
         [MaxLength(120)] public string? PaymentAccount { get; set; }
 
+        // T11: base de la comisión propia de la persona (Attended | Collected); null = la del negocio
+        [MaxLength(12)] public string? CommissionBase { get; set; }
+
         // Fecha de ingreso y de retiro (opcionales): la base y los topes se prorratean solo por los días trabajados
         public DateTime? StartDate { get; set; }
         public DateTime? EndDate { get; set; }
@@ -176,12 +179,16 @@ namespace AgendaApp.Context
         public decimal OverThresholdPct { get; set; }
         public string? TiersJson { get; set; }
         public List<TarifaVersionada> ServiceRates { get; set; } = new();
+        // T11: base de la comisión de esta versión (null = la del negocio). Sin valor no se escribe: las versiones viejas no cambian.
+        [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+        public string? CommissionBase { get; set; }
 
         public static EsquemaVersionado De(WorkerPayProfile p) => new()
         {
             BaseMonthly = p.BaseMonthly, Scheme = p.Scheme, CommissionPct = p.CommissionPct, FixedPerService = p.FixedPerService,
             Threshold = p.Threshold, OverThresholdPct = p.OverThresholdPct, TiersJson = p.TiersJson,
-            ServiceRates = p.ServiceRates.OrderBy(r => r.ServiceId).Select(r => new TarifaVersionada { ServiceId = r.ServiceId, Pct = r.Pct, Fixed = r.Fixed }).ToList()
+            ServiceRates = p.ServiceRates.OrderBy(r => r.ServiceId).Select(r => new TarifaVersionada { ServiceId = r.ServiceId, Pct = r.Pct, Fixed = r.Fixed }).ToList(),
+            CommissionBase = p.CommissionBase
         };
     }
 
@@ -329,6 +336,10 @@ namespace AgendaApp.Context
         [Column(TypeName = "decimal(12,2)")] public decimal Commission { get; set; }
         [MaxLength(40)] public string RateText { get; set; } = "";
         [Column(TypeName = "decimal(12,2)")] public decimal Tip { get; set; }
+        // T11: base con la que se liquidó (Attended | Collected), el pago que la originó (base cobrado) y el precio de lista
+        [MaxLength(12)] public string Base { get; set; } = CommissionBases.Attended;
+        public Guid? PaymentId { get; set; }
+        [Column(TypeName = "decimal(12,2)")] public decimal? ListPrice { get; set; }
 
         [ForeignKey("ClosureWorkerId")] public PayClosureWorker Worker { get; set; } = null!;
     }
@@ -428,5 +439,25 @@ namespace AgendaApp.Context
     {
         public const string Payment = "Payment";
         public const string Expense = "Expense";
+    }
+
+    // T11 (REGLAS-CONTABLES §8.2): base de la comisión del negocio, con vigencia. La que rige un servicio es la de su fecha
+    // (la de la persona, si tiene una propia en su versión del esquema). Un cambio aplica desde el inicio del periodo sin cerrar.
+    public class BusinessCommissionBase
+    {
+        [Key] public Guid Id { get; set; }
+        [Required] public Guid BusinessId { get; set; }
+        public DateTime ValidFrom { get; set; }
+        [MaxLength(12)] public string Base { get; set; } = CommissionBases.Collected;
+        public Guid? CreatedByUserId { get; set; }
+        public DateTime CreatedAt { get; set; } = DateTime.UtcNow;
+    }
+
+    public static class CommissionBases
+    {
+        public const string Attended = "Attended";     // sobre lo atendido: en el periodo de la fecha del servicio
+        public const string Collected = "Collected";   // sobre lo cobrado: en el periodo de cada pago, en proporción
+        public static readonly string[] Todas = { Attended, Collected };
+        public static string Texto(string b) => b == Attended ? "sobre lo atendido" : "sobre lo cobrado";
     }
 }

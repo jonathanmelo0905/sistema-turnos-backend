@@ -138,6 +138,36 @@ namespace AgendaApp.Services.Contabilidad
                 RecordedByUserId = byUserId, AuthorizedByUserId = byUserId, SelfAuthorized = auto, AuthorizationNote = nota, CreatedAt = DateTime.UtcNow
             };
             _context.FinancialAdjustments.Add(aj);
+
+            // T11 (P-34, regla 4 de Claudia): si ese cobro ya se liquidó con base "cobrado", la comisión se corrige con un ajuste
+            // posterior (descuento o bono con motivo) que entra en la siguiente liquidación de esa persona y se ve en su comprobante
+            if (tipo == AdjustmentSources.Payment)
+            {
+                var liquidadas = await _context.PayClosureLines.AsNoTracking()
+                    .Where(l => l.PaymentId == o.Id && l.Base == CommissionBases.Collected
+                                && l.Worker.Closure.VoidedAt == null && l.Worker.Closure.ReplacedByClosureId == null)
+                    .Select(l => new { l.Price, l.Commission, l.Worker.UserId, l.Worker.ClosureId, l.Worker.Closure.Number }).ToListAsync();
+                foreach (var g in liquidadas.GroupBy(l => new { l.UserId, l.ClosureId, l.Number }))
+                {
+                    var baseLiq = g.Sum(l => l.Price);
+                    if (baseLiq <= 0) continue;
+                    var delta = Dinero.Redondear(g.Sum(l => l.Commission) * monto / baseLiq);
+                    if (delta == 0) continue;
+                    var post = new PayClosureAdjustment
+                    {
+                        AdjustmentId = Guid.NewGuid(), BusinessId = businessId, OriginClosureId = g.Key.ClosureId, UserId = g.Key.UserId,
+                        Type = delta < 0 ? "Descuento" : "Bono", Amount = Math.Abs(delta),
+                        Reason = $"Ajuste {aj.Code} de un cobro liquidado en CIE-{g.Key.Number:0000}: {motivo}".Length <= 300
+                            ? $"Ajuste {aj.Code} de un cobro liquidado en CIE-{g.Key.Number:0000}: {motivo}"
+                            : $"Ajuste {aj.Code} de un cobro liquidado en CIE-{g.Key.Number:0000}",
+                        CreatedByUserId = byUserId, CreatedAt = DateTime.UtcNow
+                    };
+                    _context.PayClosureAdjustments.Add(post);
+                    _audit.Registrar(businessId, byUserId, AuditEntities.ClosureAdjustment, post.AdjustmentId, AuditActions.Create, post.Amount, null,
+                        new { post.Type, post.Amount, post.Reason, post.UserId, Origin = $"CIE-{g.Key.Number:0000}", From = aj.Code });
+                }
+            }
+
             _audit.Registrar(businessId, byUserId, AuditEntities.FinancialAdjustment, aj.AdjustmentId, AuditActions.Create, monto, null,
                 new { aj.Code, aj.Kind, aj.SourceType, aj.SourceId, SourceDate = aj.SourceDate.ToString("yyyy-MM-dd"), aj.Amount, aj.CashEffect, aj.CashSessionId,
                     aj.SelfAuthorized, aj.AuthorizationNote, ClosedIn = cierre?.Code, SourceCashClosed = cajaCerrada }, motivo);

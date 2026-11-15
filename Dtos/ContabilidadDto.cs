@@ -19,6 +19,10 @@ namespace AgendaApp.Dtos
         public bool RequireOpenCash { get; set; }
         // Base objetivo de la caja (T5): lo que se deja para la próxima. Null = lo que quedó.
         [PesosEnteros] [Range(0, 1_000_000_000, ErrorMessage = "La base objetivo no es válida.")] public decimal? CashTargetBase { get; set; }
+        // T11: base de la comisión del negocio (Attended | Collected) y desde cuándo rige (solo lectura; el cambio aplica desde
+        // el inicio del periodo sin cerrar)
+        [MaxLength(12)] public string? CommissionBase { get; set; }
+        public DateTime? CommissionBaseFrom { get; set; }
         // Tope de propina entregada en un pago parcial (T6). Null = toda propina entregada en un pago parcial pide aprobación.
         [PesosEnteros] [Range(0, 1_000_000_000, ErrorMessage = "El tope de propina no es válido.")] public decimal? TipDeliveredCap { get; set; }
     }
@@ -293,6 +297,8 @@ namespace AgendaApp.Dtos
         public string? Summary { get; set; }
         // Desde cuándo aplica este esquema (al guardar; null = desde el inicio del periodo sin cerrar)
         public DateTime? ValidFrom { get; set; }
+        // T11: base de la comisión propia (Attended | Collected); null = la del negocio
+        [MaxLength(12)] public string? CommissionBase { get; set; }
         // Ingreso y retiro (opcionales): la base se paga solo por esos días
         public DateTime? StartDate { get; set; }
         public DateTime? EndDate { get; set; }
@@ -401,6 +407,10 @@ namespace AgendaApp.Dtos
         public decimal Commission { get; set; }
         public string RateText { get; set; } = "";
         public decimal Tip { get; set; }
+        // T11: base de la línea (Attended | Collected), el pago que la originó y el precio de lista del servicio
+        public string Base { get; set; } = "Attended";
+        public Guid? PaymentId { get; set; }
+        public decimal? ListPrice { get; set; }
     }
 
     public class TramoLiquidacionDto
@@ -425,6 +435,8 @@ namespace AgendaApp.Dtos
         public string? PaymentAccount { get; set; }
         public string Scheme { get; set; } = "None";
         public string SchemeText { get; set; } = "";
+        // T11: base de la comisión de esta liquidación: Attended, Collected o Mixed (servicios con las dos bases)
+        public string CommissionBase { get; set; } = "Collected";
         public bool Configured { get; set; }
         public decimal Factor { get; set; }
         public int Services { get; set; }

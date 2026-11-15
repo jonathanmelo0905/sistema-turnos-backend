@@ -10,6 +10,8 @@ namespace AgendaApp.Services.Contabilidad
     public interface ICierresService
     {
         Task<ResumenContableDto> ResumenAsync(Guid businessId, DateTime from, DateTime to);
+        // T11: base de la comisión que rige para una persona en una fecha (Attended | Collected)
+        Task<Func<Guid, DateTime, string>> BaseComisionAsync(Guid businessId);
         Task<ServiceResult<CierreVistaDto>> VistaPreviaAsync(Guid businessId, CierrePedidoDto pedido);
         Task<ServiceResult<CierreDetalleDto>> CrearAsync(Guid businessId, Guid byUserId, CierrePedidoDto pedido);
         Task<List<CierreResumenDto>> ListarAsync(Guid businessId);
@@ -59,7 +61,7 @@ namespace AgendaApp.Services.Contabilidad
         };
 
         private record Fila(Guid AppointmentId, Guid UserId, DateTime Fecha, string Cliente, Guid ServiceId, string Servicio,
-            decimal Precio, decimal Propina, decimal Pagado, decimal PropinaEntregada = 0, string? EstadoCobro = null)
+            decimal Precio, decimal Propina, decimal Pagado, decimal PropinaEntregada = 0, string? EstadoCobro = null, decimal? PrecioLista = null)
         {
             // Adicionales vigentes del turno (se cargan aparte)
             public List<FilaAdicional> Adicionales { get; init; } = new();
@@ -84,7 +86,7 @@ namespace AgendaApp.Services.Contabilidad
                     a.Payments.Where(p => p.VoidedAt == null).Sum(p => (decimal?)p.Tip) ?? 0,
                     a.Payments.Where(p => p.VoidedAt == null).Sum(p => (decimal?)p.Amount) ?? 0,
                     a.Payments.Where(p => p.VoidedAt == null && p.TipStatus == TipStatuses.Delivered).Sum(p => (decimal?)p.Tip) ?? 0,
-                    a.ChargeStatus))
+                    a.ChargeStatus, a.ListPrice))
                 .ToListAsync();
 
             var adicionales = await _context.AppointmentExtras.AsNoTracking()
@@ -124,6 +126,93 @@ namespace AgendaApp.Services.Contabilidad
             catch (JsonException) { return new(); }
         }
 
+        // ──────────────────────────────────────────── Base de la comisión (T11, REGLAS-CONTABLES §8.2)
+        // La base de un servicio es la que regía el día del servicio: la de la persona (su versión del esquema), si tiene una
+        // propia; si no, la del negocio (BusinessCommissionBases, con vigencia; sin filas = "cobrado").
+
+        private record BasesComision(List<(DateTime Desde, string Base)> Negocio, Dictionary<Guid, List<(DateTime Desde, string? Base)>> PorPersona);
+
+        private async Task<BasesComision> BasesAsync(Guid businessId, Guid? soloUsuario)
+        {
+            var negocio = (await _context.BusinessCommissionBases.AsNoTracking().Where(b => b.BusinessId == businessId)
+                    .OrderBy(b => b.ValidFrom).ThenBy(b => b.CreatedAt).Select(b => new { b.ValidFrom, b.Base }).ToListAsync())
+                .Select(b => (b.ValidFrom.Date, b.Base)).ToList();
+            if (negocio.Count == 0) negocio.Add((CalculoPago.DesdeSiempre, CommissionBases.Collected));
+            var versiones = await _context.WorkerPayProfileVersions.AsNoTracking()
+                .Where(v => v.BusinessId == businessId && (soloUsuario == null || v.UserId == soloUsuario))
+                .OrderBy(v => v.ValidFrom).ThenBy(v => v.CreatedAt).Select(v => new { v.UserId, v.ValidFrom, v.SnapshotJson }).ToListAsync();
+            var porPersona = versiones.GroupBy(v => v.UserId).ToDictionary(g => g.Key,
+                g => g.Select(v => (v.ValidFrom.Date, LeerVersion(v.SnapshotJson).CommissionBase)).ToList());
+            var sinVersion = await _context.WorkerPayProfiles.AsNoTracking()
+                .Where(p => p.BusinessId == businessId && (soloUsuario == null || p.UserId == soloUsuario) && !porPersona.Keys.Contains(p.UserId))
+                .Select(p => new { p.UserId, p.CommissionBase }).ToListAsync();
+            foreach (var p in sinVersion) porPersona[p.UserId] = new() { (CalculoPago.DesdeSiempre, p.CommissionBase) };
+            return new BasesComision(negocio, porPersona);
+        }
+
+        public async Task<Func<Guid, DateTime, string>> BaseComisionAsync(Guid businessId)
+        {
+            var b = await BasesAsync(businessId, null);
+            return (u, d) => BaseDe(b, u, d);
+        }
+
+        private static string BaseDe(BasesComision b, Guid userId, DateTime fecha)
+        {
+            var dia = fecha.Date;
+            if (b.PorPersona.TryGetValue(userId, out var vs))
+            {
+                var v = vs.LastOrDefault(x => x.Desde <= dia);
+                if (v.Base != null) return v.Base;
+            }
+            return b.Negocio.LastOrDefault(x => x.Desde <= dia).Base ?? CommissionBases.Collected;
+        }
+
+        // Líneas de base "cobrado": cada pago del periodo (por su fecha) de un servicio cuya base es "cobrado", repartido en
+        // proporción entre el servicio y sus adicionales (regla 3 de Claudia). La base del pago es su monto más sus ajustes
+        // vigentes (T10). La fecha de la línea es la del servicio: de ella sale el porcentaje (regla 2).
+        private async Task<List<(Guid UserId, CalculoPago.Linea Linea)>> LineasCobradasAsync(Guid businessId, DateTime desde, DateTime hasta,
+            Guid? soloUsuario, BasesComision bases)
+        {
+            var pagos = await _context.AppointmentPayments.AsNoTracking()
+                .Where(p => p.BusinessId == businessId && p.VoidedAt == null && p.PaidOn >= desde && p.PaidOn <= hasta
+                            && p.Appointment.Status == AppointmentStatus.Completed && (soloUsuario == null || p.Appointment.UserId == soloUsuario))
+                .Select(p => new
+                {
+                    p.PaymentId, p.AppointmentId, p.Appointment.UserId, Fecha = p.Appointment.DateTimeStart, Cliente = p.Appointment.Client.Name ?? "Cliente",
+                    ServiceId = p.Appointment.serviceId, Servicio = p.Appointment.Service.Name, p.Appointment.ListPrice,
+                    Precio = p.Appointment.Price ?? p.Appointment.Service.Price, p.Amount, p.Tip, p.TipStatus,
+                    Ajustes = _context.FinancialAdjustments.Where(a => a.SourceId == p.PaymentId && a.VoidedAt == null).Sum(a => (decimal?)a.Amount) ?? 0
+                })
+                .ToListAsync();
+            pagos = pagos.Where(p => BaseDe(bases, p.UserId, p.Fecha) == CommissionBases.Collected).ToList();
+            if (pagos.Count == 0) return new();
+            var citas = pagos.Select(p => p.AppointmentId).Distinct().ToList();
+            var extras = (await _context.AppointmentExtras.AsNoTracking()
+                    .Where(x => citas.Contains(x.AppointmentId) && x.VoidedAt == null).OrderBy(x => x.CreatedAt)
+                    .Select(x => new { x.AppointmentId, x.Name, x.Quantity, Total = x.UnitPrice * x.Quantity, x.CommissionMode, x.CommissionPct }).ToListAsync())
+                .GroupBy(x => x.AppointmentId).ToDictionary(g => g.Key, g => g.ToList());
+
+            var r = new List<(Guid, CalculoPago.Linea)>();
+            foreach (var p in pagos)
+            {
+                var susExtras = extras.GetValueOrDefault(p.AppointmentId) ?? new();
+                var total = p.Precio + susExtras.Sum(x => x.Total);
+                var basePago = Math.Max(0, p.Amount + p.Ajustes);
+                var fr = total > 0 ? Math.Min(1, basePago / total) : 0;
+                var entregada = p.TipStatus == TipStatuses.Delivered ? p.Tip : 0;
+                // Reparto proporcional; el servicio se queda con el redondeo para que las partes sumen el pago
+                var partesExtras = susExtras.Select(x => (x, Monto: Dinero.Redondear(x.Total * fr))).ToList();
+                var montoServicio = total > 0 ? Math.Max(0, Math.Min(basePago, total) - partesExtras.Sum(x => x.Monto)) : 0;
+                r.Add((p.UserId, new CalculoPago.Linea(p.AppointmentId, p.Fecha, p.Cliente, p.ServiceId, p.Servicio, montoServicio, p.Tip,
+                    PropinaEntregada: entregada, Base: CommissionBases.Collected, Fraccion: fr, PagoId: p.PaymentId, PrecioLista: p.ListPrice)));
+                foreach (var (x, monto) in partesExtras)
+                    r.Add((p.UserId, new CalculoPago.Linea(p.AppointmentId, p.Fecha, p.Cliente, p.ServiceId,
+                        (x.Quantity > 1 ? $"+ {x.Quantity} × " : "+ ") + x.Name, monto, 0, x.CommissionMode, x.CommissionPct,
+                        Base: CommissionBases.Collected, Fraccion: fr, PagoId: p.PaymentId)));
+            }
+            return r;
+        }
+
         private async Task<List<LiquidacionDto>> LiquidarInternoAsync(Guid businessId, DateTime from, DateTime to,
             List<Fila> filas, IReadOnlyList<AjusteDto>? ajustes, Guid? soloUsuario = null,
             List<CalculoPago.Vigencia>? vigenciasForzadas = null, (DateTime? Ingreso, DateTime? Retiro)? fechasForzadas = null,
@@ -144,7 +233,11 @@ namespace AgendaApp.Services.Contabilidad
                             && a.Date >= from && a.Date <= to && (soloUsuario == null || a.UserId == soloUsuario))
                 .ToListAsync();
 
-            var conProduccion = filas.Select(f => f.UserId).ToHashSet();
+            // T11: base de cada servicio por su fecha. Los de base "atendido" salen de la producción del periodo; los de base
+            // "cobrado", de los pagos del periodo.
+            var bases = await BasesAsync(businessId, soloUsuario);
+            var cobradas = await LineasCobradasAsync(businessId, from, to, soloUsuario, bases);
+            var conProduccion = filas.Select(f => f.UserId).Concat(cobradas.Select(c => c.UserId)).ToHashSet();
             var conBase = perfiles.Values.Where(p => p.BaseMonthly > 0).Select(p => p.UserId).ToHashSet();
             var conAnticipo = anticipos.Select(a => a.UserId).ToHashSet();
 
@@ -168,10 +261,12 @@ namespace AgendaApp.Services.Contabilidad
                 var esquema = vig.Where(x => x.Desde.Date <= to).OrderBy(x => x.Desde).Select(x => x.Esquema).LastOrDefault()
                               ?? CalculoPago.DesdePerfil(null);
                 var (ingreso, retiro) = fechasForzadas ?? (perfil?.StartDate, perfil?.EndDate);
-                var lineas = filas.Where(f => f.UserId == u.UserId)
-                    .SelectMany(f => new[] { new CalculoPago.Linea(f.AppointmentId, f.Fecha, f.Cliente, f.ServiceId, f.Servicio, f.Precio, f.Propina, PropinaEntregada: f.PropinaEntregada) }
+                var lineas = filas.Where(f => f.UserId == u.UserId && BaseDe(bases, u.UserId, f.Fecha) == CommissionBases.Attended)
+                    .SelectMany(f => new[] { new CalculoPago.Linea(f.AppointmentId, f.Fecha, f.Cliente, f.ServiceId, f.Servicio, f.Precio, f.Propina,
+                            PropinaEntregada: f.PropinaEntregada, Base: CommissionBases.Attended, PrecioLista: f.PrecioLista) }
                         .Concat(f.Adicionales.Select(x => new CalculoPago.Linea(f.AppointmentId, f.Fecha, f.Cliente, f.ServiceId,
-                            (x.Cantidad > 1 ? $"+ {x.Cantidad} × " : "+ ") + x.Nombre, x.Total, 0, x.Modo, x.Pct))))
+                            (x.Cantidad > 1 ? $"+ {x.Cantidad} × " : "+ ") + x.Nombre, x.Total, 0, x.Modo, x.Pct, Base: CommissionBases.Attended))))
+                    .Concat(cobradas.Where(c => c.UserId == u.UserId).Select(c => c.Linea))
                     .ToList();
                 var susAjustes = (ajustes ?? Array.Empty<AjusteDto>()).Where(a => a.UserId == u.UserId)
                     .Select(a => new CalculoPago.Ajuste(a.Type, a.Amount, a.Reason.Trim())).ToList();
@@ -189,6 +284,8 @@ namespace AgendaApp.Services.Contabilidad
                     PaymentAccount = perfil?.PaymentAccount,
                     Scheme = esquema.Tipo,
                     SchemeText = CalculoPago.ResumenVigencias(vig, from, to),
+                    CommissionBase = lineas.Select(l => l.Base).Distinct().Count() > 1 ? "Mixed"
+                        : lineas.FirstOrDefault()?.Base ?? BaseDe(bases, u.UserId, to),
                     Configured = perfil != null || vigenciasForzadas != null,
                     Factor = r.Factor,
                     Services = r.Servicios,
@@ -211,7 +308,8 @@ namespace AgendaApp.Services.Contabilidad
                     Lines = r.Lineas.Select(l => new LineaLiquidacionDto
                     {
                         AppointmentId = l.AppointmentId, Date = l.Fecha, ClientName = l.Cliente, ServiceName = l.Servicio,
-                        Price = l.Precio, Commission = l.Comision, RateText = l.Tasa, Tip = l.Propina
+                        Price = l.Precio, Commission = l.Comision, RateText = l.Tasa, Tip = l.Propina,
+                        Base = l.Origen?.Base ?? CommissionBases.Attended, PaymentId = l.Origen?.PagoId, ListPrice = l.Origen?.PrecioLista
                     }).ToList()
                 });
             }
@@ -635,7 +733,8 @@ namespace AgendaApp.Services.Contabilidad
                     {
                         LineId = Guid.NewGuid(), ClosureWorkerId = w.ClosureWorkerId, AppointmentId = l.AppointmentId, Date = l.Date,
                         ClientName = Cortar(l.ClientName, 150), ServiceName = Cortar(l.ServiceName, 150), Price = l.Price,
-                        Commission = l.Commission, RateText = Cortar(l.RateText, 40), Tip = l.Tip
+                        Commission = l.Commission, RateText = Cortar(l.RateText, 40), Tip = l.Tip,
+                        Base = l.Base, PaymentId = l.PaymentId, ListPrice = l.ListPrice
                     });
                 _context.PayClosureWorkers.Add(w);
 
@@ -960,7 +1059,8 @@ namespace AgendaApp.Services.Contabilidad
             l.Lines = w.Lines.OrderBy(x => x.Date).Select(x => new LineaLiquidacionDto
             {
                 AppointmentId = x.AppointmentId, Date = x.Date, ClientName = x.ClientName, ServiceName = x.ServiceName,
-                Price = x.Price, Commission = x.Commission, RateText = x.RateText, Tip = x.Tip
+                Price = x.Price, Commission = x.Commission, RateText = x.RateText, Tip = x.Tip,
+                Base = x.Base, PaymentId = x.PaymentId, ListPrice = x.ListPrice
             }).ToList();
             return l;
         }
