@@ -130,6 +130,10 @@ namespace AgendaApp.Dtos
         public decimal? RetainedForNext { get; set; }
         public decimal? TransferredAtClose { get; set; }
         public MovimientoSesionDto? CloseTransfer { get; set; }
+        // T9 (AZ-024): una caja cerrada se muestra desde la foto de su cierre (FromSnapshot). Lo que se enlazó después
+        // (regularizaciones contadas en este arqueo, o un movimiento que cambió después del cierre) se ve aparte en Later.
+        public bool FromSnapshot { get; set; }
+        public List<MovimientoSesionDto> Later { get; set; } = new();
         public decimal TotalCollected { get; set; }          // cobros de todos los medios, sin propinas
         public decimal TotalTips { get; set; }
         public List<MedioCajaDto> ByMethod { get; set; } = new();

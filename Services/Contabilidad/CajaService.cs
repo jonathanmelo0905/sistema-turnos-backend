@@ -168,7 +168,48 @@ namespace AgendaApp.Services.Contabilidad
         public async Task<SesionCajaDto?> DetalleAsync(Guid businessId, Guid id)
         {
             var s = await _context.CashSessions.AsNoTracking().FirstOrDefaultAsync(x => x.CashSessionId == id && x.BusinessId == businessId);
-            return s == null ? null : await ArmarAsync(s, await NombresAsync(businessId));
+            if (s == null) return null;
+            var nombres = await NombresAsync(businessId);
+            var vivo = await ArmarAsync(s, nombres);
+            // T9 (REGLAS §6.4, AZ-024): cerrada y con acta en la foto → el acta es la foto; lo posterior va aparte
+            var acta = s.Status == CashSessionStatus.Closed ? LeerActa(s.SummaryJson) : null;
+            if (acta == null) return vivo;
+            acta.FromSnapshot = true;
+            acta.Later = await PosteriorAsync(businessId, s, acta, vivo, nombres);
+            return acta;
+        }
+
+        // Acta guardada al cerrar (desde T9). Las cajas cerradas antes no la tienen: se muestran en vivo, como antes.
+        private record FotoCierre(SesionCajaDto? Acta);
+        private static SesionCajaDto? LeerActa(string? json)
+        {
+            if (json == null) return null;
+            try { return JsonSerializer.Deserialize<FotoCierre>(json, CalculoPago.Json)?.Acta; }
+            catch (JsonException) { return null; }
+        }
+
+        // Lo que no estaba en el acta o cambió después del cierre: movimientos ligados a la caja que no están en la foto
+        // o cuya anulación difiere, y las regularizaciones cuyo efectivo se dio por contado en este arqueo (T7)
+        private async Task<List<MovimientoSesionDto>> PosteriorAsync(Guid businessId, CashSession s, SesionCajaDto acta, SesionCajaDto vivo, Dictionary<Guid, string> nombres)
+        {
+            var enActa = acta.Movements.ToDictionary(m => m.Id);
+            var r = vivo.Movements
+                .Where(m => !enActa.TryGetValue(m.Id, out var a) || a.Voided != m.Voided)
+                .Select(m => { m.Detail = (enActa.ContainsKey(m.Id) ? "Cambió después del cierre" : "Se ligó después del cierre") + (m.Detail != null ? " · " + m.Detail : ""); return m; })
+                .ToList();
+            var regs = await _context.AppointmentPayments.AsNoTracking()
+                .Where(p => p.BusinessId == businessId && p.CountedInSessionId == s.CashSessionId)
+                .Select(p => new { p.PaymentId, p.CreatedAt, p.Amount, p.Tip, p.Method, p.VoidedAt, p.VoidReason, p.RecordedByUserId, p.PaidOn, p.RegularizationNote,
+                    Cliente = p.Appointment.Client.Name, Servicio = p.Appointment.Service.Name })
+                .ToListAsync();
+            r.AddRange(regs.Select(p => new MovimientoSesionDto
+            {
+                Id = p.PaymentId, Kind = "Cobro", At = p.CreatedAt, Title = p.Cliente ?? "Cliente",
+                Detail = $"Regularización: pagó el {p.PaidOn:dd/MM/yyyy}, contado en este arqueo · {p.Servicio} · {p.RegularizationNote}",
+                Method = p.Method, Amount = p.Amount, Tip = p.Tip, Voided = p.VoidedAt != null, VoidReason = p.VoidReason,
+                RecordedByName = p.RecordedByUserId is Guid u ? nombres.GetValueOrDefault(u) : null
+            }));
+            return r.OrderBy(m => m.At).ToList();
         }
 
         private async Task<SesionCajaDto> ArmarAsync(CashSession s, Dictionary<Guid, string> nombres)
@@ -592,8 +633,21 @@ namespace AgendaApp.Services.Contabilidad
                 _audit.Registrar(businessId, byUserId, AuditEntities.CashMovement, traslado.MovementId, AuditActions.Create, saleAlCerrar, null,
                     new { s.Code, traslado.Type, traslado.Amount, traslado.Reason, traslado.Nature, traslado.Place, traslado.ReceiverName, traslado.Reference, traslado.AtClose });
             }
+            // T9: el acta completa queda en la foto (cifras, medios con lo reportado, movimientos, relevos y el traslado)
+            var nombresCierre = await NombresAsync(businessId);
+            actual.Status = CashSessionStatus.Closed;
+            actual.ClosedAt = s.ClosedAt;
+            actual.ClosedByName = nombresCierre.GetValueOrDefault(byUserId);
+            actual.CloseNote = s.CloseNote;
+            actual.Counted = contado;
+            actual.Difference = diferencia;
+            actual.RetainedForNext = queda;
+            actual.TransferredAtClose = saleAlCerrar;
+            actual.CloseTransfer = traslado == null ? null : Manual(traslado, u => u is Guid g ? nombresCierre.GetValueOrDefault(g) : null, false);
+            foreach (var m in actual.Movements) m.CanVoid = false;
             s.SummaryJson = JsonSerializer.Serialize(new
             {
+                Acta = actual,
                 actual.OpeningBase, actual.CashIn, actual.CashOut, actual.Expected, Counted = contado, Difference = diferencia,
                 RetainedForNext = queda, TransferredAtClose = saleAlCerrar,
                 CloseTransfer = traslado == null ? null : new { traslado.Nature, traslado.Place, traslado.ReceiverName, traslado.Reference },
