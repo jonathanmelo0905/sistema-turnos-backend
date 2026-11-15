@@ -128,6 +128,9 @@ builder.Services.AddScoped<IPasswordResetService, PasswordResetService>();
 builder.Services.AddSingleton<AgendaApp.Services.Almacen.IAlmacenArchivos, AgendaApp.Services.Almacen.AlmacenLocal>();
 builder.Services.AddHostedService<ReminderJob>();
 builder.Services.AddHostedService<SuscripcionesJob>();
+// Finanzas 2 T14: ancla diaria de la bitácora por correo al dueño
+builder.Services.AddScoped<AgendaApp.Services.Auditoria.IAnclaAuditoria, AgendaApp.Services.Auditoria.AnclaAuditoria>();
+builder.Services.AddHostedService<AgendaApp.Services.Auditoria.AnclaAuditoriaJob>();
 
 builder.Services.AddHttpContextAccessor();
 builder.Services.AddScoped<ITenantGuard, TenantGuard>();
@@ -197,6 +200,9 @@ builder.Services.Configure<ForwardedHeadersOptions>(options =>
 
 var app = builder.Build();
 
+// Finanzas 2 T14: clave del cifrado del documento y la cuenta de pago (Cifrado:Clave o, si no está, derivada de Jwt:Key)
+AgendaApp.Context.DatoPersonal.Configurar(app.Configuration);
+
 if (string.IsNullOrWhiteSpace(app.Configuration["Turnstile:SecretKey"]))
     app.Logger.LogWarning("Captcha desactivado: falta Turnstile:SecretKey. Configurarlo antes de publicar.");
 
@@ -243,6 +249,13 @@ using (var scope = app.Services.CreateScope())
     await ClientesFusion.RunAsync(scope.ServiceProvider.GetRequiredService<AgendaProDbContext>(),
         scope.ServiceProvider.GetRequiredService<ILoggerFactory>().CreateLogger("Clientes"), escribir: !soloRevisar);
     if (soloRevisar) return;
+}
+
+// Finanzas 2 T14: documento y cuenta en texto plano → cifrados; copias de cierres → enmascaradas (idempotente)
+using (var scope = app.Services.CreateScope())
+{
+    await AgendaApp.Services.Auditoria.DatosPersonalesCifrado.RunAsync(scope.ServiceProvider.GetRequiredService<AgendaProDbContext>(),
+        scope.ServiceProvider.GetRequiredService<ILoggerFactory>().CreateLogger("DatosPersonales"));
 }
 
 // Solo desarrollo: "dotnet run -- seed-historial" genera historial demo y termina

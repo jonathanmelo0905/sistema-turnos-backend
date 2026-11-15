@@ -36,6 +36,8 @@ namespace AgendaApp.Services.Contabilidad
 
         Task<List<TrabajadorPagoDto>> TrabajadoresAsync(Guid businessId);
         Task<ServiceResult<PerfilPagoDto>> PerfilAsync(Guid businessId, Guid userId);
+        // T14: el documento y la cuenta completos (del esquema actual o de la copia de un comprobante); queda en la bitácora
+        Task<ServiceResult<DatosPersonalesDto>> RevelarDatosAsync(Guid businessId, Guid callerId, Guid? userId, Guid? closureWorkerId);
         Task<ServiceResult<PerfilPagoDto>> GuardarPerfilAsync(Guid businessId, Guid userId, Guid byUserId, bool esDueno, EsquemaPagoDto dto);
         Task<ServiceResult<LiquidacionDto>> SimularAsync(Guid businessId, Guid userId, SimularDto dto);
         Task<List<AnticipoDto>> AnticiposAsync(Guid businessId, Guid? userId);
@@ -102,6 +104,48 @@ namespace AgendaApp.Services.Contabilidad
             p.DocumentNumber, p.PaymentAccount,
             ServiceRates = p.ServiceRates.OrderBy(r => r.ServiceId).Select(r => new { r.ServiceId, r.Pct, r.Fixed }).ToList()
         };
+
+        public async Task<ServiceResult<DatosPersonalesDto>> RevelarDatosAsync(Guid businessId, Guid callerId, Guid? userId, Guid? closureWorkerId)
+        {
+            DatosPersonalesDto? datos;
+            Guid? persona;
+            string origen;
+            if (closureWorkerId is Guid cw)
+            {
+                var w = await _context.PayClosureWorkers.AsNoTracking().Where(x => x.ClosureWorkerId == cw && x.BusinessId == businessId)
+                    .Select(x => new { x.UserId, x.DocumentNumber, x.PaymentAccount, x.Seq, x.Closure.Number }).FirstOrDefaultAsync();
+                if (w == null) return ServiceResult<DatosPersonalesDto>.NotFound("Comprobante no encontrado.");
+                // Cierres de antes de T14 sin las columnas: la copia en JSON todavía los tiene
+                var doc = w.DocumentNumber; var cuenta = w.PaymentAccount;
+                if (doc == null || cuenta == null)
+                {
+                    var detalle = await _context.PayClosureWorkers.AsNoTracking().Where(x => x.ClosureWorkerId == cw).Select(x => x.DetailJson).FirstAsync();
+                    var l = JsonSerializer.Deserialize<LiquidacionDto>(detalle, CalculoPago.Json);
+                    doc ??= DatoPersonal.EsEnmascarado(l?.DocumentNumber) ? null : l?.DocumentNumber;
+                    cuenta ??= DatoPersonal.EsEnmascarado(l?.PaymentAccount) ? null : l?.PaymentAccount;
+                }
+                datos = new DatosPersonalesDto { DocumentNumber = doc, PaymentAccount = cuenta };
+                persona = w.UserId;
+                origen = $"Comprobante CIE-{w.Number:0000}-{w.Seq:00}";
+            }
+            else if (userId is Guid u)
+            {
+                if (!await _context.Users.AnyAsync(x => x.UserId == u && x.BusinessId == businessId))
+                    return ServiceResult<DatosPersonalesDto>.NotFound("Persona no encontrada.");
+                var p = await _context.WorkerPayProfiles.AsNoTracking().Where(x => x.UserId == u && x.BusinessId == businessId)
+                    .Select(x => new { x.DocumentNumber, x.PaymentAccount }).FirstOrDefaultAsync();
+                datos = new DatosPersonalesDto { DocumentNumber = p?.DocumentNumber, PaymentAccount = p?.PaymentAccount };
+                persona = u;
+                origen = "Esquema de pago";
+            }
+            else return ServiceResult<DatosPersonalesDto>.BadRequest("Falta la persona o el comprobante.");
+
+            // Queda en la bitácora quién vio qué (sin el dato: solo qué campos tenía)
+            _audit.Registrar(businessId, callerId, AuditEntities.PersonalData, closureWorkerId ?? persona, AuditActions.View, null, null,
+                new { Source = origen, UserId = persona, Document = datos.DocumentNumber != null, Account = datos.PaymentAccount != null });
+            await _context.SaveChangesAsync();
+            return ServiceResult<DatosPersonalesDto>.Ok(datos);
+        }
 
         private void Historial(Guid appointmentId, string accion, Guid by, string nota) =>
             _context.AppointmentHistory.Add(new AppointmentHistory
@@ -924,7 +968,7 @@ namespace AgendaApp.Services.Contabilidad
                 {
                     ServiceId = r.ServiceId, ServiceName = nombres.GetValueOrDefault(r.ServiceId), Pct = r.Pct, Fixed = r.Fixed
                 }).OrderBy(r => r.ServiceName).ToList(),
-                DocumentNumber = p.DocumentNumber, PaymentAccount = p.PaymentAccount, UpdatedAt = p.UpdatedAt,
+                DocumentNumber = DatoPersonal.Enmascarar(p.DocumentNumber), PaymentAccount = DatoPersonal.Enmascarar(p.PaymentAccount), UpdatedAt = p.UpdatedAt,
                 Summary = CalculoPago.Resumen(e)
             };
         }
@@ -1054,8 +1098,9 @@ namespace AgendaApp.Services.Contabilidad
             p.Threshold = dto.Scheme == PaySchemes.OverThreshold ? Dinero.Redondear(dto.Threshold) : 0;
             p.OverThresholdPct = dto.Scheme == PaySchemes.OverThreshold ? dto.OverThresholdPct : 0;
             p.TiersJson = dto.Scheme == PaySchemes.Tiered ? JsonSerializer.Serialize(esquema!.Tramos, CalculoPago.Json) : null;
-            p.DocumentNumber = Limpio(dto.DocumentNumber);
-            p.PaymentAccount = Limpio(dto.PaymentAccount);
+            // T14: el panel recibe ••••4521; si vuelve igual, el dato no cambió
+            if (!DatoPersonal.EsEnmascarado(dto.DocumentNumber)) p.DocumentNumber = Limpio(dto.DocumentNumber);
+            if (!DatoPersonal.EsEnmascarado(dto.PaymentAccount)) p.PaymentAccount = Limpio(dto.PaymentAccount);
             p.StartDate = dto.StartDate?.Date;
             p.EndDate = dto.EndDate?.Date;
             // T11: base propia de la comisión (null = la del negocio)

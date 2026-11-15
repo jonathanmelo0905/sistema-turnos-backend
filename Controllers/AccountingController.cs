@@ -1,3 +1,4 @@
+using Microsoft.EntityFrameworkCore;
 using AgendaApp.Authorization;
 using AgendaApp.Context;
 using AgendaApp.Dtos;
@@ -284,6 +285,21 @@ namespace AgendaApp.Controllers
             return Responder(await _conta.GuardarPerfilAsync(B, id, U, _tenant.IsOwner, dto));
         }
 
+        // T14: ver el documento y la cuenta completos exige gestionar la contabilidad y queda en la bitácora
+        [HttpPost("workers/{id:guid}/personal-data")]
+        public async Task<ActionResult> RevealPersonalData(Guid id)
+        {
+            if (!await PuedeGestionar()) return SinGestionar();
+            return Responder(await _conta.RevelarDatosAsync(B, U, id, null));
+        }
+
+        [HttpPost("payslips/{id:guid}/personal-data")]
+        public async Task<ActionResult> RevealPayslipPersonalData(Guid id)
+        {
+            if (!await PuedeGestionar()) return SinGestionar();
+            return Responder(await _conta.RevelarDatosAsync(B, U, null, id));
+        }
+
         [HttpPost("workers/{id:guid}/simulate")]
         public async Task<ActionResult> Simulate(Guid id, [FromBody] SimularDto dto)
         {
@@ -382,6 +398,35 @@ namespace AgendaApp.Controllers
             if (!await PuedeGestionar()) return SinGestionar();
             var r = await AgendaApp.Services.Auditoria.Auditoria.VerificarAsync(_db, B);
             return Ok(new VerificacionAuditoriaDto { Records = r.Filas, Intact = r.Integra, Problem = r.Problema });
+        }
+
+        // T14: el dueño compara la cadena con el conteo y el hash de un correo de ancla
+        [HttpPost("audit/verify-anchor")]
+        public async Task<ActionResult> VerifyAnchor([FromBody] VerificarAnclaDto dto)
+        {
+            if (!await PuedeGestionar()) return SinGestionar();
+            if (dto.Count < 1 || string.IsNullOrWhiteSpace(dto.Hash) || dto.Hash.Trim().Length != 64)
+                return BadRequest("Escribe el número de registros y el hash de 64 caracteres del correo.");
+            var r = await AgendaApp.Services.Auditoria.Auditoria.VerificarAnclaAsync(_db, B, dto.Count, dto.Hash);
+            return Ok(new VerificacionAuditoriaDto { Records = r.Filas, Intact = r.Integra, Problem = r.Problema });
+        }
+
+        // T14: anclas enviadas (las últimas 30)
+        [HttpGet("audit/anchors")]
+        public async Task<ActionResult> AuditAnchors()
+        {
+            if (!await PuedeGestionar()) return SinGestionar();
+            return Ok(await _db.AuditAnchors.AsNoTracking().Where(a => a.BusinessId == B).OrderByDescending(a => a.AnchorId).Take(30)
+                .Select(a => new { a.SentAt, a.Count, a.LastHash, a.SentTo }).ToListAsync());
+        }
+
+        // Solo desarrollo: envía ya las anclas pendientes (en producción las manda AnclaAuditoriaJob)
+        [HttpPost("audit/anchors/run")]
+        public async Task<ActionResult> RunAnchors([FromServices] IWebHostEnvironment env, [FromServices] AgendaApp.Services.Auditoria.IAnclaAuditoria anclas)
+        {
+            if (!env.IsDevelopment()) return NotFound();
+            if (!await PuedeGestionar()) return SinGestionar();
+            return Ok(new { sent = await anclas.EnviarAsync(B, forzar: true) });
         }
 
         // ── Ajustes posteriores y cierre rectificativo (F5)

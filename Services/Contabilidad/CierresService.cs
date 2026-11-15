@@ -292,8 +292,9 @@ namespace AgendaApp.Services.Contabilidad
                     Name = u.Name,
                     PhotoUrl = u.PhotoUrl,
                     Active = u.Active,
-                    DocumentNumber = perfil?.DocumentNumber,
-                    PaymentAccount = perfil?.PaymentAccount,
+                    // T14: enmascarados (el cierre toma los completos del perfil; verlos exige permiso)
+                    DocumentNumber = DatoPersonal.Enmascarar(perfil?.DocumentNumber),
+                    PaymentAccount = DatoPersonal.Enmascarar(perfil?.PaymentAccount),
                     Scheme = esquema.Tipo,
                     SchemeText = CalculoPago.ResumenVigencias(vig, from, to),
                     CommissionBase = lineas.Select(l => l.Base).Distinct().Count() > 1 ? "Mixed"
@@ -735,6 +736,10 @@ namespace AgendaApp.Services.Contabilidad
             };
             _context.PayClosures.Add(cierre);
 
+            // T14: la copia del cierre guarda el documento y la cuenta completos (columnas cifradas), no la máscara
+            var ids = equipo.Select(e => e.UserId).ToList();
+            var datos = await _context.WorkerPayProfiles.AsNoTracking().Where(p => p.BusinessId == businessId && ids.Contains(p.UserId))
+                .Select(p => new { p.UserId, p.DocumentNumber, p.PaymentAccount }).ToDictionaryAsync(p => p.UserId);
             var seq = 0;
             foreach (var e in equipo)
             {
@@ -746,8 +751,8 @@ namespace AgendaApp.Services.Contabilidad
                     UserId = e.UserId,
                     Seq = ++seq,
                     WorkerName = e.Name,
-                    DocumentNumber = e.DocumentNumber,
-                    PaymentAccount = e.PaymentAccount,
+                    DocumentNumber = datos.GetValueOrDefault(e.UserId)?.DocumentNumber,
+                    PaymentAccount = datos.GetValueOrDefault(e.UserId)?.PaymentAccount,
                     Scheme = e.Scheme,
                     Services = e.Services,
                     Production = e.Production,
@@ -971,6 +976,9 @@ namespace AgendaApp.Services.Contabilidad
             var copia = JsonSerializer.Deserialize<LiquidacionDto>(json, CalculoPago.Json)!;
             copia.Lines = new();
             copia.PhotoUrl = null;
+            // T14: la copia en JSON no lleva el documento ni la cuenta (van cifrados en sus columnas)
+            copia.DocumentNumber = null;
+            copia.PaymentAccount = null;
             return copia;
         }
 
@@ -1098,6 +1106,9 @@ namespace AgendaApp.Services.Contabilidad
             l.UserId = w.UserId;
             l.Name = w.WorkerName;
             l.PhotoUrl = foto;
+            // T14: enmascarados (los cierres de antes de T14 también los traían en DetailJson)
+            l.DocumentNumber = DatoPersonal.Enmascarar(w.DocumentNumber ?? l.DocumentNumber);
+            l.PaymentAccount = DatoPersonal.Enmascarar(w.PaymentAccount ?? l.PaymentAccount);
             l.Lines = w.Lines.OrderBy(x => x.Date).Select(x => new LineaLiquidacionDto
             {
                 AppointmentId = x.AppointmentId, Date = x.Date, ClientName = x.ClientName, ServiceName = x.ServiceName,

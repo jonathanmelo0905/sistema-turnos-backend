@@ -29,6 +29,23 @@ namespace AgendaApp.Context
         [MaxLength(80)] public string? RequestKey { get; set; }
         [MaxLength(64)] public string PrevHash { get; set; } = "";
         [MaxLength(64)] public string Hash { get; set; } = "";
+        // T14: versión del cálculo del hash (1 = filas de antes de T14; las nuevas, AuditoriaHash.VersionActual).
+        // La cadena no se reinicia: cada fila se verifica con la versión con la que se selló.
+        public int HashVersion { get; set; } = 1;
+    }
+
+    // T14 (REGLAS-CONTABLES §10.5): ancla externa de la cadena. Un correo al dueño con el último hash y el conteo;
+    // la verificación compara la cadena contra las anclas enviadas (borrar filas del final y ajustar la cabeza se nota)
+    // y el dueño puede verificar con los datos de su correo (accounting/audit/verify-anchor), aunque alguien borre esta tabla.
+    public class AuditAnchor
+    {
+        [Key, DatabaseGenerated(DatabaseGeneratedOption.Identity)] public long AnchorId { get; set; }
+        [Required] public Guid BusinessId { get; set; }
+        public DateTime SentAt { get; set; } = DateTime.UtcNow;
+        public int Count { get; set; }
+        [MaxLength(64)] public string LastHash { get; set; } = "";
+        // Destinatario enmascarado (j•••@gmail.com)
+        [MaxLength(120)] public string? SentTo { get; set; }
     }
 
     // Último eslabón de la cadena de cada empresa (se bloquea con FOR UPDATE al sellar filas nuevas)
@@ -67,6 +84,7 @@ namespace AgendaApp.Context
         public const string Open = "Open";
         public const string Handover = "Handover";
         public const string Replace = "Replace";
+        public const string View = "View";             // T14: alguien vio el documento o la cuenta completos
     }
 
     public static class AuditEntities
@@ -88,6 +106,7 @@ namespace AgendaApp.Context
         public const string FinancialAdjustment = "FinancialAdjustment";
         public const string Payout = "Payout";
         public const string ClosureAdjustment = "ClosureAdjustment";
+        public const string PersonalData = "PersonalData";
     }
 
     // Hash de cada fila de la bitácora: SHA-256 de sus datos + el hash de la fila anterior de la empresa
@@ -98,7 +117,33 @@ namespace AgendaApp.Context
         // MySQL guarda datetime(6); se trunca al milisegundo para que el hash sea igual al releer la fila
         public static DateTime Truncar(DateTime d) => new(d.Ticks - d.Ticks % TimeSpan.TicksPerMillisecond, DateTimeKind.Utc);
 
-        public static string Calcular(AuditLog f) => Sha(string.Join('',
+        public const int VersionActual = 2;
+
+        public static string Calcular(AuditLog f) => f.HashVersion switch
+        {
+            1 => CalcularV1(f),
+            2 => CalcularV2(f),
+            _ => throw new InvalidOperationException($"Versión de hash desconocida: {f.HashVersion}.")
+        };
+
+        // v2 (T14): cada campo con su largo delante (sin ambigüedad aunque un texto traiga el separador) y la versión
+        // dentro del hash. Mismos campos que v1.
+        private static string CalcularV2(AuditLog f)
+        {
+            var sb = new StringBuilder("azuenda-auditoria-v2");
+            foreach (var c in new[]
+            {
+                f.BusinessId.ToString("D"), f.At.ToString("yyyy-MM-dd'T'HH:mm:ss.fff", CultureInfo.InvariantCulture),
+                f.UserId?.ToString("D") ?? "", f.Category, f.Entity, f.EntityId?.ToString("D") ?? "", f.Action,
+                f.Amount?.ToString("0.00", CultureInfo.InvariantCulture) ?? "", f.BeforeJson ?? "", f.AfterJson ?? "",
+                f.Reason ?? "", f.Ip ?? "", f.RequestKey ?? "", f.PrevHash
+            })
+                sb.Append('|').Append(c.Length.ToString(CultureInfo.InvariantCulture)).Append(':').Append(c);
+            return Sha(sb.ToString());
+        }
+
+        // v1 (F1): filas de antes de T14; no se cambia nunca
+        private static string CalcularV1(AuditLog f) => Sha(string.Join('',
             f.BusinessId.ToString("D"), f.At.ToString("yyyy-MM-dd'T'HH:mm:ss.fff", CultureInfo.InvariantCulture),
             f.UserId?.ToString("D") ?? "", f.Category, f.Entity, f.EntityId?.ToString("D") ?? "", f.Action,
             f.Amount?.ToString("0.00", CultureInfo.InvariantCulture) ?? "", f.BeforeJson ?? "", f.AfterJson ?? "",

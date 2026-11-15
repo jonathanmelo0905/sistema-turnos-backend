@@ -23,4 +23,18 @@ namespace AgendaApp.Dtos
         public bool Intact { get; set; }
         public string? Problem { get; set; }
     }
+
+    // T14: verificar la cadena con los datos de un correo de ancla
+    public class VerificarAnclaDto
+    {
+        public int Count { get; set; }
+        public string Hash { get; set; } = "";
+    }
+
+    // T14: documento y cuenta completos (solo con permiso; queda en la bitácora)
+    public class DatosPersonalesDto
+    {
+        public string? DocumentNumber { get; set; }
+        public string? PaymentAccount { get; set; }
+    }
 }

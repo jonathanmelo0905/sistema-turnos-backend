@@ -410,6 +410,43 @@ namespace AgendaApp.Migrations
                     b.ToTable("AppointmentPayments");
                 });
 
+            modelBuilder.Entity("AgendaApp.Context.AuditAnchor", b =>
+                {
+                    b.Property<long>("AnchorId")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("bigint");
+
+                    MySqlPropertyBuilderExtensions.UseMySqlIdentityColumn(b.Property<long>("AnchorId"));
+
+                    b.Property<Guid>("BusinessId")
+                        .HasColumnType("char(36)")
+                        .UseCollation("utf8mb4_0900_ai_ci");
+
+                    MySqlPropertyBuilderExtensions.HasCharSet(b.Property<Guid>("BusinessId"), "utf8mb4");
+
+                    b.Property<int>("Count")
+                        .HasColumnType("int");
+
+                    b.Property<string>("LastHash")
+                        .IsRequired()
+                        .HasMaxLength(64)
+                        .HasColumnType("varchar(64)");
+
+                    b.Property<DateTime>("SentAt")
+                        .HasColumnType("datetime(6)");
+
+                    b.Property<string>("SentTo")
+                        .HasMaxLength(120)
+                        .HasColumnType("varchar(120)");
+
+                    b.HasKey("AnchorId");
+
+                    b.HasIndex("BusinessId", "SentAt")
+                        .HasDatabaseName("IX_AuditAnchors_Business_SentAt");
+
+                    b.ToTable("AuditAnchors");
+                });
+
             modelBuilder.Entity("AgendaApp.Context.AuditChainHead", b =>
                 {
                     b.Property<Guid>("BusinessId")
@@ -483,6 +520,11 @@ namespace AgendaApp.Migrations
                         .IsRequired()
                         .HasMaxLength(64)
                         .HasColumnType("varchar(64)");
+
+                    b.Property<int>("HashVersion")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("int")
+                        .HasDefaultValue(1);
 
                     b.Property<string>("Ip")
                         .HasMaxLength(45)
@@ -2166,12 +2208,12 @@ namespace AgendaApp.Migrations
                         .HasColumnType("longtext");
 
                     b.Property<string>("DocumentNumber")
-                        .HasMaxLength(30)
-                        .HasColumnType("varchar(30)");
+                        .HasMaxLength(512)
+                        .HasColumnType("varchar(512)");
 
                     b.Property<string>("PaymentAccount")
-                        .HasMaxLength(120)
-                        .HasColumnType("varchar(120)");
+                        .HasMaxLength(512)
+                        .HasColumnType("varchar(512)");
 
                     b.Property<decimal>("Production")
                         .HasColumnType("decimal(14,2)");
@@ -3342,8 +3384,8 @@ namespace AgendaApp.Migrations
                         .HasColumnType("decimal(5,2)");
 
                     b.Property<string>("DocumentNumber")
-                        .HasMaxLength(30)
-                        .HasColumnType("varchar(30)");
+                        .HasMaxLength(512)
+                        .HasColumnType("varchar(512)");
 
                     b.Property<DateTime?>("EndDate")
                         .HasColumnType("datetime(6)");
@@ -3355,8 +3397,8 @@ namespace AgendaApp.Migrations
                         .HasColumnType("decimal(5,2)");
 
                     b.Property<string>("PaymentAccount")
-                        .HasMaxLength(120)
-                        .HasColumnType("varchar(120)");
+                        .HasMaxLength(512)
+                        .HasColumnType("varchar(512)");
 
                     b.Property<string>("Scheme")
                         .IsRequired()

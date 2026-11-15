@@ -62,6 +62,7 @@ namespace AgendaApp.Context
         public DbSet<BusinessCommissionBase> BusinessCommissionBases { get; set; }
         public DbSet<WorkerAdvanceApplication> WorkerAdvanceApplications { get; set; }
         public DbSet<AuditChainHead> AuditChainHeads { get; set; }
+        public DbSet<AuditAnchor> AuditAnchors { get; set; }
         public DbSet<IdempotencyKey> IdempotencyKeys { get; set; }
 
         // ── Aislamiento multiempresa (docs/REGLAS-CONTABLES.md §10.4; Finanzas 2 T4, auditoría AZ-021).
@@ -106,6 +107,7 @@ namespace AgendaApp.Context
                 {
                     fila.At = AuditoriaHash.Truncar(fila.At == default ? DateTime.UtcNow : fila.At);
                     fila.PrevHash = anterior;
+                    fila.HashVersion = AuditoriaHash.VersionActual;
                     fila.Hash = AuditoriaHash.Calcular(fila);
                     anterior = fila.Hash;
                 }
@@ -312,6 +314,9 @@ namespace AgendaApp.Context
             Col<WorkerPayProfile>(x => x.UserId); Col<WorkerPayProfile>(x => x.BusinessId); ColN<WorkerPayProfile>(x => x.UpdatedByUserId);
             modelBuilder.Entity<WorkerPayProfile>().Property(x => x.Scheme).HasDefaultValue(PaySchemes.None);
             modelBuilder.Entity<WorkerPayProfile>().HasOne(x => x.User).WithOne().HasForeignKey<WorkerPayProfile>(x => x.UserId);
+            // T14: documento y cuenta cifrados en la base (DatoPersonal); el texto cifrado no cabe en 30/120
+            modelBuilder.Entity<WorkerPayProfile>().Property(x => x.DocumentNumber).HasMaxLength(512).HasConversion(DatoPersonal.Convertidor);
+            modelBuilder.Entity<WorkerPayProfile>().Property(x => x.PaymentAccount).HasMaxLength(512).HasConversion(DatoPersonal.Convertidor);
             modelBuilder.Entity<WorkerServiceRate>().HasKey(x => new { x.UserId, x.ServiceId });
             Col<WorkerServiceRate>(x => x.UserId); Col<WorkerServiceRate>(x => x.ServiceId);
             modelBuilder.Entity<WorkerServiceRate>().HasOne(x => x.Profile).WithMany(p => p.ServiceRates).HasForeignKey(x => x.UserId).OnDelete(DeleteBehavior.Cascade);
@@ -324,6 +329,8 @@ namespace AgendaApp.Context
             Col<PayClosureWorker>(x => x.ClosureWorkerId); Col<PayClosureWorker>(x => x.ClosureId); Col<PayClosureWorker>(x => x.BusinessId); Col<PayClosureWorker>(x => x.UserId);
             modelBuilder.Entity<PayClosureWorker>().HasOne(x => x.Closure).WithMany(c => c.Workers).HasForeignKey(x => x.ClosureId).OnDelete(DeleteBehavior.Cascade);
             modelBuilder.Entity<PayClosureWorker>().HasIndex(x => new { x.BusinessId, x.UserId }).HasDatabaseName("IX_PayClosureWorkers_Business_User");
+            modelBuilder.Entity<PayClosureWorker>().Property(x => x.DocumentNumber).HasMaxLength(512).HasConversion(DatoPersonal.Convertidor);
+            modelBuilder.Entity<PayClosureWorker>().Property(x => x.PaymentAccount).HasMaxLength(512).HasConversion(DatoPersonal.Convertidor);
             Col<PayClosureLine>(x => x.LineId); Col<PayClosureLine>(x => x.ClosureWorkerId); Col<PayClosureLine>(x => x.AppointmentId);
             modelBuilder.Entity<PayClosureLine>().HasOne(x => x.Worker).WithMany(w => w.Lines).HasForeignKey(x => x.ClosureWorkerId).OnDelete(DeleteBehavior.Cascade);
             modelBuilder.Entity<Business>().Property(b => b.TipsPaidInClosure).HasDefaultValue(true);
@@ -352,6 +359,10 @@ namespace AgendaApp.Context
             modelBuilder.Entity<AuditLog>().HasIndex(x => new { x.BusinessId, x.At }).HasDatabaseName("IX_AuditLogs_Business_At");
             modelBuilder.Entity<AuditLog>().HasIndex(x => new { x.BusinessId, x.Entity, x.EntityId }).HasDatabaseName("IX_AuditLogs_Business_Entity");
             Col<AuditChainHead>(x => x.BusinessId);
+            // T14: anclas enviadas por correo (último hash y conteo de la cadena)
+            Col<AuditAnchor>(x => x.BusinessId);
+            modelBuilder.Entity<AuditAnchor>().HasIndex(x => new { x.BusinessId, x.SentAt }).HasDatabaseName("IX_AuditAnchors_Business_SentAt");
+            modelBuilder.Entity<AuditLog>().Property(x => x.HashVersion).HasDefaultValue(1);
             Col<IdempotencyKey>(x => x.BusinessId);
             modelBuilder.Entity<IdempotencyKey>().HasIndex(x => new { x.BusinessId, x.Key }).IsUnique().HasDatabaseName("IX_IdempotencyKeys_Business_Key");
             modelBuilder.Entity<IdempotencyKey>().HasIndex(x => x.CreatedAt).HasDatabaseName("IX_IdempotencyKeys_CreatedAt");
