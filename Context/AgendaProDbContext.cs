@@ -57,6 +57,7 @@ namespace AgendaApp.Context
         public DbSet<CashSession> CashSessions { get; set; }
         public DbSet<CashHandover> CashHandovers { get; set; }
         public DbSet<CashMovement> CashMovements { get; set; }
+        public DbSet<SafeDeposit> SafeDeposits { get; set; }
         public DbSet<AuditChainHead> AuditChainHeads { get; set; }
         public DbSet<IdempotencyKey> IdempotencyKeys { get; set; }
 
@@ -364,11 +365,16 @@ namespace AgendaApp.Context
             Col<CashMovement>(x => x.MovementId); Col<CashMovement>(x => x.CashSessionId); Col<CashMovement>(x => x.BusinessId);
             ColN<CashMovement>(x => x.RecordedByUserId); ColN<CashMovement>(x => x.VoidedByUserId);
             modelBuilder.Entity<CashMovement>().HasIndex(x => x.CashSessionId).HasDatabaseName("IX_CashMovements_Session");
+            modelBuilder.Entity<CashMovement>().Property(x => x.Nature).HasDefaultValue(CashNatures.Other);
+            modelBuilder.Entity<CashMovement>().HasIndex(x => new { x.BusinessId, x.Place }).HasDatabaseName("IX_CashMovements_Business_Place");
+            Col<SafeDeposit>(x => x.DepositId); Col<SafeDeposit>(x => x.BusinessId);
+            ColN<SafeDeposit>(x => x.RecordedByUserId); ColN<SafeDeposit>(x => x.VoidedByUserId);
+            modelBuilder.Entity<SafeDeposit>().HasIndex(x => new { x.BusinessId, x.Date }).HasDatabaseName("IX_SafeDeposits_Business_Date");
             ColN<AppointmentPayment>(x => x.CashSessionId); ColN<Expense>(x => x.CashSessionId); ColN<WorkerAdvance>(x => x.CashSessionId);
             modelBuilder.Entity<AppointmentPayment>().HasIndex(x => x.CashSessionId).HasDatabaseName("IX_AppointmentPayments_CashSession");
             modelBuilder.Entity<Expense>().HasIndex(x => x.CashSessionId).HasDatabaseName("IX_Expenses_CashSession");
             modelBuilder.Entity<WorkerAdvance>().HasIndex(x => x.CashSessionId).HasDatabaseName("IX_WorkerAdvances_CashSession");
-            modelBuilder.Entity<Business>().Property(b => b.RequireOpenCash).HasDefaultValue(false);
+            modelBuilder.Entity<Business>().Property(b => b.RequireOpenCash).HasDefaultValue(true);
 
             // Cierres rectificativos y ajustes posteriores (docs/FINANZAS.md, F5)
             ColN<PayClosure>(x => x.ReplacesClosureId); ColN<PayClosure>(x => x.ReplacedByClosureId); ColN<PayClosure>(x => x.ReplacedByUserId);

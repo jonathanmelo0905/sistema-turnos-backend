@@ -486,6 +486,9 @@ namespace AgendaApp.Migrations
                         .HasColumnType("int")
                         .HasDefaultValue(2);
 
+                    b.Property<decimal?>("CashTargetBase")
+                        .HasColumnType("decimal(12,2)");
+
                     b.Property<bool>("ClosedOnHolidays")
                         .HasColumnType("tinyint(1)");
 
@@ -579,7 +582,7 @@ namespace AgendaApp.Migrations
                     b.Property<bool>("RequireOpenCash")
                         .ValueGeneratedOnAdd()
                         .HasColumnType("tinyint(1)")
-                        .HasDefaultValue(false);
+                        .HasDefaultValue(true);
 
                     b.Property<DateTime?>("ReviewedAt")
                         .HasColumnType("datetime(6)");
@@ -855,6 +858,9 @@ namespace AgendaApp.Migrations
                     b.Property<DateTime>("At")
                         .HasColumnType("datetime(6)");
 
+                    b.Property<bool>("AtClose")
+                        .HasColumnType("tinyint(1)");
+
                     b.Property<Guid>("BusinessId")
                         .HasColumnType("char(36)")
                         .UseCollation("utf8mb4_0900_ai_ci");
@@ -867,16 +873,35 @@ namespace AgendaApp.Migrations
 
                     MySqlPropertyBuilderExtensions.HasCharSet(b.Property<Guid>("CashSessionId"), "utf8mb4");
 
+                    b.Property<string>("Nature")
+                        .IsRequired()
+                        .ValueGeneratedOnAdd()
+                        .HasMaxLength(25)
+                        .HasColumnType("varchar(25)")
+                        .HasDefaultValue("Other");
+
+                    b.Property<string>("Place")
+                        .HasMaxLength(10)
+                        .HasColumnType("varchar(10)");
+
                     b.Property<string>("Reason")
                         .IsRequired()
                         .HasMaxLength(200)
                         .HasColumnType("varchar(200)");
+
+                    b.Property<string>("ReceiverName")
+                        .HasMaxLength(120)
+                        .HasColumnType("varchar(120)");
 
                     b.Property<Guid?>("RecordedByUserId")
                         .HasColumnType("char(36)")
                         .UseCollation("utf8mb4_0900_ai_ci");
 
                     MySqlPropertyBuilderExtensions.HasCharSet(b.Property<Guid?>("RecordedByUserId"), "utf8mb4");
+
+                    b.Property<string>("Reference")
+                        .HasMaxLength(80)
+                        .HasColumnType("varchar(80)");
 
                     b.Property<string>("Type")
                         .IsRequired()
@@ -900,6 +925,9 @@ namespace AgendaApp.Migrations
 
                     b.HasIndex("CashSessionId")
                         .HasDatabaseName("IX_CashMovements_Session");
+
+                    b.HasIndex("BusinessId", "Place")
+                        .HasDatabaseName("IX_CashMovements_Business_Place");
 
                     b.ToTable("CashMovements");
                 });
@@ -971,6 +999,9 @@ namespace AgendaApp.Migrations
                         .UseCollation("utf8mb4_0900_ai_ci");
 
                     MySqlPropertyBuilderExtensions.HasCharSet(b.Property<Guid>("ResponsibleUserId"), "utf8mb4");
+
+                    b.Property<decimal?>("RetainedForNext")
+                        .HasColumnType("decimal(12,2)");
 
                     b.Property<string>("Status")
                         .IsRequired()
@@ -2194,6 +2225,66 @@ namespace AgendaApp.Migrations
                         .HasDatabaseName("IX_Reviews_Business");
 
                     b.ToTable("Reviews");
+                });
+
+            modelBuilder.Entity("AgendaApp.Context.SafeDeposit", b =>
+                {
+                    b.Property<Guid>("DepositId")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("char(36)")
+                        .UseCollation("utf8mb4_0900_ai_ci");
+
+                    MySqlPropertyBuilderExtensions.HasCharSet(b.Property<Guid>("DepositId"), "utf8mb4");
+
+                    b.Property<decimal>("Amount")
+                        .HasColumnType("decimal(12,2)");
+
+                    b.Property<Guid>("BusinessId")
+                        .HasColumnType("char(36)")
+                        .UseCollation("utf8mb4_0900_ai_ci");
+
+                    MySqlPropertyBuilderExtensions.HasCharSet(b.Property<Guid>("BusinessId"), "utf8mb4");
+
+                    b.Property<DateTime>("Date")
+                        .HasColumnType("datetime(6)");
+
+                    b.Property<string>("Note")
+                        .HasMaxLength(300)
+                        .HasColumnType("varchar(300)");
+
+                    b.Property<DateTime>("RecordedAt")
+                        .HasColumnType("datetime(6)");
+
+                    b.Property<Guid?>("RecordedByUserId")
+                        .HasColumnType("char(36)")
+                        .UseCollation("utf8mb4_0900_ai_ci");
+
+                    MySqlPropertyBuilderExtensions.HasCharSet(b.Property<Guid?>("RecordedByUserId"), "utf8mb4");
+
+                    b.Property<string>("Reference")
+                        .IsRequired()
+                        .HasMaxLength(80)
+                        .HasColumnType("varchar(80)");
+
+                    b.Property<string>("VoidReason")
+                        .HasMaxLength(300)
+                        .HasColumnType("varchar(300)");
+
+                    b.Property<DateTime?>("VoidedAt")
+                        .HasColumnType("datetime(6)");
+
+                    b.Property<Guid?>("VoidedByUserId")
+                        .HasColumnType("char(36)")
+                        .UseCollation("utf8mb4_0900_ai_ci");
+
+                    MySqlPropertyBuilderExtensions.HasCharSet(b.Property<Guid?>("VoidedByUserId"), "utf8mb4");
+
+                    b.HasKey("DepositId");
+
+                    b.HasIndex("BusinessId", "Date")
+                        .HasDatabaseName("IX_SafeDeposits_Business_Date");
+
+                    b.ToTable("SafeDeposits");
                 });
 
             modelBuilder.Entity("AgendaApp.Context.Service", b =>

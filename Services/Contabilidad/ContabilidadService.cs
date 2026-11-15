@@ -110,16 +110,17 @@ namespace AgendaApp.Services.Contabilidad
 
         public async Task<AjustesContablesDto> AjustesAsync(Guid businessId) =>
             await _context.Businesses.AsNoTracking().Where(b => b.BusinessId == businessId)
-                .Select(b => new AjustesContablesDto { TaxId = b.TaxId, TipsPaidInClosure = b.TipsPaidInClosure, RequireOpenCash = b.RequireOpenCash }).FirstAsync();
+                .Select(b => new AjustesContablesDto { TaxId = b.TaxId, TipsPaidInClosure = b.TipsPaidInClosure, RequireOpenCash = b.RequireOpenCash, CashTargetBase = b.CashTargetBase }).FirstAsync();
 
         public async Task GuardarAjustesAsync(Guid businessId, Guid byUserId, AjustesContablesDto dto)
         {
             var b = await _context.Businesses.FirstAsync(x => x.BusinessId == businessId);
-            var antes = new { b.TaxId, b.TipsPaidInClosure, b.RequireOpenCash };
+            var antes = new { b.TaxId, b.TipsPaidInClosure, b.RequireOpenCash, b.CashTargetBase };
             b.TaxId = Limpio(dto.TaxId);
             b.TipsPaidInClosure = dto.TipsPaidInClosure;
             b.RequireOpenCash = dto.RequireOpenCash;
-            var despues = new { b.TaxId, b.TipsPaidInClosure, b.RequireOpenCash };
+            b.CashTargetBase = dto.CashTargetBase is decimal tb ? Dinero.Redondear(tb) : null;
+            var despues = new { b.TaxId, b.TipsPaidInClosure, b.RequireOpenCash, b.CashTargetBase };
             if (JsonSerializer.Serialize(antes) != JsonSerializer.Serialize(despues))
                 _audit.Registrar(businessId, byUserId, AuditEntities.Settings, businessId, AuditActions.Config, null, antes, despues);
             await _context.SaveChangesAsync();
@@ -490,51 +491,21 @@ namespace AgendaApp.Services.Contabilidad
                 dto.ClosedAt = cuadre.ClosedAt;
                 dto.ClosedByName = await _context.Users.Where(u => u.UserId == cuadre.ClosedByUserId).Select(u => u.Name).FirstOrDefaultAsync();
             }
-            else
-            {
-                // Se sugiere como base lo que quedó contado en el último cuadre
-                var anterior = await _context.CashDays.AsNoTracking()
-                    .Where(c => c.BusinessId == businessId && c.Date < dia).OrderByDescending(c => c.Date)
-                    .Select(c => (decimal?)c.Counted).FirstOrDefaultAsync();
-                dto.OpeningBase = anterior ?? 0;
-                dto.OpeningSuggested = anterior != null;
-                dto.Expected = dto.OpeningBase + entra - sale;
-            }
+            // Reporte del día: la caja se abre y se cierra por sesiones (las de ese día) y lo cobrado fuera de caja
+            dto.Sessions = await _caja.ListarAsync(businessId, dia, dia);
+            var fuera = await _context.AppointmentPayments.AsNoTracking()
+                .Where(p => p.BusinessId == businessId && p.PaidOn == dia && p.VoidedAt == null && p.CashSessionId == null)
+                .Select(p => p.Amount + p.Tip).ToListAsync();
+            dto.OutsideCount = fuera.Count;
+            dto.OutsideAmount = fuera.Sum();
             return dto;
         }
 
-        public async Task<ServiceResult<CajaDiaDto>> CuadrarCajaAsync(Guid businessId, DateTime fecha, Guid byUserId, CajaCerrarDto dto)
-        {
-            var dia = fecha.Date;
-            if (dia > FechaColombia.Hoy) return ServiceResult<CajaDiaDto>.BadRequest("No se cuadra la caja de un día que no ha llegado.");
-            // 🔒 Protocolo de bloqueo: empresa → periodo
-            await using var b = await _bloqueo.EntrarAsync(businessId, (dia, "Esa caja"));
-            if (b.Bloqueado) return ServiceResult<CajaDiaDto>.Conflict(b.Error!);
-            if (await _context.CashDays.AnyAsync(c => c.BusinessId == businessId && c.Date == dia))
-                return ServiceResult<CajaDiaDto>.Conflict("La caja de ese día ya está cuadrada.");
-            var primerDia = await _caja.PrimerDiaConSesionesAsync(businessId);
-            if (primerDia != null && dia >= primerDia.Value.Date)
-                return ServiceResult<CajaDiaDto>.Conflict($"Desde el {primerDia:dd/MM/yyyy} la caja se abre y se cierra por turnos de caja: ese día ya no se cuadra por fecha.");
-
-            var actual = await CajaAsync(businessId, dia);
-            var esperado = dto.OpeningBase + actual.CashIn - actual.CashOut;
-            var cuadre = new CashDay
-            {
-                CashDayId = Guid.NewGuid(), BusinessId = businessId, Date = dia,
-                OpeningBase = Dinero.Redondear(dto.OpeningBase), CashIn = actual.CashIn, CashOut = actual.CashOut,
-                Expected = Dinero.Redondear(esperado), Counted = Dinero.Redondear(dto.Counted), Difference = Dinero.Redondear(dto.Counted - esperado),
-                Note = Limpio(dto.Note), ClosedByUserId = byUserId, ClosedAt = DateTime.UtcNow
-            };
-            _context.CashDays.Add(cuadre);
-            _audit.Registrar(businessId, byUserId, AuditEntities.CashDay, cuadre.CashDayId, AuditActions.Close, cuadre.Counted, null, new
-            {
-                Date = dia.ToString("yyyy-MM-dd"), cuadre.OpeningBase, Suggested = actual.OpeningSuggested ? actual.OpeningBase : (decimal?)null,
-                cuadre.CashIn, cuadre.CashOut, cuadre.Expected, cuadre.Counted, cuadre.Difference, cuadre.Note
-            });
-            await _context.SaveChangesAsync();
-            await b.ConfirmarAsync();
-            return ServiceResult<CajaDiaDto>.Ok(await CajaAsync(businessId, dia));
-        }
+        // Ya no hay cuadre por fecha: la caja se abre y se cierra por sesiones (CajaService). Los cuadres diarios
+        // anteriores (CashDays) quedan solo para leer. Se conserva la ruta para responder con el motivo.
+        public Task<ServiceResult<CajaDiaDto>> CuadrarCajaAsync(Guid businessId, DateTime fecha, Guid byUserId, CajaCerrarDto dto) =>
+            Task.FromResult(ServiceResult<CajaDiaDto>.Conflict(
+                "La caja se abre y se cierra por sesiones (Contabilidad › Caja). El cuadre por día ya no se usa."));
 
         public async Task<List<CajaResumenDto>> CuadresAsync(Guid businessId, DateTime from, DateTime to)
         {

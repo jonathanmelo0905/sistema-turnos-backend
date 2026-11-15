@@ -105,5 +105,30 @@ namespace AgendaApp.Controllers
             if (!await PuedeOperar()) return SinOperar();
             return Responder(await _caja.CerrarAsync(B, id, U, dto));
         }
+
+        // Caja fuerte y pendiente de consignar (T5). Rutas fuera de una sesión: api/accounting/cash-sessions/safe
+        [HttpGet("safe")]
+        public async Task<ActionResult> Safe([FromQuery] DateTime? from, [FromQuery] DateTime? to)
+        {
+            if (!await PuedeVer()) return SinVer();
+            var hasta = (to ?? FechaColombia.Hoy).Date;
+            var desde = (from ?? hasta.AddDays(-30)).Date;
+            if ((hasta - desde).TotalDays > 366) desde = hasta.AddDays(-366);
+            return Ok(await _caja.CajaFuerteAsync(B, desde, hasta, await PuedeOperar()));
+        }
+
+        [HttpPost("safe/deposits"), Idempotente]
+        public async Task<ActionResult> Deposit([FromBody] ConsignacionDto dto)
+        {
+            if (!await PuedeOperar()) return SinOperar();
+            return Responder(await _caja.ConsignarAsync(B, U, dto));
+        }
+
+        [HttpPost("safe/deposits/{id:guid}/void")]
+        public async Task<ActionResult> VoidDeposit(Guid id, [FromBody] AnularDto dto)
+        {
+            if (!await PuedeOperar()) return SinOperar();
+            return Responder(await _caja.AnularConsignacionAsync(B, id, U, dto.Reason));
+        }
     }
 }

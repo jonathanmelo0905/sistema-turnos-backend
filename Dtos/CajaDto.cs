@@ -23,6 +23,20 @@ namespace AgendaApp.Dtos
         [Required] public string Type { get; set; } = "In";                 // In | Out
         [PesosEnteros] [Range(1, 1_000_000_000, ErrorMessage = "El monto debe ser mayor a cero.")] public decimal Amount { get; set; }
         [Required(ErrorMessage = "Escribe el motivo."), MinLength(3, ErrorMessage = "Escribe el motivo."), MaxLength(200)] public string Reason { get; set; } = "";
+        // Naturaleza (CashNatures; sin ella, "Other") y, en un traslado, el lugar (CashPlaces), quién recibe y la referencia
+        [MaxLength(25)] public string? Nature { get; set; }
+        [MaxLength(10)] public string? Place { get; set; }
+        [MaxLength(120)] public string? ReceiverName { get; set; }
+        [MaxLength(80)] public string? Reference { get; set; }
+    }
+
+    // Lo que sale de la caja al cerrar: un traslado (caja fuerte, banco o persona) o un retiro del dueño
+    public class TrasladoCierreDto
+    {
+        [MaxLength(25)] public string Nature { get; set; } = "CashTransfer";   // CashTransfer | OwnerWithdrawal
+        [MaxLength(10)] public string? Place { get; set; }
+        [MaxLength(120)] public string? ReceiverName { get; set; }
+        [MaxLength(80)] public string? Reference { get; set; }
     }
 
     public class ReportadoMedioDto
@@ -34,6 +48,9 @@ namespace AgendaApp.Dtos
     public class CerrarCajaDto
     {
         [PesosEnteros] [Range(0, 1_000_000_000, ErrorMessage = "Lo contado no es válido.")] public decimal Counted { get; set; }
+        // Lo que queda en la caja para la próxima (la base). Sin dato, queda todo lo contado. El resto sale con Transfer.
+        [PesosEnteros] [Range(0, 1_000_000_000, ErrorMessage = "Lo que queda no es válido.")] public decimal? RetainedForNext { get; set; }
+        public TrasladoCierreDto? Transfer { get; set; }
         // Lo que reporta el datáfono o el banco por cada medio (opcional)
         public List<ReportadoMedioDto> Reported { get; set; } = new();
         [MaxLength(300)] public string? Note { get; set; }
@@ -63,6 +80,12 @@ namespace AgendaApp.Dtos
         public string? VoidReason { get; set; }
         public string? RecordedByName { get; set; }
         public bool CanVoid { get; set; }                    // solo movimientos manuales con la caja abierta
+        // Movimientos manuales: naturaleza, lugar (destino u origen), quién recibe, referencia y si es el traslado del cierre
+        public string? Nature { get; set; }
+        public string? Place { get; set; }
+        public string? ReceiverName { get; set; }
+        public string? Reference { get; set; }
+        public bool AtClose { get; set; }
     }
 
     public class RelevoDto
@@ -99,6 +122,11 @@ namespace AgendaApp.Dtos
         public decimal Expected { get; set; }
         public decimal? Counted { get; set; }
         public decimal? Difference { get; set; }
+        // Apertura: base − lo que quedó en la caja anterior (con nota si no es 0). Cierre: lo que quedó y lo trasladado.
+        public decimal? OpeningDifference { get; set; }
+        public decimal? RetainedForNext { get; set; }
+        public decimal? TransferredAtClose { get; set; }
+        public MovimientoSesionDto? CloseTransfer { get; set; }
         public decimal TotalCollected { get; set; }          // cobros de todos los medios, sin propinas
         public decimal TotalTips { get; set; }
         public List<MedioCajaDto> ByMethod { get; set; } = new();
@@ -119,6 +147,10 @@ namespace AgendaApp.Dtos
         public decimal? Expected { get; set; }
         public decimal? Counted { get; set; }
         public decimal? Difference { get; set; }
+        public decimal? OpeningDifference { get; set; }
+        public decimal? RetainedForNext { get; set; }
+        public decimal? TransferredAtClose { get; set; }
+        public string? CloseDestination { get; set; }          // "Caja fuerte", "Banco", "Persona" o "Retiro del dueño"
         public int Handovers { get; set; }
     }
 
@@ -131,6 +163,8 @@ namespace AgendaApp.Dtos
         public bool UsesSessions { get; set; }
         public decimal SuggestedBase { get; set; }
         public bool HasSuggestion { get; set; }
+        // Base objetivo del negocio (null = lo que quedó)
+        public decimal? TargetBase { get; set; }
         public List<SesionCajaResumenDto> Recent { get; set; } = new();
         // Equipo activo, para elegir responsable o a quién se entrega en un relevo
         public List<PersonaCajaDto> Team { get; set; } = new();
@@ -140,5 +174,44 @@ namespace AgendaApp.Dtos
     {
         public Guid UserId { get; set; }
         public string Name { get; set; } = "";
+    }
+
+    // Caja fuerte y "pendiente de consignar" (T5): lo que entró a la caja fuerte desde las cajas, menos lo que volvió
+    // a una caja, menos lo consignado en el banco.
+    public class ConsignacionDto
+    {
+        [PesosEnteros] [Range(1, 1_000_000_000, ErrorMessage = "El monto debe ser mayor a cero.")] public decimal Amount { get; set; }
+        [Required(ErrorMessage = "Escribe el número de la consignación."), MinLength(3, ErrorMessage = "Escribe el número de la consignación."), MaxLength(80)]
+        public string Reference { get; set; } = "";
+        [MaxLength(300)] public string? Note { get; set; }
+    }
+
+    public class MovimientoCajaFuerteDto
+    {
+        public Guid Id { get; set; }
+        public string Kind { get; set; } = "";               // Entra (desde una caja) | Sale (a una caja) | Consignacion
+        public DateTime At { get; set; }
+        public DateTime Date { get; set; }
+        public decimal Amount { get; set; }                  // con signo: + entra a la caja fuerte, − sale
+        public string? SessionCode { get; set; }
+        public Guid? CashSessionId { get; set; }
+        public string? ReceiverName { get; set; }
+        public string? Reference { get; set; }
+        public string? Note { get; set; }
+        public string? RecordedByName { get; set; }
+        public bool Voided { get; set; }
+        public string? VoidReason { get; set; }
+        public bool CanVoid { get; set; }
+    }
+
+    public class CajaFuerteDto
+    {
+        public decimal Pending { get; set; }                 // pendiente de consignar (al día de hoy, todo el historial)
+        public decimal InRange { get; set; }                 // en el rango: entró a la caja fuerte
+        public decimal OutRange { get; set; }                // en el rango: volvió a una caja
+        public decimal DepositedRange { get; set; }          // en el rango: consignado
+        public decimal ToBankDirect { get; set; }            // en el rango: consignado directo desde una caja
+        public bool CanOperate { get; set; }
+        public List<MovimientoCajaFuerteDto> Items { get; set; } = new();
     }
 }

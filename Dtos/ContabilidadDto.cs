@@ -17,6 +17,8 @@ namespace AgendaApp.Dtos
         public string? TaxId { get; set; }
         public bool TipsPaidInClosure { get; set; } = true;
         public bool RequireOpenCash { get; set; }
+        // Base objetivo de la caja (T5): lo que se deja para la próxima. Null = lo que quedó.
+        [PesosEnteros] [Range(0, 1_000_000_000, ErrorMessage = "La base objetivo no es válida.")] public decimal? CashTargetBase { get; set; }
     }
 
     public class EmpresaDocDto
@@ -171,6 +173,10 @@ namespace AgendaApp.Dtos
         public List<CobroDto> Payments { get; set; } = new();
         public List<GastoDto> CashExpenses { get; set; } = new();
         public List<AnticipoDto> CashAdvances { get; set; } = new();
+        // Reporte del día (la caja se abre y se cierra por sesiones): las cajas de ese día y lo cobrado fuera de caja
+        public List<SesionCajaResumenDto> Sessions { get; set; } = new();
+        public int OutsideCount { get; set; }
+        public decimal OutsideAmount { get; set; }
     }
 
     public class CajaCerrarDto

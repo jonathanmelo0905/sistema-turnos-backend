@@ -221,10 +221,12 @@ namespace AgendaApp.Services.Contabilidad
             var abiertoDesde = ultimo?.AddDays(1).Date ?? new DateTime(hoy.Year, hoy.Month, 1);
             var abierto = abiertoDesde <= hoy ? await _cierres.SimularAsync(businessId, userId, abiertoDesde, hoy, null) : null;
 
+            // Primero las vigentes (las anuladas o reemplazadas son historial), luego por fecha
             var liqs = await _context.PayClosureWorkers.AsNoTracking().Where(w => w.BusinessId == businessId && w.UserId == userId)
+                .OrderBy(w => w.Closure.VoidedAt != null || w.Closure.ReplacedByClosureId != null).ThenByDescending(w => w.Closure.From)
                 .Select(w => new { w.ClosureWorkerId, w.ClosureId, w.Seq, w.Total, w.Closure.Number, w.Closure.From, w.Closure.To, w.Closure.VoidedAt,
                     Reemplazo = _context.PayClosures.Where(x => x.ClosureId == w.Closure.ReplacedByClosureId).Select(x => (int?)x.Number).FirstOrDefault() })
-                .OrderByDescending(w => w.From).Take(24).ToListAsync();
+                .Take(24).ToListAsync();
             var ids = liqs.Select(l => l.ClosureWorkerId).ToList();
             var pagado = await _context.WorkerPayouts.Where(p => ids.Contains(p.ClosureWorkerId) && p.VoidedAt == null)
                 .GroupBy(p => p.ClosureWorkerId).Select(g => new { g.Key, Total = g.Sum(x => x.Amount) }).ToDictionaryAsync(x => x.Key, x => x.Total);
