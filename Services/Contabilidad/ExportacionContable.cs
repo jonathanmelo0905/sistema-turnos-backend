@@ -24,7 +24,7 @@ namespace AgendaApp.Services.Contabilidad
 
     public class ExportacionContable : IExportacionContable
     {
-        public const string VersionEsquema = "1.0";
+        public const string VersionEsquema = "1.1";
         public const int MaxDias = 366;
         private static readonly CultureInfo Inv = CultureInfo.InvariantCulture;
 
@@ -99,11 +99,12 @@ namespace AgendaApp.Services.Contabilidad
                 ("Ajustes de gastos de periodos anteriores", t.AdjustmentsExpense, "Documentos de ajuste de gasto vigentes, por su fecha", "ajustes_y_rectificaciones.csv: tipo Ajuste de gasto vigente"),
                 ("Costo del equipo" + (r.PayrollFromClosures ? "" : " (estimado)"), t.Payroll,
                     r.PayrollFromClosures ? "El del cierre que cubre exactamente el periodo" : "Estimado con los esquemas de pago vigentes de cada fecha (no hay un cierre que cubra exactamente el periodo)",
-                    r.PayrollFromClosures ? "liquidaciones_personal.csv: costo de las del cierre vigente" : "—"),
+                    r.PayrollFromClosures ? "liquidaciones_personal.csv: costo de las del cierre vigente" : "costo_equipo_periodo.csv: suma de costo"),
                 ("Cobros al trabajador (recuperaciones)", t.Recoveries, "Compras y daños descontados al trabajador", "—"),
                 ("Resultado operativo (base caja)", t.OperatingResult, "Servicios cobrados + ajustes de ingreso − gastos − ajustes de gasto − costo del equipo + recuperaciones. Antes de impuestos, seguridad social, depreciación y costo de ventas", "—"),
                 ("Margen operativo %", t.OperatingMargin, "Resultado operativo ÷ servicios cobrados × 100", "—"),
                 ("Por cobrar a clientes", t.UnpaidAmount, "Saldo de los servicios del periodo sin cortesías ni 'no pagó'", "servicios_produccion.csv: total − cobrado"),
+                ("Total de cartera pendiente", t.ReceivablesTotal, "Por cobrar a clientes + marcados como no pagó: los dos siguen siendo cuentas por cobrar", "servicios_produccion.csv: total − cobrado, sin cortesías"),
                 ("Marcados como no pagó (cartera)", t.WrittenOff, "Saldo de los servicios que el negocio marcó 'no pagó'. Sigue siendo cartera: el deterioro o castigo lo decide el contador", "servicios_produccion.csv: estado_cobro Unpaid"),
                 ("Cobros de servicios de periodos anteriores", t.CollectedPriorPeriods, "Parte de los servicios cobrados cuyo servicio es de antes del periodo", "cobros.csv: fecha_servicio anterior al periodo"),
                 ("Regularizaciones", t.Regularized, "Parte de los servicios cobrados registrada tarde con motivo y autorización", "cobros.csv: regularizacion = sí"),
@@ -251,6 +252,28 @@ namespace AgendaApp.Services.Contabilidad
                 new("pagado", "Pagos vigentes registrados (pagos_personal.csv)", x => x.Pagado),
                 new("pendiente", "Total − pagado (0 si el cierre está anulado o reemplazado)", x => x.VoidedAt != null || x.ReplacedByClosureId != null ? 0 : Math.Max(0, x.Total - x.Pagado))));
 
+            // 6b. Costo del equipo del periodo, persona por persona (cómo se llega al costo estimado del resumen)
+            var estimado = (await _cierres.LiquidarAsync(businessId, from, to)).Where(e => e.Services > 0 || e.Cost != 0).OrderBy(e => e.Name).ToList();
+            var usaCierre = r.PayrollFromClosures;
+            archivos.Add(Tabla("costo_equipo_periodo.csv",
+                "Cálculo del costo del equipo del periodo exportado, persona por persona: base prorrateada por los días del periodo y comisión sobre su producción. " +
+                "Si el periodo coincide con un cierre, el resumen usa el costo del cierre (liquidaciones_personal.csv) y esta tabla queda como referencia.", estimado,
+                new("persona_id", "Persona", x => x.UserId),
+                new("persona", "Nombre", x => x.Name),
+                new("esquema", "Esquema de pago vigente en el periodo (con sus cambios por fecha)", x => x.SchemeText),
+                new("base_comision", "Collected = sobre lo cobrado; Attended = sobre lo atendido", x => x.CommissionBase),
+                new("factor_prorrateo", "Proporción del mes que cubre el periodo (días del periodo ÷ días del mes)", x => x.Factor),
+                new("base_prorrateada", "Base fija del periodo", x => x.Base),
+                new("calculo_base", "Cómo se prorrateó la base", x => x.BaseText),
+                new("servicios", "Servicios del periodo", x => x.Services),
+                new("produccion", "Producción de la persona en el periodo", x => x.Production),
+                new("variable", "Comisión o variable", x => x.Variable),
+                new("calculo_variable", "Cómo se calculó la comisión (porcentajes y tramos)", x => x.VariableText),
+                new("bonos", "Bonos", x => x.Bonuses),
+                new("descuentos", "Descuentos de remuneración", x => x.Deductions),
+                new("costo", "base_prorrateada + variable + bonos − descuentos", x => x.Cost),
+                new("usado_en_resumen", "sí: la suma de esta columna es el costo del equipo del resumen; no: el resumen usa el cierre", _ => SiNo(!usaCierre))));
+
             // 7. Anticipos
             var anticipos = await _db.WorkerAdvances.AsNoTracking().Where(a => a.BusinessId == businessId && a.Date >= from && a.Date <= to)
                 .OrderBy(a => a.Date).ThenBy(a => a.CreatedAt)
@@ -324,6 +347,10 @@ namespace AgendaApp.Services.Contabilidad
                 new("responsable", "Responsable al cierre", x => Nombre(x.ResponsibleUserId)),
                 new("base_apertura", "Base de caja con la que abrió", x => x.OpeningBase),
                 new("base_sugerida", "Lo que quedó de la caja anterior", x => x.OpeningSuggested),
+                new("origen_base", "De dónde sale la base: la caja anterior o, en la primera caja, un saldo inicial o aporte", x =>
+                    x.OpeningSuggested == null ? "Primera caja: saldo inicial o aporte (sin caja anterior)"
+                    : x.OpeningBase == x.OpeningSuggested ? "Lo que quedó de la caja anterior"
+                    : "Distinta de lo que quedó de la caja anterior (ver nota_apertura)"),
                 new("nota_apertura", "Explicación si abrió con otra base", x => x.OpeningNote),
                 new("cerrada_utc", "Cierre (UTC)", x => Utc(x.ClosedAt)),
                 new("cerro", "Quien la cerró", x => Nombre(x.ClosedByUserId)),
@@ -373,10 +400,10 @@ namespace AgendaApp.Services.Contabilidad
                     Utc(a.CreatedAt), "Closure", a.OriginClosureId, null, a.Amount, a.Reason, Nombre(a.CreatedByUserId), null, null, "no",
                     a.AppliedInClosureId is Guid ap ? $"Persona: {Nombre(a.UserId)} · aplicado en {Cierre(ap)}" : $"Persona: {Nombre(a.UserId)} · pendiente", Estado(a.VoidedAt))))
                 .Concat(cierresEventos.Where(c => c.VoidedAt >= desdeUtc && c.VoidedAt < hastaUtc).Select(c => new FilaAjuste("Anulación de cierre", $"CIE-{c.Number:0000}", c.ClosureId,
-                    Utc(c.VoidedAt), "Closure", c.ClosureId, $"{Fecha(c.From)} a {Fecha(c.To)}", c.Payroll, c.VoidReason ?? "", Nombre(c.VoidedByUserId), null, null, "no",
+                    Utc(c.VoidedAt), "Closure", c.ClosureId, $"{Fecha(c.From)} a {Fecha(c.To)}", c.Payroll, c.VoidReason ?? "", Nombre(c.VoidedByUserId), Nombre(c.VoidedByUserId), "sí (solo el dueño)", "no",
                     "El periodo queda reabierto", "anulado")))
                 .Concat(cierresEventos.Where(c => c.ReplacedAt >= desdeUtc && c.ReplacedAt < hastaUtc).Select(c => new FilaAjuste("Cierre rectificativo", $"CIE-{c.Number:0000}", c.ClosureId,
-                    Utc(c.ReplacedAt), "Closure", c.ClosureId, $"{Fecha(c.From)} a {Fecha(c.To)}", c.Payroll, c.ReplaceReason ?? "", Nombre(c.ReplacedByUserId), null, null, "no",
+                    Utc(c.ReplacedAt), "Closure", c.ClosureId, $"{Fecha(c.From)} a {Fecha(c.To)}", c.Payroll, c.ReplaceReason ?? "", Nombre(c.ReplacedByUserId), Nombre(c.ReplacedByUserId), "sí (solo el dueño)", "no",
                     $"Reemplazado por {Cierre(c.ReplacedByClosureId)}", "reemplazado")));
             archivos.Add(Tabla("ajustes_y_rectificaciones.csv", "Correcciones del periodo: documentos de ajuste (por su fecha), ajustes posteriores, anulaciones de cierres y rectificativos (por cuándo se hicieron).", filasAj,
                 new("tipo", "Ajuste de ingreso, Ajuste de gasto, Ajuste posterior (Bono o Descuento), Anulación de cierre o Cierre rectificativo", x => x.Tipo),
@@ -390,7 +417,7 @@ namespace AgendaApp.Services.Contabilidad
                 new("motivo", "Motivo", x => x.Motivo),
                 new("registrado_por", "Quien lo hizo", x => x.Por),
                 new("autorizado_por", "Quien lo autorizó", x => x.Autoriza),
-                new("autoautorizado", "El dueño se autorizó a sí mismo con motivo (decisión 17)", x => x.Auto),
+                new("autoautorizado", "El dueño se autorizó a sí mismo con motivo (decisión 17). Anular un cierre o hacer un rectificativo solo lo puede el dueño: siempre sale \"sí (solo el dueño)\"", x => x.Auto),
                 new("efecto_caja", "Si movió efectivo de la caja abierta", x => x.Caja),
                 new("detalle", "Detalle", x => x.Detalle),
                 new("estado", "vigente, anulado o reemplazado", x => x.Estado)));
@@ -543,7 +570,16 @@ namespace AgendaApp.Services.Contabilidad
             sb.AppendLine("- UTF-8 con BOM, separador `;` (Excel en español), una fila por hecho y un identificador de origen estable en cada fila.");
             sb.AppendLine("- Fechas `AAAA-MM-DD` (días de Colombia); horas en UTC con `Z`. La fecha del servicio, la del pago y la del registro van en columnas distintas.");
             sb.AppendLine("- Montos en pesos enteros, sin símbolo ni separador de miles; los porcentajes usan punto decimal.");
-            sb.AppendLine("- Los anulados se exportan marcados (`estado`), no se omiten. Para las cifras, filtrar `estado = vigente`.");
+            sb.AppendLine("- Los anulados se exportan marcados, no se omiten. Para las cifras, filtre por el campo de estado de cada archivo:");
+            sb.AppendLine();
+            sb.AppendLine("| Archivo | Para sumar, filtre |");
+            sb.AppendLine("|---|---|");
+            sb.AppendLine("| `cobros.csv`, `propinas.csv`, `gastos.csv`, `anticipos.csv`, `pagos_personal.csv`, `movimientos_caja.csv` | `estado = vigente` |");
+            sb.AppendLine("| `liquidaciones_personal.csv` | `estado_cierre = vigente` (no sume las de cierres anulados ni reemplazados) |");
+            sb.AppendLine("| `ajustes_y_rectificaciones.csv` | `estado = vigente` para los ajustes; las anulaciones y rectificativos son eventos |");
+            sb.AppendLine("| `sesiones_caja.csv` | `estado = Closed` (una caja abierta todavía no tiene arqueo) |");
+            sb.AppendLine("| `servicios_produccion.csv`, `costo_equipo_periodo.csv`, `bitacora.csv` | sin filtro (solo trae lo que cuenta, o es un registro) |");
+            sb.AppendLine();
             sb.AppendLine("- Un texto que empieza por `=`, `+`, `-` o `@` lleva un apóstrofo delante para que la hoja de cálculo no lo ejecute.");
             sb.AppendLine("- Sin datos personales: los clientes van por su identificador; el documento y la cuenta del equipo, enmascarados. Sin direcciones IP.");
             sb.AppendLine();

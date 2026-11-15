@@ -1,4 +1,4 @@
-# Guía para el contador · Azuenda · versión 1.1
+# Guía para el contador · Azuenda · versión 1.2
 
 Esta guía acompaña cada exportación contable de Azuenda. Explica de dónde sale cada cifra y qué información trae el paquete, para que el contador del negocio la aproveche.
 
@@ -28,15 +28,16 @@ Cada cifra tiene un solo nombre. Todas están en pesos colombianos enteros. Son 
 | **Saldo de clientes por redimir** | Tarjetas de regalo o paquetes sin usar | — | Al corte | Hoy siempre 0: Azuenda aún no los vende |
 | **Por cobrar a clientes** | Producción − lo cobrado de esos servicios − cortesías − marcados como no pagó | Devengado | Al corte | — |
 | **Marcados como no pagó** | Servicios que el negocio marcó como no pagados, con motivo. **Siguen siendo cartera**: dar ese dinero por perdido (deterioro o castigo) lo decide el contador según su recuperabilidad | Devengado | Al corte | — |
+| **Total de cartera pendiente** | Por cobrar a clientes + marcados como no pagó | Devengado | Al corte | — |
 | **Gastos** | Gastos registrados vigentes | Caja | Fecha del gasto | Retiros del dueño, traslados, anticipos, pagos al equipo |
-| **Costo del equipo** | Base prorrateada + comisión o variable + bonos − descuentos de remuneración. **No es el costo laboral completo** (punto 6) | La base de la comisión (abajo) | Periodo de la liquidación | Propinas, anticipos, cobros al trabajador, prestaciones y aportes |
+| **Costo del equipo** | Base prorrateada + comisión o variable + bonos − descuentos de remuneración. **No es el costo laboral completo** (punto 6). Si el periodo coincide con un cierre, es el del cierre; si no, es una estimación que `costo_equipo_periodo.csv` reconstruye persona por persona | La base de la comisión (abajo) | Periodo de la liquidación | Propinas, anticipos, cobros al trabajador, prestaciones y aportes |
 | **Cobros al trabajador (recuperaciones)** | Compras de producto y daños que se descuentan a una persona | Caja | Periodo de la liquidación | — |
 | **Resultado operativo (base caja)** | **Indicador de gestión, no estado de resultados**: servicios cobrados + ajustes de ingreso − gastos − ajustes de gasto − costo del equipo + recuperaciones | Caja | — | Impuestos, prestaciones, aportes, depreciación, costo de ventas |
 | **Margen operativo** | Resultado operativo ÷ servicios cobrados | — | — | — |
 
 **Base de la comisión.** Cada negocio, y cada persona si se configura, comisiona "sobre lo cobrado" (por defecto: ingreso y costo en la misma base de caja) o "sobre lo atendido". Con "sobre lo atendido" el resultado operativo mezcla bases temporales distintas: compara un costo devengado (por fecha del servicio) contra un ingreso de caja (por fecha del pago). `resumen_periodo.csv` declara la base usada.
 
-**Propinas.** Ver el punto 6.
+**Propinas (Ley 1935 de 2018).** Son voluntarias, **no son salario** y son de quienes participan en la cadena de servicios: el establecimiento no puede disponer de ellas. Sin un acuerdo de distribución, se reparten de forma equitativa, y el reparto no puede pasar de un mes. **Azuenda hoy asigna cada propina a quien atendió el servicio**; si el negocio tiene otro acuerdo, o sus liquidaciones superan un mes, debe aplicarlo y documentarlo por fuera. Detalle en el punto 6.
 
 **Redondeo.** Pesos enteros. Las fracciones se redondean "lejos del cero": 502,5 pasa a 503 y −502,5 a −503.
 
@@ -72,6 +73,7 @@ En la exportación de ese mes, la suma de `importe` vigente de `cobros.csv` da 5
 | `propinas.csv` | Cobro con propina | A quién se asignó, si está en custodia y en qué cierre se entregó |
 | `gastos.csv` | Gasto | Gastos por categoría, proveedor y medio |
 | `liquidaciones_personal.csv` | Persona en un cierre | Costo del equipo, total, pagado y pendiente |
+| `costo_equipo_periodo.csv` | Persona | Cómo se llega al costo del equipo del periodo exportado: base prorrateada por los días, producción, comisión y costo |
 | `anticipos.csv` | Anticipo | Lo adelantado y lo que falta descontar |
 | `pagos_personal.csv` | Pago de una liquidación | Salidas de dinero al equipo |
 | `sesiones_caja.csv` | Caja (un turno de caja) | Base, esperado, contado y diferencia |
@@ -79,7 +81,16 @@ En la exportación de ese mes, la suma de `importe` vigente de `cobros.csv` da 5
 | `ajustes_y_rectificaciones.csv` | Corrección | Ajustes, anulaciones de cierres y rectificativos |
 | `bitacora.csv` | Registro de la bitácora | Quién hizo qué, cuándo, antes y después |
 
-Todos los archivos traen el identificador de origen de cada fila, y los anulados van marcados con `estado = anulado`. Para las cifras, filtre por `estado = vigente`. `diccionario_datos.csv` describe cada columna. Los CSV sirven como **fuente de información**; no son comprobantes contables listos para importar (no traen cuentas contables, terceros con NIT ni impuestos discriminados).
+Todos los archivos traen el identificador de origen de cada fila, y los anulados van marcados, no se omiten. **Para sumar, filtre por el campo de estado de cada archivo:**
+
+| Archivo | Filtro |
+|---|---|
+| `cobros.csv`, `propinas.csv`, `gastos.csv`, `anticipos.csv`, `pagos_personal.csv`, `movimientos_caja.csv` | `estado = vigente` |
+| `liquidaciones_personal.csv` | `estado_cierre = vigente`: no sume las de cierres anulados ni reemplazados (un cierre rectificativo reemplaza al original) |
+| `ajustes_y_rectificaciones.csv` | `estado = vigente` para los ajustes; las anulaciones y los rectificativos son eventos |
+| `sesiones_caja.csv` | `estado = Closed` (una caja abierta todavía no tiene arqueo) |
+| `servicios_produccion.csv`, `costo_equipo_periodo.csv`, `bitacora.csv` | Sin filtro |
+ `diccionario_datos.csv` describe cada columna. Los CSV sirven como **fuente de información**; no son comprobantes contables listos para importar (no traen cuentas contables, terceros con NIT ni impuestos discriminados).
 
 ## 5. Correcciones
 
@@ -105,7 +116,7 @@ Es una orientación para la contabilización. **La decide el contador** según l
 | Cobros al trabajador | No asumir que son ingreso: recuperación (menor valor del gasto) u otro tratamiento según el caso y el soporte |
 | Retiros y aportes del dueño | Movimientos patrimoniales con el propietario; nunca gasto ni ingreso operacional |
 | Traslados y consignaciones | Movimiento entre efectivo, caja fuerte y bancos; no afectan el resultado |
-| Diferencias de caja | Faltante o sobrante que se investiga antes de clasificar; cada una lleva la explicación de quien cerró la caja |
+| Diferencias de caja | Faltante o sobrante que se investiga antes de clasificar. Azuenda exige una explicación concreta de cada diferencia al cerrar o entregar la caja, y `sesiones_caja.csv` dice de dónde salió la base de apertura (la caja anterior o, en la primera, un saldo inicial o aporte) |
 | Marcados como no pagó | Cartera pendiente; el deterioro o castigo lo reconoce el contador cuando corresponda |
 | Cortesías | Descuento comercial del 100 % al cliente, con motivo y autorización; documentar su tratamiento |
 
@@ -146,6 +157,7 @@ Azuenda no hace lo siguiente. Si el negocio lo necesita, debe resolverlo con su 
 | Versión de la guía | Esquema de exportación | Fecha | Cambio |
 |---|---|---|---|
 | 1 | 1.0 | 2026-11-15 | Primera versión, tras tres rondas de auditoría contable externa |
+| 1.2 | 1.1 | 2026-11-15 | Segunda revisión del contador: total de cartera pendiente; `costo_equipo_periodo.csv` con el cálculo del costo estimado por persona; campo de estado de cada archivo para filtrar; autorización registrada en anulaciones y rectificativos; explicación obligatoria de las diferencias de caja y origen de la base; propinas (Ley 1935) a la vista en el punto 2 |
 | 1.1 | 1.0 | 2026-11-15 | Aviso de alcance (herramienta de apoyo). Ajustes de un contador público: la producción no es ingreso contable; "no pagó" es cartera, no pérdida; el resultado operativo es un indicador de gestión; naturaleza por tipo de vínculo y de anticipo; propinas según la Ley 1935 de 2018; límites tributarios, laborales y financieros |
 
 Un cambio en las columnas de los archivos sube la versión del esquema, que aparece en `LEEME.md`.

@@ -547,6 +547,8 @@ namespace AgendaApp.Dtos
         public decimal OperatingResult => Profit;
         // Margen operativo: resultado operativo ÷ servicios cobrados
         public decimal OperatingMargin => Margin;
+        // Total de cartera pendiente: por cobrar + marcados como no pagó (los dos siguen siendo cartera del negocio)
+        public decimal ReceivablesTotal => UnpaidAmount + WrittenOff;
     }
 
     public class DesgloseCierreDto

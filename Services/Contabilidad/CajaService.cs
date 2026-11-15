@@ -41,6 +41,12 @@ namespace AgendaApp.Services.Contabilidad
 
     public class CajaService : ICajaService
     {
+        // Una diferencia de caja se explica con detalle (no basta "Bien"): qué pasó o que está pendiente de identificar
+        public const int MinNotaDiferencia = 15;
+        private const string ExplicaDiferencia =
+            "Explica la diferencia con detalle (al menos 15 caracteres), por ejemplo: «Sobrante de $ 50 por cambio mal dado, pendiente de identificar».";
+        private static bool NotaDeDiferencia(string? nota) => (nota?.Trim().Length ?? 0) >= MinNotaDiferencia;
+
         private const string Efectivo = "Efectivo";
         private readonly AgendaProDbContext _context;
         private readonly IPeriodosCerrados _periodos;
@@ -487,9 +493,9 @@ namespace AgendaApp.Services.Contabilidad
             var actual = await ArmarAsync(s, await NombresAsync(businessId));
             var contado = Dinero.Redondear(dto.Counted);
             var diferencia = contado - actual.Expected;
-            if (diferencia != 0 && Limpio(dto.Note) == null)
+            if (diferencia != 0 && !NotaDeDiferencia(dto.Note))
                 return ServiceResult<SesionCajaDto>.BadRequest(
-                    $"{(diferencia > 0 ? $"Sobran {Pesos(diferencia)}" : $"Faltan {Pesos(-diferencia)}")} frente a lo esperado ({Pesos(actual.Expected)}). Escribe una nota para el acta.");
+                    $"{(diferencia > 0 ? $"Sobran {Pesos(diferencia)}" : $"Faltan {Pesos(-diferencia)}")} frente a lo esperado ({Pesos(actual.Expected)}). {ExplicaDiferencia}");
 
             var acta = new CashHandover
             {
@@ -634,10 +640,10 @@ namespace AgendaApp.Services.Contabilidad
             foreach (var m in actual.ByMethod.Where(m => m.Method != Efectivo))
                 if (reportados.TryGetValue(m.Method, out var rep)) { m.Reported = rep; m.Difference = rep - (m.Amount + m.Tips); }
             var descuadres = actual.ByMethod.Any(m => m.Difference is decimal d && d != 0);
-            if ((diferencia != 0 || descuadres) && Limpio(dto.Note) == null)
+            if ((diferencia != 0 || descuadres) && !NotaDeDiferencia(dto.Note))
                 return ServiceResult<SesionCajaDto>.BadRequest(diferencia != 0
-                    ? $"{(diferencia > 0 ? $"Sobran {Pesos(diferencia)}" : $"Faltan {Pesos(-diferencia)}")} en efectivo frente a lo esperado ({Pesos(actual.Expected)}). Escribe una nota para el cierre."
-                    : "Lo reportado por algún medio no coincide con lo registrado. Escribe una nota para el cierre.");
+                    ? $"{(diferencia > 0 ? $"Sobran {Pesos(diferencia)}" : $"Faltan {Pesos(-diferencia)}")} en efectivo frente a lo esperado ({Pesos(actual.Expected)}). {ExplicaDiferencia}"
+                    : $"Lo reportado por algún medio no coincide con lo registrado. {ExplicaDiferencia}");
 
             s.Status = CashSessionStatus.Closed;
             s.ClosedAt = DateTime.UtcNow;
