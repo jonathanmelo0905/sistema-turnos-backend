@@ -104,7 +104,7 @@ namespace AgendaApp.Services.Contabilidad
                 ("Resultado operativo (base caja)", t.OperatingResult, "Servicios cobrados + ajustes de ingreso − gastos − ajustes de gasto − costo del equipo + recuperaciones. Antes de impuestos, seguridad social, depreciación y costo de ventas", "—"),
                 ("Margen operativo %", t.OperatingMargin, "Resultado operativo ÷ servicios cobrados × 100", "—"),
                 ("Por cobrar a clientes", t.UnpaidAmount, "Saldo de los servicios del periodo sin cortesías ni 'no pagó'", "servicios_produccion.csv: total − cobrado"),
-                ("No pagó (pérdida)", t.WrittenOff, "Saldo de los servicios marcados 'no pagó'", "servicios_produccion.csv: estado_cobro Unpaid"),
+                ("Marcados como no pagó (cartera)", t.WrittenOff, "Saldo de los servicios que el negocio marcó 'no pagó'. Sigue siendo cartera: el deterioro o castigo lo decide el contador", "servicios_produccion.csv: estado_cobro Unpaid"),
                 ("Cobros de servicios de periodos anteriores", t.CollectedPriorPeriods, "Parte de los servicios cobrados cuyo servicio es de antes del periodo", "cobros.csv: fecha_servicio anterior al periodo"),
                 ("Regularizaciones", t.Regularized, "Parte de los servicios cobrados registrada tarde con motivo y autorización", "cobros.csv: regularizacion = sí"),
                 ("Base de la comisión", r.CommissionBasis, "Collected = sobre lo cobrado; Attended = sobre lo atendido; Mixed = según la persona", "—"),
@@ -508,6 +508,12 @@ namespace AgendaApp.Services.Contabilidad
             sb.AppendLine($"# Exportación contable · {empresa}");
             sb.AppendLine();
             sb.AppendLine("**Documento interno, no es factura ni nómina electrónica.** Lee primero `GUIA_CONTADOR.md`.");
+            sb.AppendLine();
+            sb.AppendLine("> **Alcance.** Contabilidad de Azuenda es una herramienta de apoyo para registrar y controlar las cuentas del negocio. No es un software");
+            sb.AppendLine("> contable y no constituye contabilidad oficial, estados financieros, facturación electrónica ni nómina electrónica. Este paquete reúne,");
+            sb.AppendLine("> organizada y trazable, la información operativa que el negocio registró en Azuenda; para cerrar la contabilidad del periodo el");
+            sb.AppendLine("> contador puede necesitar información adicional (facturas, extractos bancarios, nómina, impuestos). Si encuentras un error, escríbenos a");
+            sb.AppendLine("> soporte@azuenda.com: el equipo lo revisará.");
             sb.AppendLine();
             sb.AppendLine("## Ficha");
             sb.AppendLine();
