@@ -16,7 +16,8 @@ node scripts/seed-demo.mjs                 # empresas, usuarios y servicios demo
 
 - Las credenciales de los usuarios demo están en `scripts/seed-demo.mjs`.
 - `seed-historial` (`Services/DemoHistorySeeder.cs`) marca sus turnos con `Notes = "[historial-demo]"` y no se duplica si ya existe.
-- No hay proyecto de pruebas: se valida con `dotnet build` y llamadas reales a la API.
+- Pruebas unitarias del motor de dinero en `Tests/AgendaApp.Tests` (xUnit): `dotnet test Tests/AgendaApp.Tests`. El proyecto está excluido de la API (`Compile Remove="Tests\**"` en el `.csproj` y en `.dockerignore`) y no entra al publish de Railway. El resto se valida con `dotnet build` y llamadas reales a la API.
+- **Dinero:** pesos enteros y una sola regla de redondeo, `Dinero.Redondear` ("lejos del cero"); nunca `Math.Round(x, 0)` con dinero. Los montos de entrada llevan `[PesosEnteros]` (400 si traen centavos).
 
 ## Arquitectura
 

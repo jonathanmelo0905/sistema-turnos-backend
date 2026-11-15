@@ -101,7 +101,7 @@ namespace AgendaApp.Services.Contabilidad
             if (w.Closure.ReplacedByClosureId != null) return ServiceResult<EstadoPagoDto>.Conflict($"El cierre {w.Closure.Code} fue reemplazado: registra el pago en el cierre nuevo.");
             if (w.Total <= 0) return ServiceResult<EstadoPagoDto>.Conflict("Esta liquidación no tiene nada por pagar.");
             var pendiente = w.Total - await PagadoAsync(closureWorkerId);
-            var monto = Math.Round(dto.Amount, 0);
+            var monto = Dinero.Redondear(dto.Amount);
             if (monto > pendiente)
                 return ServiceResult<EstadoPagoDto>.BadRequest(pendiente <= 0
                     ? "Esta liquidación ya está pagada."

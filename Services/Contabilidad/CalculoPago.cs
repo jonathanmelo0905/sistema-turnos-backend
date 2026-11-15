@@ -414,6 +414,6 @@ namespace AgendaApp.Services.Contabilidad
             return null;
         }
 
-        private static decimal R(decimal v) => Math.Round(v, 0, MidpointRounding.AwayFromZero);
+        private static decimal R(decimal v) => Dinero.Redondear(v);
     }
 }

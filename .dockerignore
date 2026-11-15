@@ -8,3 +8,4 @@ wwwroot/archivos/
 *.user
 Dockerfile
 .dockerignore
+Tests/

@@ -638,7 +638,7 @@ namespace AgendaApp.Services.Contabilidad
             var a = new PayClosureAdjustment
             {
                 AdjustmentId = Guid.NewGuid(), BusinessId = businessId, OriginClosureId = closureId, UserId = dto.UserId, Type = dto.Type,
-                Amount = Math.Round(dto.Amount, 0), Reason = dto.Reason.Trim(), CreatedByUserId = byUserId, CreatedAt = DateTime.UtcNow
+                Amount = Dinero.Redondear(dto.Amount), Reason = dto.Reason.Trim(), CreatedByUserId = byUserId, CreatedAt = DateTime.UtcNow
             };
             _context.PayClosureAdjustments.Add(a);
             _audit.Registrar(businessId, byUserId, AuditEntities.ClosureAdjustment, a.AdjustmentId, AuditActions.Create, a.Amount, null,

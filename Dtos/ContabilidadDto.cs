@@ -1,4 +1,5 @@
 using System.ComponentModel.DataAnnotations;
+using AgendaApp.Services.Contabilidad;
 
 namespace AgendaApp.Dtos
 {
@@ -33,9 +34,9 @@ namespace AgendaApp.Dtos
     public class CobroItemDto
     {
         [Range(0, 100_000_000, ErrorMessage = "El monto no es válido.")]
-        public decimal Amount { get; set; }
+        [PesosEnteros] public decimal Amount { get; set; }
         [Range(0, 100_000_000, ErrorMessage = "La propina no es válida.")]
-        public decimal Tip { get; set; }
+        [PesosEnteros] public decimal Tip { get; set; }
         [Required(ErrorMessage = "Elige el medio de pago.")]
         public string Method { get; set; } = null!;
         [MaxLength(80)] public string? Reference { get; set; }
@@ -111,7 +112,7 @@ namespace AgendaApp.Dtos
         public string Concept { get; set; } = null!;
         [MaxLength(120)] public string? Supplier { get; set; }
         [Range(1, 1_000_000_000, ErrorMessage = "El monto debe ser mayor a cero.")]
-        public decimal Amount { get; set; }
+        [PesosEnteros] public decimal Amount { get; set; }
         [Required(ErrorMessage = "Elige el medio de pago.")] public string Method { get; set; } = null!;
         [MaxLength(80)] public string? Reference { get; set; }
         [MaxLength(300)] public string? Note { get; set; }
@@ -174,8 +175,8 @@ namespace AgendaApp.Dtos
 
     public class CajaCerrarDto
     {
-        [Range(0, 1_000_000_000)] public decimal OpeningBase { get; set; }
-        [Range(0, 1_000_000_000)] public decimal Counted { get; set; }
+        [PesosEnteros] [Range(0, 1_000_000_000)] public decimal OpeningBase { get; set; }
+        [PesosEnteros] [Range(0, 1_000_000_000)] public decimal Counted { get; set; }
         [MaxLength(300)] public string? Note { get; set; }
     }
 
@@ -192,7 +193,7 @@ namespace AgendaApp.Dtos
 
     public class TramoDto
     {
-        public decimal? UpTo { get; set; }
+        [PesosEnteros] public decimal? UpTo { get; set; }
         public decimal Pct { get; set; }
     }
 
@@ -201,16 +202,16 @@ namespace AgendaApp.Dtos
         public Guid ServiceId { get; set; }
         public string? ServiceName { get; set; }
         public decimal? Pct { get; set; }
-        public decimal? Fixed { get; set; }
+        [PesosEnteros] public decimal? Fixed { get; set; }
     }
 
     public class EsquemaPagoDto
     {
-        [Range(0, 1_000_000_000, ErrorMessage = "La base no es válida.")] public decimal BaseMonthly { get; set; }
+        [PesosEnteros] [Range(0, 1_000_000_000, ErrorMessage = "La base no es válida.")] public decimal BaseMonthly { get; set; }
         public string Scheme { get; set; } = "None";
         [Range(0, 100, ErrorMessage = "La comisión va de 0 a 100 %.")] public decimal CommissionPct { get; set; }
-        [Range(0, 100_000_000)] public decimal FixedPerService { get; set; }
-        [Range(0, 10_000_000_000)] public decimal Threshold { get; set; }
+        [PesosEnteros] [Range(0, 100_000_000)] public decimal FixedPerService { get; set; }
+        [PesosEnteros] [Range(0, 10_000_000_000)] public decimal Threshold { get; set; }
         [Range(0, 100, ErrorMessage = "El porcentaje va de 0 a 100 %.")] public decimal OverThresholdPct { get; set; }
         public List<TramoDto> Tiers { get; set; } = new();
         public List<TarifaServicioDto> ServiceRates { get; set; } = new();
@@ -286,7 +287,7 @@ namespace AgendaApp.Dtos
     public class AnticipoCrearDto
     {
         [Required(ErrorMessage = "Elige la fecha.")] public DateTime Date { get; set; }
-        [Range(1, 1_000_000_000, ErrorMessage = "El monto debe ser mayor a cero.")] public decimal Amount { get; set; }
+        [PesosEnteros] [Range(1, 1_000_000_000, ErrorMessage = "El monto debe ser mayor a cero.")] public decimal Amount { get; set; }
         [Required(ErrorMessage = "Elige el medio de pago.")] public string Method { get; set; } = null!;
         [MaxLength(300)] public string? Note { get; set; }
     }
@@ -313,7 +314,7 @@ namespace AgendaApp.Dtos
         public Guid UserId { get; set; }
         // Bono | Descuento
         [Required] public string Type { get; set; } = "Bono";
-        [Range(1, 1_000_000_000, ErrorMessage = "El ajuste debe ser mayor a cero.")] public decimal Amount { get; set; }
+        [PesosEnteros] [Range(1, 1_000_000_000, ErrorMessage = "El ajuste debe ser mayor a cero.")] public decimal Amount { get; set; }
         [Required(ErrorMessage = "Escribe el motivo del ajuste."), StringLength(150, MinimumLength = 3, ErrorMessage = "El motivo del ajuste debe tener entre 3 y 150 caracteres.")]
         public string Reason { get; set; } = null!;
     }
@@ -443,7 +444,7 @@ namespace AgendaApp.Dtos
     {
         [Required] public Guid UserId { get; set; }
         [Required] public string Type { get; set; } = "Bono";
-        [Range(1, 1_000_000_000, ErrorMessage = "El monto debe ser mayor a cero.")] public decimal Amount { get; set; }
+        [PesosEnteros] [Range(1, 1_000_000_000, ErrorMessage = "El monto debe ser mayor a cero.")] public decimal Amount { get; set; }
         [Required(ErrorMessage = "Escribe el motivo."), StringLength(300, MinimumLength = 5, ErrorMessage = "Explica el motivo (5 a 300 caracteres).")]
         public string Reason { get; set; } = null!;
     }

@@ -1,4 +1,5 @@
 using System.ComponentModel.DataAnnotations;
+using AgendaApp.Services.Contabilidad;
 
 namespace AgendaApp.Dtos
 {
@@ -29,7 +30,7 @@ namespace AgendaApp.Dtos
         public string? Description { get; set; }
 
         [Range(1, 100_000_000, ErrorMessage = "El precio debe ser mayor a cero.")]
-        public decimal Price { get; set; }
+        [PesosEnteros] public decimal Price { get; set; }
 
         public bool Active { get; set; } = true;
         public bool AllCategories { get; set; } = true;
@@ -81,14 +82,14 @@ namespace AgendaApp.Dtos
     {
         public Guid ExtraId { get; set; }
         public int Quantity { get; set; } = 1;
-        public decimal? UnitPrice { get; set; }
+        [PesosEnteros] public decimal? UnitPrice { get; set; }
         public string? PriceNote { get; set; }
     }
 
     public class AdicionalAjustarDto
     {
         public int Quantity { get; set; } = 1;
-        public decimal UnitPrice { get; set; }
+        [PesosEnteros] public decimal UnitPrice { get; set; }
         public string? PriceNote { get; set; }
     }
 }

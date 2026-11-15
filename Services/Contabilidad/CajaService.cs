@@ -243,7 +243,7 @@ namespace AgendaApp.Services.Contabilidad
             if (abierta != null) return ServiceResult<SesionCajaDto>.Conflict($"La caja {abierta.Code} ya está abierta. Ciérrala o haz un relevo.");
 
             var (sugerida, hay) = await BaseSugeridaAsync(businessId);
-            var base_ = Math.Round(dto.OpeningBase, 0);
+            var base_ = Dinero.Redondear(dto.OpeningBase);
             if (hay && base_ != sugerida && Limpio(dto.Note) == null)
                 return ServiceResult<SesionCajaDto>.BadRequest($"La base es distinta a lo que quedó al cerrar la última caja ({Pesos(sugerida)}). Escribe por qué.");
 
@@ -273,7 +273,7 @@ namespace AgendaApp.Services.Contabilidad
                 return ServiceResult<SesionCajaDto>.BadRequest("Quien recibe debe ser alguien activo del equipo.");
 
             var actual = await ArmarAsync(s, await NombresAsync(businessId));
-            var contado = Math.Round(dto.Counted, 0);
+            var contado = Dinero.Redondear(dto.Counted);
             var diferencia = contado - actual.Expected;
             if (diferencia != 0 && Limpio(dto.Note) == null)
                 return ServiceResult<SesionCajaDto>.BadRequest(
@@ -300,7 +300,7 @@ namespace AgendaApp.Services.Contabilidad
             var s = await AbiertaBloqueadaAsync(businessId, id);
             if (s == null) return ServiceResult<SesionCajaDto>.NotFound("Caja no encontrada.");
             if (s.Status != CashSessionStatus.Open) return ServiceResult<SesionCajaDto>.Conflict($"La caja {s.Code} ya está cerrada.");
-            var monto = Math.Round(dto.Amount, 0);
+            var monto = Dinero.Redondear(dto.Amount);
             if (dto.Type == CashMovementTypes.Out)
             {
                 var esperado = (await ArmarAsync(s, await NombresAsync(businessId))).Expected;
@@ -347,10 +347,10 @@ namespace AgendaApp.Services.Contabilidad
             if (s.Status != CashSessionStatus.Open) return ServiceResult<SesionCajaDto>.Conflict($"La caja {s.Code} ya estaba cerrada.");
 
             var actual = await ArmarAsync(s, await NombresAsync(businessId));
-            var contado = Math.Round(dto.Counted, 0);
+            var contado = Dinero.Redondear(dto.Counted);
             var diferencia = contado - actual.Expected;
             var reportados = dto.Reported.Where(r => !string.IsNullOrWhiteSpace(r.Method) && r.Method != Efectivo)
-                .GroupBy(r => r.Method.Trim()).ToDictionary(g => g.Key, g => Math.Round(g.Last().Amount, 0));
+                .GroupBy(r => r.Method.Trim()).ToDictionary(g => g.Key, g => Dinero.Redondear(g.Last().Amount));
             foreach (var m in actual.ByMethod.Where(m => m.Method != Efectivo))
                 if (reportados.TryGetValue(m.Method, out var rep)) { m.Reported = rep; m.Difference = rep - (m.Amount + m.Tips); }
             var descuadres = actual.ByMethod.Any(m => m.Difference is decimal d && d != 0);

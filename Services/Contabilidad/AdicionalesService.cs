@@ -89,7 +89,7 @@ namespace AgendaApp.Services.Contabilidad
 
             extra.Name = nombre;
             extra.Description = Limpio(dto.Description);
-            extra.Price = Math.Round(dto.Price, 0);
+            extra.Price = Dinero.Redondear(dto.Price);
             extra.Active = dto.Active;
             extra.AllCategories = dto.AllCategories;
             extra.CommissionMode = modo;
@@ -227,7 +227,7 @@ namespace AgendaApp.Services.Contabilidad
             if (dto.Quantity < 1 || dto.Quantity > MaxCantidad)
                 return ServiceResult<AdicionalesTurnoDto>.BadRequest($"La cantidad debe estar entre 1 y {MaxCantidad}.");
 
-            var precio = Math.Round(dto.UnitPrice ?? extra.Price, 0);
+            var precio = Dinero.Redondear(dto.UnitPrice ?? extra.Price);
             if (ValidarPrecio(extra.Price, precio, dto.PriceNote) is { } m) return ServiceResult<AdicionalesTurnoDto>.BadRequest(m);
 
             // Si ya está en el turno con el mismo precio, se suma la cantidad (un toque = uno más)
@@ -271,7 +271,7 @@ namespace AgendaApp.Services.Contabilidad
             if (linea == null) return ServiceResult<AdicionalesTurnoDto>.NotFound("Ese adicional ya no está en el turno.");
             if (dto.Quantity < 1 || dto.Quantity > MaxCantidad)
                 return ServiceResult<AdicionalesTurnoDto>.BadRequest($"La cantidad debe estar entre 1 y {MaxCantidad}.");
-            var precio = Math.Round(dto.UnitPrice, 0);
+            var precio = Dinero.Redondear(dto.UnitPrice);
             if (ValidarPrecio(linea.ListPrice, precio, dto.PriceNote) is { } m) return ServiceResult<AdicionalesTurnoDto>.BadRequest(m);
 
             var nuevoTotal = (a.Price ?? a.Service.Price) + await ExtrasVigentesAsync(appointmentId, lineId) + precio * dto.Quantity;

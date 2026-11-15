@@ -228,7 +228,7 @@ namespace AgendaApp.Services.Contabilidad
                 var pago = new AppointmentPayment
                 {
                     PaymentId = Guid.NewGuid(), BusinessId = businessId, AppointmentId = appointmentId,
-                    Amount = Math.Round(i.Amount, 0), Tip = Math.Round(i.Tip, 0), Method = Metodo(i.Method)!,
+                    Amount = Dinero.Redondear(i.Amount), Tip = Dinero.Redondear(i.Tip), Method = Metodo(i.Method)!,
                     Reference = Limpio(i.Reference), PaidOn = hoy, RecordedByUserId = callerId, CreatedAt = DateTime.UtcNow,
                     CashSessionId = caja?.CashSessionId
                 };
@@ -387,7 +387,7 @@ namespace AgendaApp.Services.Contabilidad
             e.CategoryId = dto.CategoryId;
             e.Concept = dto.Concept.Trim();
             e.Supplier = Limpio(dto.Supplier);
-            e.Amount = Math.Round(dto.Amount, 0);
+            e.Amount = Dinero.Redondear(dto.Amount);
             e.Method = metodo;
             e.Reference = Limpio(dto.Reference);
             e.Note = Limpio(dto.Note);
@@ -508,8 +508,8 @@ namespace AgendaApp.Services.Contabilidad
             var cuadre = new CashDay
             {
                 CashDayId = Guid.NewGuid(), BusinessId = businessId, Date = dia,
-                OpeningBase = Math.Round(dto.OpeningBase, 0), CashIn = actual.CashIn, CashOut = actual.CashOut,
-                Expected = Math.Round(esperado, 0), Counted = Math.Round(dto.Counted, 0), Difference = Math.Round(dto.Counted - esperado, 0),
+                OpeningBase = Dinero.Redondear(dto.OpeningBase), CashIn = actual.CashIn, CashOut = actual.CashOut,
+                Expected = Dinero.Redondear(esperado), Counted = Dinero.Redondear(dto.Counted), Difference = Dinero.Redondear(dto.Counted - esperado),
                 Note = Limpio(dto.Note), ClosedByUserId = byUserId, ClosedAt = DateTime.UtcNow
             };
             _context.CashDays.Add(cuadre);
@@ -715,11 +715,11 @@ namespace AgendaApp.Services.Contabilidad
                 p = new WorkerPayProfile { UserId = userId, BusinessId = businessId };
                 _context.WorkerPayProfiles.Add(p);
             }
-            p.BaseMonthly = Math.Round(dto.BaseMonthly, 0);
+            p.BaseMonthly = Dinero.Redondear(dto.BaseMonthly);
             p.Scheme = dto.Scheme;
             p.CommissionPct = dto.Scheme == PaySchemes.Commission ? dto.CommissionPct : 0;
-            p.FixedPerService = dto.Scheme == PaySchemes.FixedPerService ? Math.Round(dto.FixedPerService, 0) : 0;
-            p.Threshold = dto.Scheme == PaySchemes.OverThreshold ? Math.Round(dto.Threshold, 0) : 0;
+            p.FixedPerService = dto.Scheme == PaySchemes.FixedPerService ? Dinero.Redondear(dto.FixedPerService) : 0;
+            p.Threshold = dto.Scheme == PaySchemes.OverThreshold ? Dinero.Redondear(dto.Threshold) : 0;
             p.OverThresholdPct = dto.Scheme == PaySchemes.OverThreshold ? dto.OverThresholdPct : 0;
             p.TiersJson = dto.Scheme == PaySchemes.Tiered ? JsonSerializer.Serialize(esquema!.Tramos, CalculoPago.Json) : null;
             p.DocumentNumber = Limpio(dto.DocumentNumber);
@@ -835,7 +835,7 @@ namespace AgendaApp.Services.Contabilidad
 
             var a = new WorkerAdvance
             {
-                AdvanceId = Guid.NewGuid(), BusinessId = businessId, UserId = userId, Date = fecha, Amount = Math.Round(dto.Amount, 0),
+                AdvanceId = Guid.NewGuid(), BusinessId = businessId, UserId = userId, Date = fecha, Amount = Dinero.Redondear(dto.Amount),
                 Method = metodo, Note = Limpio(dto.Note), RecordedByUserId = byUserId, CreatedAt = DateTime.UtcNow,
                 CashSessionId = sesionAnticipo
             };

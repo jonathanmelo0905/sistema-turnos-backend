@@ -1,11 +1,12 @@
 using System.ComponentModel.DataAnnotations;
+using AgendaApp.Services.Contabilidad;
 
 namespace AgendaApp.Dtos
 {
     // Pagos de nómina y estado de cuenta por persona (docs/FINANZAS.md, F4)
     public class PagoNominaCrearDto
     {
-        [Range(1, 1_000_000_000, ErrorMessage = "El monto debe ser mayor a cero.")] public decimal Amount { get; set; }
+        [PesosEnteros] [Range(1, 1_000_000_000, ErrorMessage = "El monto debe ser mayor a cero.")] public decimal Amount { get; set; }
         [Required(ErrorMessage = "Elige el medio de pago.")] public string Method { get; set; } = null!;
         // En efectivo siempre es hoy (sale de la caja abierta); con otro medio puede ser un día anterior
         public DateTime? Date { get; set; }

@@ -130,7 +130,7 @@ namespace AgendaApp.Services
             // Horas Valle: el descuento lo calcula siempre el servidor (no se confía en el del cliente)
             var valle = outOfHours ? null : await _valley.QuoteAsync(businessId, start, service.DurationMin);
             var descuento = valle?.Pct > 0 ? valle.Pct : (int?)null;
-            var precio = descuento.HasValue ? Math.Round(service.Price * (100 - descuento.Value) / 100m, 0) : service.Price;
+            var precio = descuento.HasValue ? Dinero.Redondear(service.Price * (100 - descuento.Value) / 100m) : service.Price;
 
             await using var tx = await _context.Database.BeginTransactionAsync();
             var conflict = await LockConflictsAsync(dto.UserId, clientId, dto.ServiceId, start, end, null);
@@ -260,7 +260,7 @@ namespace AgendaApp.Services
                     ? (await _valley.QuoteAsync(businessId, start, (int)duration.TotalMinutes))?.Pct
                     : null;
                 a.ValleyDiscountPct = pct is > 0 ? pct : null;
-                a.Price = a.ValleyDiscountPct.HasValue ? Math.Round(lista.Value * (100 - a.ValleyDiscountPct.Value) / 100m, 0) : lista;
+                a.Price = a.ValleyDiscountPct.HasValue ? Dinero.Redondear(lista.Value * (100 - a.ValleyDiscountPct.Value) / 100m) : lista;
                 a.ListPrice = lista;
             }
             // Un turno movido vuelve a quedar por confirmar con el cliente
@@ -395,7 +395,7 @@ namespace AgendaApp.Services
                 if (pct is > 0)
                 {
                     vista.ValleyPct = pct;
-                    vista.ValleyPrice = Math.Round(service.Price * (100 - pct.Value) / 100m, 0);
+                    vista.ValleyPrice = Dinero.Redondear(service.Price * (100 - pct.Value) / 100m);
                 }
             }
 

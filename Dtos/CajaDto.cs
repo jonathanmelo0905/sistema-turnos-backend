@@ -1,11 +1,12 @@
 using System.ComponentModel.DataAnnotations;
+using AgendaApp.Services.Contabilidad;
 
 namespace AgendaApp.Dtos
 {
     // Sesiones de caja (docs/FINANZAS.md, F3)
     public class AbrirCajaDto
     {
-        [Range(0, 1_000_000_000, ErrorMessage = "La base no es válida.")] public decimal OpeningBase { get; set; }
+        [PesosEnteros] [Range(0, 1_000_000_000, ErrorMessage = "La base no es válida.")] public decimal OpeningBase { get; set; }
         public Guid? ResponsibleUserId { get; set; }
         [MaxLength(300)] public string? Note { get; set; }
     }
@@ -13,26 +14,26 @@ namespace AgendaApp.Dtos
     public class RelevoCajaDto
     {
         [Required(ErrorMessage = "Elige quién recibe la caja.")] public Guid ToUserId { get; set; }
-        [Range(0, 1_000_000_000, ErrorMessage = "Lo contado no es válido.")] public decimal Counted { get; set; }
+        [PesosEnteros] [Range(0, 1_000_000_000, ErrorMessage = "Lo contado no es válido.")] public decimal Counted { get; set; }
         [MaxLength(300)] public string? Note { get; set; }
     }
 
     public class MovimientoCajaDto
     {
         [Required] public string Type { get; set; } = "In";                 // In | Out
-        [Range(1, 1_000_000_000, ErrorMessage = "El monto debe ser mayor a cero.")] public decimal Amount { get; set; }
+        [PesosEnteros] [Range(1, 1_000_000_000, ErrorMessage = "El monto debe ser mayor a cero.")] public decimal Amount { get; set; }
         [Required(ErrorMessage = "Escribe el motivo."), MinLength(3, ErrorMessage = "Escribe el motivo."), MaxLength(200)] public string Reason { get; set; } = "";
     }
 
     public class ReportadoMedioDto
     {
         public string Method { get; set; } = "";
-        [Range(0, 1_000_000_000)] public decimal Amount { get; set; }
+        [PesosEnteros] [Range(0, 1_000_000_000)] public decimal Amount { get; set; }
     }
 
     public class CerrarCajaDto
     {
-        [Range(0, 1_000_000_000, ErrorMessage = "Lo contado no es válido.")] public decimal Counted { get; set; }
+        [PesosEnteros] [Range(0, 1_000_000_000, ErrorMessage = "Lo contado no es válido.")] public decimal Counted { get; set; }
         // Lo que reporta el datáfono o el banco por cada medio (opcional)
         public List<ReportadoMedioDto> Reported { get; set; } = new();
         [MaxLength(300)] public string? Note { get; set; }
