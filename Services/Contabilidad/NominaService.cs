@@ -208,8 +208,10 @@ namespace AgendaApp.Services.Contabilidad
         {
             var u = await _context.Users.AsNoTracking()
                 .Where(x => x.UserId == userId && x.BusinessId == businessId && x.Role != Roles.PlatformAdmin)
-                .Select(x => new { x.UserId, x.Name, x.PhotoUrl }).FirstOrDefaultAsync();
+                .Select(x => new { x.UserId, x.Name, x.PhotoUrl, x.Role, x.Username, x.Active }).FirstOrDefaultAsync();
             if (u == null) return ServiceResult<EstadoCuentaDto>.NotFound("Persona no encontrada.");
+            var perfil = await _context.WorkerPayProfiles.AsNoTracking().Where(p => p.UserId == userId && p.BusinessId == businessId)
+                .Select(p => new { p.StartDate, p.EndDate, p.DocumentNumber, p.PaymentAccount }).FirstOrDefaultAsync();
             from = from.Date; to = to.Date;
             if (to < from) (from, to) = (to, from);
             if ((to - from).TotalDays > 366) return ServiceResult<EstadoCuentaDto>.BadRequest("Elige un rango de hasta un año.");
@@ -256,6 +258,8 @@ namespace AgendaApp.Services.Contabilidad
             return ServiceResult<EstadoCuentaDto>.Ok(new EstadoCuentaDto
             {
                 UserId = u.UserId, Name = u.Name, PhotoUrl = u.PhotoUrl, From = from, To = to,
+                Role = u.Role, Username = u.Username, Active = u.Active, StartDate = perfil?.StartDate, EndDate = perfil?.EndDate,
+                DocumentNumber = DatoPersonal.Enmascarar(perfil?.DocumentNumber), PaymentAccount = DatoPersonal.Enmascarar(perfil?.PaymentAccount),
                 SchemeText = rango.SchemeText,
                 PerLine = rango.Scheme is PaySchemes.Commission or PaySchemes.FixedPerService,
                 Range = Tramo(rango, from, to),

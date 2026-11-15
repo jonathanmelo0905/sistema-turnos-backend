@@ -95,6 +95,14 @@ namespace AgendaApp.Dtos
         public Guid UserId { get; set; }
         public string Name { get; set; } = "";
         public string? PhotoUrl { get; set; }
+        // Quién es: rol, usuario, si sigue activa, ingreso y retiro, y documento y cuenta enmascarados (T14)
+        public string Role { get; set; } = "";
+        public string? Username { get; set; }
+        public bool Active { get; set; } = true;
+        public DateTime? StartDate { get; set; }
+        public DateTime? EndDate { get; set; }
+        public string? DocumentNumber { get; set; }
+        public string? PaymentAccount { get; set; }
         public string SchemeText { get; set; } = "";
         // En "sobre tope" y "escalonado" la comisión no es por línea: el día a día muestra lo producido y el total sale del periodo
         public bool PerLine { get; set; }
