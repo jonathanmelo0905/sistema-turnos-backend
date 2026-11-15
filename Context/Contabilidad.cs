@@ -41,6 +41,14 @@ namespace AgendaApp.Context
         public Guid? TipApprovedByUserId { get; set; }
         [MaxLength(300)] public string? TipApprovalNote { get; set; }
 
+        // T7 (REGLAS-CONTABLES §4 y §6.6): PaidOn es la fecha real del pago (OccurredOn) y CreatedAt cuándo se registró
+        // (RecordedAt, hora del servidor). Un pago que ocurrió antes y se registra hoy es una regularización: lleva motivo
+        // y autorización. Si su efectivo ya se contó en una caja cerrada (quedó como sobrante), no entra en la caja de hoy
+        // (CashSessionId null) y queda enlazado a esa caja (CountedInSessionId).
+        [MaxLength(300)] public string? RegularizationNote { get; set; }
+        public Guid? RegularizationApprovedByUserId { get; set; }
+        public Guid? CountedInSessionId { get; set; }
+
         [ForeignKey("AppointmentId")] public Appointment Appointment { get; set; } = null!;
     }
 

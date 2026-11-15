@@ -370,6 +370,8 @@ namespace AgendaApp.Context
             Col<SafeDeposit>(x => x.DepositId); Col<SafeDeposit>(x => x.BusinessId);
             ColN<SafeDeposit>(x => x.RecordedByUserId); ColN<SafeDeposit>(x => x.VoidedByUserId);
             ColN<AppointmentPayment>(x => x.TipApprovedByUserId);
+            ColN<AppointmentPayment>(x => x.RegularizationApprovedByUserId); ColN<AppointmentPayment>(x => x.CountedInSessionId);
+            ColN<Appointment>(x => x.ChargeDecidedByUserId);
             modelBuilder.Entity<SafeDeposit>().HasIndex(x => new { x.BusinessId, x.Date }).HasDatabaseName("IX_SafeDeposits_Business_Date");
             ColN<AppointmentPayment>(x => x.CashSessionId); ColN<Expense>(x => x.CashSessionId); ColN<WorkerAdvance>(x => x.CashSessionId);
             modelBuilder.Entity<AppointmentPayment>().HasIndex(x => x.CashSessionId).HasDatabaseName("IX_AppointmentPayments_CashSession");

@@ -99,6 +99,16 @@ namespace AgendaApp.Controllers
             return Responder(await _caja.AnularMovimientoAsync(B, id, movementId, U, dto.Reason));
         }
 
+        // T7: servicios finalizados del día de la caja sin cobro y sin decisión (no dejan cerrarla)
+        [HttpGet("{id:guid}/unpaid")]
+        public async Task<ActionResult> Unpaid(Guid id)
+        {
+            if (!await PuedeVer()) return SinVer();
+            var s = await _caja.DetalleAsync(B, id);
+            if (s == null) return NotFound("Caja no encontrada.");
+            return Ok(await _caja.ConSaldoAsync(B, s.BusinessDate, s.BusinessDate, null, true));
+        }
+
         [HttpPost("{id:guid}/close"), Idempotente]
         public async Task<ActionResult> Close(Guid id, [FromBody] CerrarCajaDto dto)
         {

@@ -26,6 +26,9 @@ namespace AgendaApp.Services.Contabilidad
         Task<ServiceResult<SesionCajaDto>> AnularMovimientoAsync(Guid businessId, Guid id, Guid movementId, Guid byUserId, string motivo);
         Task<ServiceResult<SesionCajaDto>> CerrarAsync(Guid businessId, Guid id, Guid byUserId, CerrarCajaDto dto);
 
+        // Servicios finalizados con saldo (T7): para el cierre de la caja, el resumen y la ficha del cliente
+        Task<List<ServicioSinCobroDto>> ConSaldoAsync(Guid businessId, DateTime? from, DateTime? to, Guid? clientId, bool soloSinDecidir);
+
         // Caja fuerte y pendiente de consignar (T5)
         Task<CajaFuerteDto> CajaFuerteAsync(Guid businessId, DateTime from, DateTime to, bool puedeOperar);
         Task<ServiceResult<CajaFuerteDto>> ConsignarAsync(Guid businessId, Guid byUserId, ConsignacionDto dto);
@@ -425,6 +428,14 @@ namespace AgendaApp.Services.Contabilidad
             if (await _bloqueo.PeriodoAsync(businessId, (s.BusinessDate, "Esa caja"), (FechaColombia.Hoy, "Hoy")) is { } periodo)
                 return ServiceResult<SesionCajaDto>.Conflict(periodo);
 
+            // T7 (decisión 16): la caja no se cierra con servicios finalizados del día sin cobro y sin decisión
+            var sinDecidir = await ConSaldoAsync(businessId, s.BusinessDate, s.BusinessDate, null, true);
+            if (sinDecidir.Count > 0)
+                return ServiceResult<SesionCajaDto>.Conflict(
+                    $"Hay {sinDecidir.Count} servicio{(sinDecidir.Count == 1 ? "" : "s")} finalizado{(sinDecidir.Count == 1 ? "" : "s")} de hoy sin cobro "
+                    + $"({string.Join(", ", sinDecidir.Take(3).Select(x => $"{x.ClientName} · {x.ServiceName}"))}{(sinDecidir.Count > 3 ? "…" : "")}). "
+                    + "Cóbralos o marca cada uno como pendiente, cortesía o no pagó.");
+
             var actual = await ArmarAsync(s, await NombresAsync(businessId));
             var contado = Dinero.Redondear(dto.Counted);
             var diferencia = contado - actual.Expected;
@@ -492,6 +503,36 @@ namespace AgendaApp.Services.Contabilidad
             return ServiceResult<SesionCajaDto>.Ok((await DetalleAsync(businessId, id))!);
         }
     
+        // ──────────────────────────────────────────── Servicios con saldo (T7, decisión 16)
+        // Servicios finalizados cuyo total (precio + adicionales vigentes) supera lo cobrado. soloSinDecidir: los que
+        // todavía no tienen estado (pendiente, cortesía o no pagó): esos no dejan cerrar la caja del día.
+
+        public async Task<List<ServicioSinCobroDto>> ConSaldoAsync(Guid businessId, DateTime? from, DateTime? to, Guid? clientId, bool soloSinDecidir)
+        {
+            var q = _context.Appointments.AsNoTracking()
+                .Where(a => a.BusinessId == businessId && a.Status == AppointmentStatus.Completed);
+            if (from is DateTime d) q = q.Where(a => a.DateTimeStart >= d.Date);
+            if (to is DateTime h) { var fin = h.Date.AddDays(1); q = q.Where(a => a.DateTimeStart < fin); }
+            if (clientId is Guid c) q = q.Where(a => a.ClientId == c);
+            if (soloSinDecidir) q = q.Where(a => a.ChargeStatus == null);
+            var filas = await q.Select(a => new
+            {
+                a.AppointmentId, a.DateTimeStart, a.ClientId, Cliente = a.Client.Name, Servicio = a.Service.Name, a.UserId,
+                a.ChargeStatus, a.ChargeNote, a.ChargeDecidedByUserId,
+                Total = (a.Price ?? a.Service.Price)
+                        + (_context.AppointmentExtras.Where(x => x.AppointmentId == a.AppointmentId && x.VoidedAt == null).Sum(x => (decimal?)(x.UnitPrice * x.Quantity)) ?? 0),
+                Pagado = a.Payments.Where(p => p.VoidedAt == null).Sum(p => (decimal?)p.Amount) ?? 0
+            }).ToListAsync();
+            var nombres = await NombresAsync(businessId);
+            return filas.Where(f => f.Total - f.Pagado > 0).OrderBy(f => f.DateTimeStart).Select(f => new ServicioSinCobroDto
+            {
+                AppointmentId = f.AppointmentId, Start = f.DateTimeStart, ClientId = f.ClientId, ClientName = f.Cliente, ServiceName = f.Servicio,
+                WorkerName = nombres.GetValueOrDefault(f.UserId), Total = f.Total, Paid = f.Pagado, Pending = f.Total - f.Pagado,
+                ChargeStatus = f.ChargeStatus, ChargeNote = f.ChargeNote,
+                ChargeDecidedByName = f.ChargeDecidedByUserId is Guid u ? nombres.GetValueOrDefault(u) : null
+            }).ToList();
+        }
+
         // ──────────────────────────────────────────── Caja fuerte y pendiente de consignar (T5)
         // Pendiente = traslados de las cajas a la caja fuerte − lo que volvió de la caja fuerte a una caja − consignaciones.
         // Es todo el historial (no depende del rango); el rango solo filtra la lista y los subtotales.

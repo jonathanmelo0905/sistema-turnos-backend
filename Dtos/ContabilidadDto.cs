@@ -54,6 +54,35 @@ namespace AgendaApp.Dtos
         public List<CobroItemDto> Items { get; set; } = new();
         // T6: aprobación (con motivo) de una propina entregada en un pago parcial por encima del tope
         [MaxLength(300)] public string? TipApprovalNote { get; set; }
+        // T7: regularización: el pago ocurrió otro día (fecha real), con motivo; si su efectivo ya se contó en una caja
+        // cerrada, esa caja (no suma a la de hoy). Solo quien gestiona la contabilidad.
+        public DateTime? OccurredOn { get; set; }
+        [MaxLength(300)] public string? RegularizationNote { get; set; }
+        public Guid? CountedInSessionId { get; set; }
+    }
+
+    // T7: decisión sobre un servicio finalizado sin cobro (al cerrar la caja o cuando sea)
+    public class EstadoCobroDto
+    {
+        [MaxLength(12)] public string? Status { get; set; }                  // Pending | Courtesy | Unpaid | null (quitar)
+        [MaxLength(300)] public string? Note { get; set; }
+    }
+
+    // Servicio finalizado con saldo (para el cierre de la caja, el resumen y la ficha del cliente)
+    public class ServicioSinCobroDto
+    {
+        public Guid AppointmentId { get; set; }
+        public DateTime Start { get; set; }
+        public string? ClientName { get; set; }
+        public Guid? ClientId { get; set; }
+        public string? ServiceName { get; set; }
+        public string? WorkerName { get; set; }
+        public decimal Total { get; set; }
+        public decimal Paid { get; set; }
+        public decimal Pending { get; set; }
+        public string? ChargeStatus { get; set; }
+        public string? ChargeNote { get; set; }
+        public string? ChargeDecidedByName { get; set; }
     }
 
     public class CobroDto
@@ -74,6 +103,11 @@ namespace AgendaApp.Dtos
         public bool TipAlert { get; set; }
         public string? TipApprovedByName { get; set; }
         public string? TipApprovalNote { get; set; }
+        // T7: regularización (pago de otro día registrado hoy) y caja cerrada donde ya se contó su efectivo
+        public bool IsRegularization { get; set; }
+        public string? RegularizationNote { get; set; }
+        public string? RegularizationApprovedByName { get; set; }
+        public string? CountedInSession { get; set; }
         // Datos del turno (para la caja)
         public string? ClientName { get; set; }
         public string? ServiceName { get; set; }
@@ -82,6 +116,13 @@ namespace AgendaApp.Dtos
 
     public class CobrosTurnoDto
     {
+        // T7: decisión sobre el saldo (Pending | Courtesy | Unpaid) y si quien mira puede decidirla o regularizar
+        public string? ChargeStatus { get; set; }
+        public string? ChargeNote { get; set; }
+        public bool CanDecide { get; set; }
+        public bool CanRegularize { get; set; }
+        // El servicio está en un periodo cerrado: se cobra hoy (cobro de periodos anteriores) sin propina en custodia
+        public bool FromClosedPeriod { get; set; }
         // T6: valores del negocio para la propina (por defecto en custodia, tope en pago parcial) y si quien cobra puede aprobar
         public bool TipsHeldByDefault { get; set; }
         public decimal? TipDeliveredCap { get; set; }
@@ -433,6 +474,11 @@ namespace AgendaApp.Dtos
         public int Appointments { get; set; }
         public int UnpaidAppointments { get; set; }
         public decimal UnpaidAmount { get; set; }
+        // T7: "no pagó" (pérdida), cortesías, cobros de servicios de periodos anteriores y regularizaciones
+        public decimal WrittenOff { get; set; }
+        public int Courtesies { get; set; }
+        public decimal CollectedPriorPeriods { get; set; }
+        public decimal Regularized { get; set; }
     }
 
     public class DesgloseCierreDto

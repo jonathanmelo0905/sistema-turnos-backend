@@ -113,6 +113,19 @@ namespace AgendaApp.Controllers
         public async Task<ActionResult> Charge(Guid id, [FromBody] CobroCrearDto dto) =>
             Responder(await _conta.CobrarAsync(B, id, U, await PuedeGestionar(), dto));
 
+        // T7: pendiente, cortesía o no pagó (o quitar la decisión con status null)
+        [HttpPost("appointments/{id:guid}/charge-status")]
+        public async Task<ActionResult> ChargeStatus(Guid id, [FromBody] EstadoCobroDto dto) =>
+            Responder(await _conta.DecidirCobroAsync(B, id, U, await PuedeGestionar(), await _tenant.HasPermissionAsync(PermissionCodes.CashOperate), dto));
+
+        // T7: servicios finalizados con saldo (por cobrar a clientes), por rango o por cliente
+        [HttpGet("receivables")]
+        public async Task<ActionResult> Receivables([FromQuery] DateTime? from, [FromQuery] DateTime? to, [FromQuery] Guid? clientId)
+        {
+            if (!await PuedeVer()) return SinVer();
+            return Ok(await _conta.ConSaldoAsync(B, from, to, clientId, false));
+        }
+
         [HttpPost("payments/{id:guid}/void")]
         public async Task<ActionResult> VoidPayment(Guid id, [FromBody] AnularDto dto) =>
             Responder(await _conta.AnularCobroAsync(B, id, U, await PuedeGestionar(), dto.Reason));

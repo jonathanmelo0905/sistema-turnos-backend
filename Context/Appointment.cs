@@ -40,6 +40,15 @@ namespace AgendaApp.Context
 
         public int? ValleyDiscountPct { get; set; }
 
+        // T7 (REGLAS-CONTABLES §5.1): decisión sobre un servicio finalizado sin cobro completo. Null = cobrado o sin decidir.
+        // Pending = el cliente debe (con motivo); Courtesy = descuento del 100 % (Price pasa a 0; el anterior queda en
+        // PriceBeforeCourtesy), con autorización; Unpaid = no pagó (pérdida, con motivo). Al pagarse completo vuelve a null.
+        [MaxLength(12)] public string? ChargeStatus { get; set; }
+        [MaxLength(300)] public string? ChargeNote { get; set; }
+        public Guid? ChargeDecidedByUserId { get; set; }
+        public DateTime? ChargeDecidedAt { get; set; }
+        [Column(TypeName = "decimal(10,2)")] public decimal? PriceBeforeCourtesy { get; set; }
+
         [MaxLength(300)]
         public string? Notes { get; set; }
 
@@ -95,5 +104,13 @@ namespace AgendaApp.Context
 
         [ForeignKey("serviceId")]
         public Service Service { get; set; } = null!;
+    }
+
+    public static class ChargeStatuses
+    {
+        public const string Pending = "Pending";      // queda pendiente: el cliente debe
+        public const string Courtesy = "Courtesy";    // cortesía: descuento del 100 %
+        public const string Unpaid = "Unpaid";        // no pagó: pérdida
+        public static readonly string[] Todos = { Pending, Courtesy, Unpaid };
     }
 }

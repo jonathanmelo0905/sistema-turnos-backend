@@ -15,6 +15,9 @@ namespace AgendaApp.Services.Contabilidad
         Task<ServiceResult<CobrosTurnoDto>> CobrosTurnoAsync(Guid businessId, Guid appointmentId, Guid callerId, bool puedeGestionar, bool puedeVer = true);
         Task<ServiceResult<CobrosTurnoDto>> CobrarAsync(Guid businessId, Guid appointmentId, Guid callerId, bool puedeGestionar, CobroCrearDto dto);
         Task<ServiceResult<CobrosTurnoDto>> AnularCobroAsync(Guid businessId, Guid paymentId, Guid callerId, bool puedeGestionar, string motivo);
+        // T7: decisión sobre un servicio finalizado sin cobro (pendiente, cortesía, no pagó) y los servicios con saldo
+        Task<ServiceResult<CobrosTurnoDto>> DecidirCobroAsync(Guid businessId, Guid appointmentId, Guid callerId, bool puedeGestionar, bool operaCaja, EstadoCobroDto dto);
+        Task<List<ServicioSinCobroDto>> ConSaldoAsync(Guid businessId, DateTime? from, DateTime? to, Guid? clientId, bool soloSinDecidir);
 
         Task<List<CategoriaGastoDto>> CategoriasAsync(Guid businessId);
         Task<ServiceResult<CategoriaGastoDto>> GuardarCategoriaAsync(Guid businessId, Guid? id, Guid byUserId, CategoriaGastoGuardarDto dto);
@@ -87,7 +90,7 @@ namespace AgendaApp.Services.Contabilidad
 
         // Fotos de cada registro para la bitácora (antes / después)
         private static object Foto(AppointmentPayment p) => new { p.AppointmentId, p.Amount, p.Tip, p.Method, p.Reference, PaidOn = p.PaidOn.ToString("yyyy-MM-dd"),
-            p.TipStatus, p.TipAlert, p.TipApprovedByUserId, p.TipApprovalNote };
+            p.TipStatus, p.TipAlert, p.TipApprovedByUserId, p.TipApprovalNote, p.RegularizationNote, p.RegularizationApprovedByUserId, p.CountedInSessionId, p.CashSessionId };
         private static object Foto(Expense e) => new { Date = e.Date.ToString("yyyy-MM-dd"), e.CategoryId, e.Concept, e.Supplier, e.Amount, e.Method, e.Reference, e.Note };
         private static object Foto(WorkerAdvance a) => new { a.UserId, Date = a.Date.ToString("yyyy-MM-dd"), a.Amount, a.Method, a.Note };
         private static object Foto(WorkerPayProfile p) => new
@@ -158,6 +161,9 @@ namespace AgendaApp.Services.Contabilidad
                     PaymentId = p.PaymentId, AppointmentId = p.AppointmentId, Amount = p.Amount, Tip = p.Tip, Method = p.Method,
                     Reference = p.Reference, PaidOn = p.PaidOn, CreatedAt = p.CreatedAt, VoidedAt = p.VoidedAt, VoidReason = p.VoidReason,
                     TipStatus = p.TipStatus, TipAlert = p.TipAlert, TipApprovalNote = p.TipApprovalNote,
+                    IsRegularization = p.RegularizationNote != null, RegularizationNote = p.RegularizationNote,
+                    RegularizationApprovedByName = _context.Users.Where(u => u.UserId == p.RegularizationApprovedByUserId).Select(u => u.Name).FirstOrDefault(),
+                    CountedInSession = _context.CashSessions.Where(x => x.CashSessionId == p.CountedInSessionId).Select(x => "CAJ-" + x.Number.ToString().PadLeft(4, '0')).FirstOrDefault(),
                     TipApprovedByName = _context.Users.Where(u => u.UserId == p.TipApprovedByUserId).Select(u => u.Name).FirstOrDefault(),
                     RecordedByName = _context.Users.Where(u => u.UserId == p.RecordedByUserId).Select(u => u.Name).FirstOrDefault()
                 })
@@ -168,7 +174,8 @@ namespace AgendaApp.Services.Contabilidad
             var extras = await ExtrasAsync(appointmentId);
             var precio = precioServicio + extras;
             var pagado = pagos.Where(p => p.VoidedAt == null).Sum(p => p.Amount);
-            var abierto = cierre == null && await _periodos.CierreEnAsync(businessId, FechaColombia.Hoy) == null;
+            var hoyAbierto = await _periodos.CierreEnAsync(businessId, FechaColombia.Hoy) == null;
+            var abierto = cierre == null && hoyAbierto;
             var caja = await _caja.AbiertaAsync(businessId);
             var negocio = await _context.Businesses.AsNoTracking().Where(x => x.BusinessId == businessId)
                 .Select(x => new { x.TipsPaidInClosure, x.TipDeliveredCap }).FirstAsync();
@@ -187,9 +194,15 @@ namespace AgendaApp.Services.Contabilidad
                 Tips = pagos.Where(p => p.VoidedAt == null).Sum(p => p.Tip),
                 Pending = Math.Max(0, precio - pagado),
                 ClosedIn = cierre?.Code,
-                CanCharge = abierto && a.Status is AppointmentStatus.Completed or AppointmentStatus.InProgress
+                // T7 (P-44): un servicio de un periodo cerrado se cobra hoy (cobro de periodos anteriores); solo hoy debe estar abierto
+                CanCharge = hoyAbierto && a.Status is AppointmentStatus.Completed or AppointmentStatus.InProgress
                             && await PuedeCobrarAsync(a, callerId, puedeGestionar),
-                CanVoid = abierto && puedeGestionar,
+                CanVoid = hoyAbierto && puedeGestionar,
+                FromClosedPeriod = cierre != null,
+                ChargeStatus = a.ChargeStatus,
+                ChargeNote = a.ChargeNote,
+                CanDecide = abierto && a.Status == AppointmentStatus.Completed && (puedeGestionar || await PuedeCobrarAsync(a, callerId, false)),
+                CanRegularize = hoyAbierto && puedeGestionar,
                 Payments = pagos
             });
         }
@@ -207,9 +220,25 @@ namespace AgendaApp.Services.Contabilidad
             }
             var hoy = FechaColombia.Hoy;
 
+            // T7 (REGLAS-CONTABLES §6.6): regularización = el pago ocurrió otro día y se registra hoy. Fecha real, motivo y
+            // autorización (quien gestiona la contabilidad; el dueño puede autorizarse a sí mismo con el motivo, decisión 17).
+            var ocurrio = dto.OccurredOn?.Date ?? hoy;
+            var regulariza = ocurrio != hoy;
+            var notaReg = Limpio(dto.RegularizationNote);
+            if (ocurrio > hoy) return ServiceResult<CobrosTurnoDto>.BadRequest("La fecha real del pago no puede ser posterior a hoy.");
+            if (regulariza && !puedeGestionar)
+                return ServiceResult<CobrosTurnoDto>.Unauthorized("Un pago de otro día lo regulariza quien gestiona la contabilidad.");
+            if (regulariza && (notaReg == null || notaReg.Length < 5))
+                return ServiceResult<CobrosTurnoDto>.BadRequest("Escribe por qué el pago se registra tarde.");
+            if (!regulariza && dto.CountedInSessionId != null)
+                return ServiceResult<CobrosTurnoDto>.BadRequest("Solo un pago de otro día puede estar contado en una caja anterior.");
+
             // 🔒 Protocolo de bloqueo (REGLAS-CONTABLES §10.1): empresa → periodo → caja → turno.
             // Un cobro a la vez por turno (dos no pasan juntos el tope) y nunca dentro de una caja o un periodo que se cierra.
-            await using var b = await _bloqueo.EntrarAsync(businessId, (hoy, "Hoy"));
+            // Una regularización también exige abierto el periodo del día real del pago (su recaudo va allí).
+            await using var b = regulariza
+                ? await _bloqueo.EntrarAsync(businessId, (hoy, "Hoy"), (ocurrio, "El día real del pago"))
+                : await _bloqueo.EntrarAsync(businessId, (hoy, "Hoy"));
             if (b.Bloqueado) return ServiceResult<CobrosTurnoDto>.Conflict(b.Error!);
             var caja = await _bloqueo.CajaAbiertaAsync(businessId);
             await _bloqueo.FilaAsync($"SELECT AppointmentId FROM Appointments WHERE AppointmentId = {appointmentId} AND BusinessId = {businessId} FOR UPDATE");
@@ -221,11 +250,31 @@ namespace AgendaApp.Services.Contabilidad
                 return ServiceResult<CobrosTurnoDto>.Unauthorized("Solo quien atiende el turno o quien gestiona la contabilidad registra su cobro.");
             if (a.Status is not (AppointmentStatus.Completed or AppointmentStatus.InProgress))
                 return ServiceResult<CobrosTurnoDto>.BadRequest("Solo se cobran turnos en atención o finalizados.");
-            if (await _bloqueo.PeriodoAsync(businessId, (a.DateTimeStart, "Ese turno")) is { } bloqueo)
-                return ServiceResult<CobrosTurnoDto>.Conflict(bloqueo);
+            // P-44: el servicio de un periodo cerrado se cobra hoy y el cierre no cambia. Su propina en custodia no entraría
+            // en ninguna liquidación (la de ese periodo ya se hizo), así que solo se acepta entregada en el momento.
+            var deCerrado = await _periodos.CierreEnAsync(businessId, a.DateTimeStart) != null;
+
+            // Regularización contada en una caja cerrada: su efectivo ya está en ese arqueo (P-43)
+            CashSession? contada = null;
+            if (dto.CountedInSessionId is Guid cs)
+            {
+                contada = await _bloqueo.SesionAsync(businessId, cs);
+                if (contada == null) return ServiceResult<CobrosTurnoDto>.NotFound("Caja no encontrada.");
+                if (contada.Status != CashSessionStatus.Closed)
+                    return ServiceResult<CobrosTurnoDto>.BadRequest($"La caja {contada.Code} sigue abierta: el efectivo entra en ella como un cobro normal.");
+                if (contada.BusinessDate.Date < ocurrio)
+                    return ServiceResult<CobrosTurnoDto>.BadRequest($"La caja {contada.Code} es del {contada.BusinessDate:dd/MM/yyyy}: anterior al día del pago.");
+                if (dto.Items.All(i => Metodo(i.Method) != Efectivo))
+                    return ServiceResult<CobrosTurnoDto>.BadRequest("Solo el efectivo se cuenta en una caja.");
+            }
+            // ¿Dónde queda cada medio? Hoy normal: todos en la caja abierta. Regularización: el efectivo ya contado queda
+            // enlazado a su caja (no suma a la de hoy); el efectivo sin contar entra hoy; los otros medios, fuera del arqueo.
+            Guid? Sesion(string metodo) => !regulariza ? caja?.CashSessionId
+                : metodo == Efectivo && contada == null ? caja?.CashSessionId : null;
+            var necesitaCaja = dto.Items.Any(i => !regulariza || (Metodo(i.Method) == Efectivo && contada == null));
 
             // Caja (F3): todo cobro entra en la caja abierta; si se exige caja y no hay, no se cobra.
-            if (caja == null && await _caja.RequiereCajaAsync(businessId))
+            if (necesitaCaja && caja == null && await _caja.RequiereCajaAsync(businessId))
                 return ServiceResult<CobrosTurnoDto>.Conflict(SinCaja);
             if (caja == null && dto.Items.Any(i => Metodo(i.Method) == Efectivo) && await CajaCuadradaAsync(businessId, hoy, Efectivo))
                 return ServiceResult<CobrosTurnoDto>.Conflict("La caja de hoy ya se cuadró: un cobro en efectivo ya no entra en ese cuadre. Regístralo con otro medio o pídele a quien gestiona la contabilidad que lo resuelva.");
@@ -245,6 +294,8 @@ namespace AgendaApp.Services.Contabilidad
                 .Select(x => new { x.TipsPaidInClosure, x.TipDeliveredCap }).FirstAsync();
             bool Entregada(CobroItemDto i) => i.Tip > 0 && Metodo(i.Method) == Efectivo && (i.TipDelivered ?? !negocio.TipsPaidInClosure);
             var entregada = dto.Items.Where(Entregada).Sum(i => Dinero.Redondear(i.Tip));
+            if (deCerrado && dto.Items.Any(i => i.Tip > 0 && !Entregada(i)))
+                return ServiceResult<CobrosTurnoDto>.BadRequest("Ese servicio es de un periodo cerrado: su liquidación ya se hizo y una propina en custodia no se pagaría. Regístrala entregada en el momento (efectivo) o sin propina.");
             var parcial = pagado + nuevo < precio;
             var alerta = parcial && entregada > 0;
             var aprobacion = Limpio(dto.TipApprovalNote);
@@ -264,8 +315,10 @@ namespace AgendaApp.Services.Contabilidad
                 {
                     PaymentId = Guid.NewGuid(), BusinessId = businessId, AppointmentId = appointmentId,
                     Amount = Dinero.Redondear(i.Amount), Tip = Dinero.Redondear(i.Tip), Method = Metodo(i.Method)!,
-                    Reference = Limpio(i.Reference), PaidOn = hoy, RecordedByUserId = callerId, CreatedAt = DateTime.UtcNow,
-                    CashSessionId = caja?.CashSessionId,
+                    Reference = Limpio(i.Reference), PaidOn = ocurrio, RecordedByUserId = callerId, CreatedAt = DateTime.UtcNow,
+                    CashSessionId = Sesion(Metodo(i.Method)!),
+                    RegularizationNote = regulariza ? notaReg : null, RegularizationApprovedByUserId = regulariza ? callerId : null,
+                    CountedInSessionId = regulariza && Metodo(i.Method) == Efectivo ? contada?.CashSessionId : null,
                     TipStatus = i.Tip <= 0 ? null : Entregada(i) ? TipStatuses.Delivered : TipStatuses.Held
                 };
                 if (pago.TipStatus == TipStatuses.Delivered && alerta)
@@ -277,8 +330,81 @@ namespace AgendaApp.Services.Contabilidad
                 _audit.Registrar(businessId, callerId, AuditEntities.Payment, pago.PaymentId, AuditActions.Create, pago.Amount + pago.Tip, null, Foto(pago));
                 Historial(appointmentId, "PaymentAdded", callerId,
                     $"Cobro {CalculoPago.Pesos(pago.Amount)} en {pago.Method}" + (pago.Tip > 0
-                        ? $" + propina {CalculoPago.Pesos(pago.Tip)} ({(pago.TipStatus == TipStatuses.Delivered ? "entregada en el momento" : "en custodia")})" : ""));
+                        ? $" + propina {CalculoPago.Pesos(pago.Tip)} ({(pago.TipStatus == TipStatuses.Delivered ? "entregada en el momento" : "en custodia")})" : "")
+                    + (regulariza ? $" · pagado el {ocurrio:dd/MM/yyyy}" + (pago.CountedInSessionId != null ? $", contado en {contada!.Code}" : "") : ""));
             }
+            // Pagado completo: la decisión de saldo (pendiente o no pagó) ya no aplica
+            if (a.ChargeStatus is ChargeStatuses.Pending or ChargeStatuses.Unpaid && pagado + nuevo >= precio)
+            {
+                _audit.Registrar(businessId, callerId, AuditEntities.ChargeStatus, appointmentId, AuditActions.Update, null,
+                    new { a.ChargeStatus, a.ChargeNote }, new { ChargeStatus = (string?)null, Reason = "Pagado completo" });
+                a.ChargeStatus = null; a.ChargeNote = null; a.ChargeDecidedByUserId = callerId; a.ChargeDecidedAt = DateTime.UtcNow;
+            }
+            await AgendaApp.Middleware.PuntoDePrueba.EsperarAsync();
+            await _context.SaveChangesAsync();
+            await b.ConfirmarAsync();
+            return await CobrosTurnoAsync(businessId, appointmentId, callerId, puedeGestionar);
+        }
+
+        // ──────────────────────────────────────────── Estado de cobro de un servicio (T7, REGLAS-CONTABLES §5.1)
+
+        public Task<List<ServicioSinCobroDto>> ConSaldoAsync(Guid businessId, DateTime? from, DateTime? to, Guid? clientId, bool soloSinDecidir) =>
+            _caja.ConSaldoAsync(businessId, from, to, clientId, soloSinDecidir);
+
+        public async Task<ServiceResult<CobrosTurnoDto>> DecidirCobroAsync(Guid businessId, Guid appointmentId, Guid callerId, bool puedeGestionar, bool operaCaja, EstadoCobroDto dto)
+        {
+            var estado = Limpio(dto.Status);
+            var nota = Limpio(dto.Note);
+            if (estado != null && !ChargeStatuses.Todos.Contains(estado)) return ServiceResult<CobrosTurnoDto>.BadRequest("Estado no válido.");
+            var hoy = FechaColombia.Hoy;
+
+            // 🔒 Protocolo de bloqueo: empresa → periodo (el del servicio y hoy) → turno
+            await using var b = await _bloqueo.EntrarAsync(businessId);
+            await _bloqueo.FilaAsync($"SELECT AppointmentId FROM Appointments WHERE AppointmentId = {appointmentId} AND BusinessId = {businessId} FOR UPDATE");
+            var a = await _context.Appointments.Include(x => x.Service).FirstOrDefaultAsync(x => x.AppointmentId == appointmentId && x.BusinessId == businessId);
+            if (a == null) return ServiceResult<CobrosTurnoDto>.NotFound("Turno no encontrado.");
+            if (a.Status != AppointmentStatus.Completed) return ServiceResult<CobrosTurnoDto>.BadRequest("Solo se decide el cobro de un servicio finalizado.");
+            if (await _bloqueo.PeriodoAsync(businessId, (a.DateTimeStart, "Ese turno"), (hoy, "Hoy")) is { } periodo)
+                return ServiceResult<CobrosTurnoDto>.Conflict(periodo);
+            if (estado == a.ChargeStatus) return ServiceResult<CobrosTurnoDto>.Conflict("Ese servicio ya tiene ese estado.");
+            // Cortesía (o quitarla) cambia la producción: la autoriza quien gestiona la contabilidad (decisión 17: el dueño
+            // puede autorizarse a sí mismo con el motivo). Pendiente y no pagó: también quien opera la caja o atiende el turno.
+            var tocaCortesia = estado == ChargeStatuses.Courtesy || a.ChargeStatus == ChargeStatuses.Courtesy;
+            if (tocaCortesia && !puedeGestionar)
+                return ServiceResult<CobrosTurnoDto>.Unauthorized("Una cortesía la autoriza quien gestiona la contabilidad.");
+            if (!tocaCortesia && !puedeGestionar && !operaCaja && !await PuedeCobrarAsync(a, callerId, false))
+                return ServiceResult<CobrosTurnoDto>.Unauthorized("No puedes decidir el cobro de este turno.");
+            if (estado != null && (nota == null || nota.Length < 5)) return ServiceResult<CobrosTurnoDto>.BadRequest("Escribe el motivo.");
+
+            var extras = await ExtrasAsync(appointmentId);
+            var pagado = await _context.AppointmentPayments.Where(p => p.AppointmentId == appointmentId && p.VoidedAt == null)
+                .SumAsync(p => (decimal?)p.Amount) ?? 0;
+            var precio = a.Price ?? a.Service.Price;
+            if (estado == ChargeStatuses.Courtesy)
+            {
+                if (pagado > 0) return ServiceResult<CobrosTurnoDto>.BadRequest("Ya tiene cobros: una cortesía es del servicio completo. Anula los cobros o déjalo pendiente.");
+                if (extras > 0) return ServiceResult<CobrosTurnoDto>.BadRequest("Tiene adicionales: quítalos o cóbralos antes de la cortesía.");
+            }
+            else if (estado != null && precio + extras - pagado <= 0)
+                return ServiceResult<CobrosTurnoDto>.BadRequest("Ese servicio no tiene saldo.");
+
+            var antes = new { a.ChargeStatus, a.ChargeNote, a.Price, a.PriceBeforeCourtesy };
+            if (a.ChargeStatus == ChargeStatuses.Courtesy) { a.Price = a.PriceBeforeCourtesy; a.PriceBeforeCourtesy = null; }
+            if (estado == ChargeStatuses.Courtesy) { a.PriceBeforeCourtesy = precio; a.Price = 0; }
+            a.ChargeStatus = estado;
+            a.ChargeNote = nota;
+            a.ChargeDecidedByUserId = callerId;
+            a.ChargeDecidedAt = DateTime.UtcNow;
+            _audit.Registrar(businessId, callerId, AuditEntities.ChargeStatus, appointmentId, AuditActions.Update,
+                estado == ChargeStatuses.Courtesy ? precio : precio + extras - pagado, antes,
+                new { a.ChargeStatus, a.ChargeNote, a.Price, a.PriceBeforeCourtesy, SelfAuthorized = tocaCortesia }, nota);
+            Historial(appointmentId, "ChargeStatus", callerId, estado switch
+            {
+                ChargeStatuses.Pending => $"Queda pendiente: {nota}",
+                ChargeStatuses.Courtesy => $"Cortesía (descuento del 100 %, antes {CalculoPago.Pesos(precio)}): {nota}",
+                ChargeStatuses.Unpaid => $"No pagó: {nota}",
+                _ => "Se quitó la decisión sobre el cobro"
+            });
             await AgendaApp.Middleware.PuntoDePrueba.EsperarAsync();
             await _context.SaveChangesAsync();
             await b.ConfirmarAsync();
@@ -296,9 +422,10 @@ namespace AgendaApp.Services.Contabilidad
             // Quien lo registró puede corregirlo el mismo día; después, solo quien gestiona la contabilidad
             if (!puedeGestionar && !(p.RecordedByUserId == callerId && p.PaidOn == FechaColombia.Hoy))
                 return ServiceResult<CobrosTurnoDto>.Unauthorized("Solo quien gestiona la contabilidad anula cobros de otros días o de otras personas.");
-            if (await _bloqueo.PeriodoAsync(businessId, (p.PaidOn, "Ese cobro"), (p.Appointment.DateTimeStart, "Ese turno")) is { } bloqueo)
+            // T7: el recaudo es del día del pago; el servicio puede ser de un periodo cerrado (cobro de periodos anteriores)
+            if (await _bloqueo.PeriodoAsync(businessId, (p.PaidOn, "Ese cobro"), (FechaColombia.Hoy, "Hoy")) is { } bloqueo)
                 return ServiceResult<CobrosTurnoDto>.Conflict(bloqueo);
-            if (await CajaCerradaAsync(businessId, p.CashSessionId, p.PaidOn, p.Method, "Ese cobro") is { } cerrada)
+            if (await CajaCerradaAsync(businessId, p.CashSessionId ?? p.CountedInSessionId, p.PaidOn, p.Method, "Ese cobro") is { } cerrada)
                 return ServiceResult<CobrosTurnoDto>.Conflict(cerrada);
 
             p.VoidedAt = DateTime.UtcNow;
@@ -552,6 +679,9 @@ namespace AgendaApp.Services.Contabilidad
                     PaymentId = p.PaymentId, AppointmentId = p.AppointmentId, Amount = p.Amount, Tip = p.Tip, Method = p.Method,
                     Reference = p.Reference, PaidOn = p.PaidOn, CreatedAt = p.CreatedAt, VoidedAt = p.VoidedAt, VoidReason = p.VoidReason,
                     TipStatus = p.TipStatus, TipAlert = p.TipAlert, TipApprovalNote = p.TipApprovalNote,
+                    IsRegularization = p.RegularizationNote != null, RegularizationNote = p.RegularizationNote,
+                    RegularizationApprovedByName = _context.Users.Where(u => u.UserId == p.RegularizationApprovedByUserId).Select(u => u.Name).FirstOrDefault(),
+                    CountedInSession = _context.CashSessions.Where(x => x.CashSessionId == p.CountedInSessionId).Select(x => "CAJ-" + x.Number.ToString().PadLeft(4, '0')).FirstOrDefault(),
                     TipApprovedByName = _context.Users.Where(u => u.UserId == p.TipApprovedByUserId).Select(u => u.Name).FirstOrDefault(),
                     RecordedByName = _context.Users.Where(u => u.UserId == p.RecordedByUserId).Select(u => u.Name).FirstOrDefault(),
                     ClientName = p.Appointment.Client.Name, ServiceName = p.Appointment.Service.Name, WorkerName = p.Appointment.User.Name

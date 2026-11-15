@@ -59,7 +59,7 @@ namespace AgendaApp.Services.Contabilidad
         };
 
         private record Fila(Guid AppointmentId, Guid UserId, DateTime Fecha, string Cliente, Guid ServiceId, string Servicio,
-            decimal Precio, decimal Propina, decimal Pagado, decimal PropinaEntregada = 0)
+            decimal Precio, decimal Propina, decimal Pagado, decimal PropinaEntregada = 0, string? EstadoCobro = null)
         {
             // Adicionales vigentes del turno (se cargan aparte)
             public List<FilaAdicional> Adicionales { get; init; } = new();
@@ -83,7 +83,8 @@ namespace AgendaApp.Services.Contabilidad
                     a.Price ?? a.Service.Price,
                     a.Payments.Where(p => p.VoidedAt == null).Sum(p => (decimal?)p.Tip) ?? 0,
                     a.Payments.Where(p => p.VoidedAt == null).Sum(p => (decimal?)p.Amount) ?? 0,
-                    a.Payments.Where(p => p.VoidedAt == null && p.TipStatus == TipStatuses.Delivered).Sum(p => (decimal?)p.Tip) ?? 0))
+                    a.Payments.Where(p => p.VoidedAt == null && p.TipStatus == TipStatuses.Delivered).Sum(p => (decimal?)p.Tip) ?? 0,
+                    a.ChargeStatus))
                 .ToListAsync();
 
             var adicionales = await _context.AppointmentExtras.AsNoTracking()
@@ -244,7 +245,7 @@ namespace AgendaApp.Services.Contabilidad
 
             var cobros = await _context.AppointmentPayments.AsNoTracking()
                 .Where(p => p.BusinessId == businessId && p.VoidedAt == null && p.PaidOn >= from && p.PaidOn <= to)
-                .Select(p => new { p.Method, p.Amount, p.Tip })
+                .Select(p => new { p.Method, p.Amount, p.Tip, Servicio = p.Appointment.DateTimeStart, Regularizado = p.RegularizationNote != null })
                 .ToListAsync();
 
             var gastos = await _context.Expenses.AsNoTracking()
@@ -274,8 +275,14 @@ namespace AgendaApp.Services.Contabilidad
                 Profit = utilidad,
                 Margin = recaudo > 0 ? Math.Round(utilidad * 100 / recaudo, 1) : 0,
                 Appointments = filas.Count,
-                UnpaidAppointments = filas.Count(f => f.Pagado <= 0),
-                UnpaidAmount = filas.Sum(f => Math.Max(0, f.Total - f.Pagado))
+                // Por cobrar (REGLAS §3): saldo de los servicios, sin cortesías (precio 0) ni "no pagó" (pérdida, aparte)
+                UnpaidAppointments = filas.Count(f => f.Total - f.Pagado > 0 && f.EstadoCobro != ChargeStatuses.Unpaid),
+                UnpaidAmount = filas.Where(f => f.EstadoCobro != ChargeStatuses.Unpaid).Sum(f => Math.Max(0, f.Total - f.Pagado)),
+                WrittenOff = filas.Where(f => f.EstadoCobro == ChargeStatuses.Unpaid).Sum(f => Math.Max(0, f.Total - f.Pagado)),
+                Courtesies = filas.Count(f => f.EstadoCobro == ChargeStatuses.Courtesy),
+                // T7 (P-44): lo cobrado en el rango de servicios de antes del rango, y las regularizaciones (pagos de otro día registrados tarde)
+                CollectedPriorPeriods = cobros.Where(c => c.Servicio < from).Sum(c => c.Amount),
+                Regularized = cobros.Where(c => c.Regularizado).Sum(c => c.Amount)
             };
 
             var desglose = new DesgloseCierreDto

@@ -35,6 +35,23 @@ namespace AgendaApp.Migrations
                         .HasMaxLength(250)
                         .HasColumnType("varchar(250)");
 
+                    b.Property<DateTime?>("ChargeDecidedAt")
+                        .HasColumnType("datetime(6)");
+
+                    b.Property<Guid?>("ChargeDecidedByUserId")
+                        .HasColumnType("char(36)")
+                        .UseCollation("utf8mb4_0900_ai_ci");
+
+                    MySqlPropertyBuilderExtensions.HasCharSet(b.Property<Guid?>("ChargeDecidedByUserId"), "utf8mb4");
+
+                    b.Property<string>("ChargeNote")
+                        .HasMaxLength(300)
+                        .HasColumnType("varchar(300)");
+
+                    b.Property<string>("ChargeStatus")
+                        .HasMaxLength(12)
+                        .HasColumnType("varchar(12)");
+
                     b.Property<DateTime?>("ClientConfirmedAt")
                         .HasColumnType("datetime(6)");
 
@@ -79,6 +96,9 @@ namespace AgendaApp.Migrations
                         .HasColumnType("varchar(300)");
 
                     b.Property<decimal?>("Price")
+                        .HasColumnType("decimal(10,2)");
+
+                    b.Property<decimal?>("PriceBeforeCourtesy")
                         .HasColumnType("decimal(10,2)");
 
                     b.Property<DateTime?>("Reminder2hSentAt")
@@ -291,6 +311,12 @@ namespace AgendaApp.Migrations
 
                     MySqlPropertyBuilderExtensions.HasCharSet(b.Property<Guid?>("CashSessionId"), "utf8mb4");
 
+                    b.Property<Guid?>("CountedInSessionId")
+                        .HasColumnType("char(36)")
+                        .UseCollation("utf8mb4_0900_ai_ci");
+
+                    MySqlPropertyBuilderExtensions.HasCharSet(b.Property<Guid?>("CountedInSessionId"), "utf8mb4");
+
                     b.Property<DateTime>("CreatedAt")
                         .HasColumnType("datetime(6)");
 
@@ -311,6 +337,16 @@ namespace AgendaApp.Migrations
                     b.Property<string>("Reference")
                         .HasMaxLength(80)
                         .HasColumnType("varchar(80)");
+
+                    b.Property<Guid?>("RegularizationApprovedByUserId")
+                        .HasColumnType("char(36)")
+                        .UseCollation("utf8mb4_0900_ai_ci");
+
+                    MySqlPropertyBuilderExtensions.HasCharSet(b.Property<Guid?>("RegularizationApprovedByUserId"), "utf8mb4");
+
+                    b.Property<string>("RegularizationNote")
+                        .HasMaxLength(300)
+                        .HasColumnType("varchar(300)");
 
                     b.Property<decimal>("Tip")
                         .HasColumnType("decimal(12,2)");
