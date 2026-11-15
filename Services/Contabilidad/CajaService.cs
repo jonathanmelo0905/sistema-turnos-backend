@@ -226,7 +226,7 @@ namespace AgendaApp.Services.Contabilidad
             // 🔒 Lo que cambia una sesión va de a uno (relevo, movimiento y cierre no se cruzan)
             // ToList sin componer: así el FOR UPDATE va tal cual y no dentro de una subconsulta
             var filas = await _context.CashSessions.FromSqlInterpolated(
-                $"SELECT * FROM CashSessions WHERE CashSessionId = {id} AND BusinessId = {businessId} FOR UPDATE").ToListAsync();
+                $"SELECT * FROM CashSessions WHERE CashSessionId = {id} AND BusinessId = {businessId} FOR UPDATE").IgnoreQueryFilters().ToListAsync();
             return filas.FirstOrDefault();
         }
 

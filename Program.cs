@@ -323,6 +323,17 @@ app.UseStaticFiles(new StaticFileOptions
 // Barrera de las pruebas de carreras (solo Development; ver Middleware/PuntoDePrueba.cs)
 if (app.Environment.IsDevelopment()) app.UsePuntoDePrueba();
 app.UseAuthentication();
+// 🔒 Aislamiento multiempresa (Finanzas 2 T4): con sesión del personal, toda consulta de una entidad con BusinessId
+// queda limitada a la empresa del token (AgendaProDbContext.EmpresaActual). El operador de la plataforma, la API
+// pública y lo anónimo siguen sin filtro (trabajan con varias empresas a propósito).
+app.Use(async (ctx, next) =>
+{
+    var u = ctx.User;
+    if (u.Identity?.IsAuthenticated == true && u.FindFirst(System.Security.Claims.ClaimTypes.Role)?.Value != Roles.PlatformAdmin
+        && Guid.TryParse(u.FindFirst("BusinessId")?.Value, out var empresa) && empresa != Guid.Empty)
+        ctx.RequestServices.GetRequiredService<AgendaProDbContext>().EmpresaActual = empresa;
+    await next();
+});
 app.UseRateLimiter();
 app.UseAuthorization(); 
 

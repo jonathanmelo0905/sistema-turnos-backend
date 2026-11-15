@@ -83,7 +83,7 @@ namespace AgendaApp.Services.Contabilidad
             // ToList sin componer: así el FOR UPDATE va tal cual y no dentro de una subconsulta
             var filas = await _context.CashSessions.FromSqlInterpolated(
                 $"SELECT * FROM CashSessions WHERE BusinessId = {businessId} AND Status = {CashSessionStatus.Open} FOR UPDATE")
-                .AsNoTracking().ToListAsync();
+                .IgnoreQueryFilters().AsNoTracking().ToListAsync();
             return filas.FirstOrDefault();
         }
 
@@ -91,7 +91,7 @@ namespace AgendaApp.Services.Contabilidad
         {
             var filas = await _context.CashSessions.FromSqlInterpolated(
                 $"SELECT * FROM CashSessions WHERE CashSessionId = {cashSessionId} AND BusinessId = {businessId} FOR UPDATE")
-                .AsNoTracking().ToListAsync();
+                .IgnoreQueryFilters().AsNoTracking().ToListAsync();
             return filas.FirstOrDefault();
         }
 

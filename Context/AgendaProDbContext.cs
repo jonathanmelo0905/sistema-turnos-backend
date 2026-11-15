@@ -60,6 +60,15 @@ namespace AgendaApp.Context
         public DbSet<AuditChainHead> AuditChainHeads { get; set; }
         public DbSet<IdempotencyKey> IdempotencyKeys { get; set; }
 
+        // ── Aislamiento multiempresa (docs/REGLAS-CONTABLES.md §10.4; Finanzas 2 T4, auditoría AZ-021).
+        // Defensa en profundidad sobre el filtro explícito de cada consulta: con la empresa de la petición fijada (la pone
+        // el middleware de Program.cs a partir del token del personal), TODA consulta de una entidad con BusinessId solo
+        // ve esa empresa, aunque el código olvide filtrarla. Queda en null (sin filtro) para el operador de la plataforma,
+        // la API pública, el login y los comandos y jobs, que trabajan con varias empresas a propósito.
+        // Excepciones: Businesses (la empresa misma; la valida TenantGuard) y las consultas con IgnoreQueryFilters()
+        // (los SELECT … FOR UPDATE en SQL, que ya filtran por su identificador y no deben envolverse en una subconsulta).
+        public Guid? EmpresaActual { get; set; }
+
         // ── Auditoría (docs/FINANZAS.md, F1): las filas nuevas de AuditLog se sellan aquí, encadenadas por empresa.
         // La cabeza de la cadena se bloquea con FOR UPDATE dentro de la misma transacción del cambio, así dos
         // peticiones a la vez nunca bifurcan la cadena y la bitácora se guarda junto con el movimiento (o ninguno).
@@ -80,13 +89,13 @@ namespace AgendaApp.Context
                 // para las empresas existentes). Un INSERT IGNORE previo tomaría un candado compartido y dos peticiones
                 // a la vez se bloquearían entre sí (deadlock).
                 var cabeza = (await AuditChainHeads.FromSqlInterpolated($"SELECT * FROM AuditChainHeads WHERE BusinessId = {b} FOR UPDATE")
-                    .AsNoTracking().ToListAsync(cancellationToken)).SingleOrDefault();
+                    .IgnoreQueryFilters().AsNoTracking().ToListAsync(cancellationToken)).SingleOrDefault();
                 if (cabeza == null)
                 {
                     await Database.ExecuteSqlInterpolatedAsync(
                         $"INSERT IGNORE INTO AuditChainHeads (BusinessId, LastHash, Count) VALUES ({b}, {AuditoriaHash.Genesis(b)}, 0)", cancellationToken);
                     cabeza = (await AuditChainHeads.FromSqlInterpolated($"SELECT * FROM AuditChainHeads WHERE BusinessId = {b} FOR UPDATE")
-                        .AsNoTracking().ToListAsync(cancellationToken)).Single();
+                        .IgnoreQueryFilters().AsNoTracking().ToListAsync(cancellationToken)).Single();
                 }
                 var anterior = cabeza.LastHash;
                 foreach (var fila in grupo)
@@ -390,6 +399,27 @@ namespace AgendaApp.Context
             modelBuilder.Entity<Appointment>()
                 .HasIndex(a => new { a.ClientId, a.DateTimeStart })
                 .HasDatabaseName("IX_Appointments_ClientId_DateTimeStart");
+
+            // 🔒 Filtro global por empresa (ver EmpresaActual): e => EmpresaActual == null || e.BusinessId == EmpresaActual
+            foreach (var tipo in modelBuilder.Model.GetEntityTypes())
+            {
+                var prop = tipo.FindProperty("BusinessId");
+                if (prop == null || tipo.ClrType == typeof(Business) || tipo.IsOwned()) continue;
+                if (prop.ClrType != typeof(Guid) && prop.ClrType != typeof(Guid?)) continue;
+                var e = System.Linq.Expressions.Expression.Parameter(tipo.ClrType, "e");
+                var actual = System.Linq.Expressions.Expression.Property(System.Linq.Expressions.Expression.Constant(this), nameof(EmpresaActual));
+                var suya = System.Linq.Expressions.Expression.Convert(
+                    System.Linq.Expressions.Expression.Call(typeof(EF), nameof(EF.Property), new[] { prop.ClrType }, e,
+                        System.Linq.Expressions.Expression.Constant("BusinessId")), typeof(Guid?));
+                var cuerpo = System.Linq.Expressions.Expression.OrElse(
+                    System.Linq.Expressions.Expression.Equal(actual, System.Linq.Expressions.Expression.Constant(null, typeof(Guid?))),
+                    System.Linq.Expressions.Expression.Equal(suya, actual));
+                modelBuilder.Entity(tipo.ClrType).HasQueryFilter(System.Linq.Expressions.Expression.Lambda(cuerpo, e));
+            }
         }
+
+        // Las relaciones obligatorias hacia entidades filtradas son siempre de la misma empresa: el aviso de EF no aplica
+        protected override void OnConfiguring(DbContextOptionsBuilder optionsBuilder) =>
+            optionsBuilder.ConfigureWarnings(w => w.Ignore(Microsoft.EntityFrameworkCore.Diagnostics.CoreEventId.PossibleIncorrectRequiredNavigationWithQueryFilterInteractionWarning));
     }
 }

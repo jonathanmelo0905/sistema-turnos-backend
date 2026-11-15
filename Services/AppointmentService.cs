@@ -442,7 +442,7 @@ namespace AgendaApp.Services
             await _context.Appointments.FromSqlInterpolated($@"
                 SELECT * FROM Appointments
                 WHERE UserId = {ref0.UserId} AND DateTimeStart < {diaFin} AND DateTimeEnd > {diaIni}
-                FOR UPDATE").AsNoTracking().ToListAsync();
+                FOR UPDATE").IgnoreQueryFilters().AsNoTracking().ToListAsync();
 
             var planR = await PlanCambioServicioAsync(businessId, id, dto.ServiceId);
             if (!planR.Success)
@@ -790,6 +790,7 @@ namespace AgendaApp.Services
                       AND DateTimeStart < {end}
                       AND DateTimeEnd > {start}
                     FOR UPDATE")
+                .IgnoreQueryFilters()
                 .ToListAsync();
 
             var delColaborador = locked.Where(a => a.UserId == userId).OrderBy(a => a.DateTimeStart).FirstOrDefault();
