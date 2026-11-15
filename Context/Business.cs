@@ -171,6 +171,14 @@ namespace AgendaApp.Context
         [System.ComponentModel.DataAnnotations.Schema.Column(TypeName = "decimal(12,2)")] public decimal? CashTargetBase { get; set; }
         // T6: tope de propina entregada en el momento en un pago parcial; por encima, pide aprobación. Null = toda pide aprobación.
         [System.ComponentModel.DataAnnotations.Schema.Column(TypeName = "decimal(12,2)")] public decimal? TipDeliveredCap { get; set; }
+        // T8 (REGLAS-CONTABLES §6.5): modo contingencia de caja. La caja se exige siempre; solo el dueño enciende la
+        // contingencia (con motivo) y vence sola al abrir la siguiente caja o a las 24 h. Mientras está vigente se cobra sin
+        // caja y esos cobros quedan marcados (AppointmentPayments.WithoutCash) para regularizarlos después.
+        public DateTime? CashContingencyFrom { get; set; }          // UTC
+        public DateTime? CashContingencyUntil { get; set; }         // UTC (vence)
+        public DateTime? CashContingencyEndedAt { get; set; }       // UTC (terminó: a mano, al abrir caja o al vencer)
+        public Guid? CashContingencyByUserId { get; set; }
+        [System.ComponentModel.DataAnnotations.MaxLength(300)] public string? CashContingencyReason { get; set; }
 
         // Propietario principal (quien registró la empresa): ningún otro Owner lo desactiva ni le quita el rol.
         public Guid? OwnerUserId { get; set; }

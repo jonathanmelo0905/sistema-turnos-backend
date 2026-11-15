@@ -108,6 +108,10 @@ namespace AgendaApp.Dtos
         public string? RegularizationNote { get; set; }
         public string? RegularizationApprovedByName { get; set; }
         public string? CountedInSession { get; set; }
+        // T8: cobrado sin caja (contingencia) y si ya pasó a una caja
+        public bool WithoutCash { get; set; }
+        public string? AssignedSession { get; set; }
+        public string? AssignNote { get; set; }
         // Datos del turno (para la caja)
         public string? ClientName { get; set; }
         public string? ServiceName { get; set; }
@@ -449,6 +453,8 @@ namespace AgendaApp.Dtos
         [MaxLength(80)] public string? Name { get; set; }
         [MaxLength(500)] public string? Note { get; set; }
         public List<AjusteDto> Adjustments { get; set; } = new();
+        // T8: confirmar el cierre aunque haya cobros sin caja por regularizar en el rango (el cierre lo advierte)
+        public bool ConfirmWithoutCash { get; set; }
     }
 
     public class ConceptoMontoDto
@@ -479,6 +485,9 @@ namespace AgendaApp.Dtos
         public int Courtesies { get; set; }
         public decimal CollectedPriorPeriods { get; set; }
         public decimal Regularized { get; set; }
+        // T8: cobros sin caja (contingencia) que siguen sin pasar a una caja
+        public int WithoutCashCount { get; set; }
+        public decimal WithoutCashAmount { get; set; }
     }
 
     public class DesgloseCierreDto

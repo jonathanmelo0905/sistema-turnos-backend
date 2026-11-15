@@ -18,6 +18,9 @@ namespace AgendaApp.Services.Contabilidad
         // T7: decisión sobre un servicio finalizado sin cobro (pendiente, cortesía, no pagó) y los servicios con saldo
         Task<ServiceResult<CobrosTurnoDto>> DecidirCobroAsync(Guid businessId, Guid appointmentId, Guid callerId, bool puedeGestionar, bool operaCaja, EstadoCobroDto dto);
         Task<List<ServicioSinCobroDto>> ConSaldoAsync(Guid businessId, DateTime? from, DateTime? to, Guid? clientId, bool soloSinDecidir);
+        // T8: cobros sin caja (contingencia) por regularizar y pasarlos a la caja abierta
+        Task<List<CobroDto>> SinCajaAsync(Guid businessId);
+        Task<ServiceResult<CobroDto>> PasarACajaAsync(Guid businessId, Guid paymentId, Guid byUserId, string nota);
 
         Task<List<CategoriaGastoDto>> CategoriasAsync(Guid businessId);
         Task<ServiceResult<CategoriaGastoDto>> GuardarCategoriaAsync(Guid businessId, Guid? id, Guid byUserId, CategoriaGastoGuardarDto dto);
@@ -124,7 +127,8 @@ namespace AgendaApp.Services.Contabilidad
             var antes = new { b.TaxId, b.TipsPaidInClosure, b.RequireOpenCash, b.CashTargetBase, b.TipDeliveredCap };
             b.TaxId = Limpio(dto.TaxId);
             b.TipsPaidInClosure = dto.TipsPaidInClosure;
-            b.RequireOpenCash = dto.RequireOpenCash;
+            // T8: la caja se exige siempre; cobrar sin caja es el modo contingencia (solo el dueño, con vencimiento)
+            b.RequireOpenCash = true;
             b.CashTargetBase = dto.CashTargetBase is decimal tb ? Dinero.Redondear(tb) : null;
             b.TipDeliveredCap = dto.TipDeliveredCap is decimal tc ? Dinero.Redondear(tc) : null;
             var despues = new { b.TaxId, b.TipsPaidInClosure, b.RequireOpenCash, b.CashTargetBase, b.TipDeliveredCap };
@@ -162,6 +166,8 @@ namespace AgendaApp.Services.Contabilidad
                     Reference = p.Reference, PaidOn = p.PaidOn, CreatedAt = p.CreatedAt, VoidedAt = p.VoidedAt, VoidReason = p.VoidReason,
                     TipStatus = p.TipStatus, TipAlert = p.TipAlert, TipApprovalNote = p.TipApprovalNote,
                     IsRegularization = p.RegularizationNote != null, RegularizationNote = p.RegularizationNote,
+                    WithoutCash = p.WithoutCash, AssignNote = p.AssignNote,
+                    AssignedSession = p.WithoutCash ? _context.CashSessions.Where(x => x.CashSessionId == p.CashSessionId).Select(x => "CAJ-" + x.Number.ToString().PadLeft(4, '0')).FirstOrDefault() : null,
                     RegularizationApprovedByName = _context.Users.Where(u => u.UserId == p.RegularizationApprovedByUserId).Select(u => u.Name).FirstOrDefault(),
                     CountedInSession = _context.CashSessions.Where(x => x.CashSessionId == p.CountedInSessionId).Select(x => "CAJ-" + x.Number.ToString().PadLeft(4, '0')).FirstOrDefault(),
                     TipApprovedByName = _context.Users.Where(u => u.UserId == p.TipApprovedByUserId).Select(u => u.Name).FirstOrDefault(),
@@ -319,6 +325,8 @@ namespace AgendaApp.Services.Contabilidad
                     CashSessionId = Sesion(Metodo(i.Method)!),
                     RegularizationNote = regulariza ? notaReg : null, RegularizationApprovedByUserId = regulariza ? callerId : null,
                     CountedInSessionId = regulariza && Metodo(i.Method) == Efectivo ? contada?.CashSessionId : null,
+                    // T8: sin caja abierta (modo contingencia): queda marcado para pasarlo a una caja después
+                    WithoutCash = !regulariza && caja == null,
                     TipStatus = i.Tip <= 0 ? null : Entregada(i) ? TipStatuses.Delivered : TipStatuses.Held
                 };
                 if (pago.TipStatus == TipStatuses.Delivered && alerta)
@@ -409,6 +417,50 @@ namespace AgendaApp.Services.Contabilidad
             await _context.SaveChangesAsync();
             await b.ConfirmarAsync();
             return await CobrosTurnoAsync(businessId, appointmentId, callerId, puedeGestionar);
+        }
+
+        // ──────────────────────────────────────────── Cobros sin caja (T8, REGLAS-CONTABLES §6.5)
+
+        public async Task<List<CobroDto>> SinCajaAsync(Guid businessId) =>
+            await _context.AppointmentPayments.AsNoTracking()
+                .Where(p => p.BusinessId == businessId && p.WithoutCash && p.CashSessionId == null && p.VoidedAt == null)
+                .OrderBy(p => p.CreatedAt)
+                .Select(p => new CobroDto
+                {
+                    PaymentId = p.PaymentId, AppointmentId = p.AppointmentId, Amount = p.Amount, Tip = p.Tip, Method = p.Method,
+                    Reference = p.Reference, PaidOn = p.PaidOn, CreatedAt = p.CreatedAt, TipStatus = p.TipStatus, WithoutCash = true,
+                    RecordedByName = _context.Users.Where(u => u.UserId == p.RecordedByUserId).Select(u => u.Name).FirstOrDefault(),
+                    ClientName = p.Appointment.Client.Name, ServiceName = p.Appointment.Service.Name,
+                    WorkerName = _context.Users.Where(u => u.UserId == p.Appointment.UserId).Select(u => u.Name).FirstOrDefault()
+                }).ToListAsync();
+
+        // Regularizar un cobro sin caja: pasa a la caja abierta, con motivo. Su efectivo (cobro y propina en custodia) entra a
+        // ese arqueo; la fecha del pago (recaudo) no cambia.
+        public async Task<ServiceResult<CobroDto>> PasarACajaAsync(Guid businessId, Guid paymentId, Guid byUserId, string nota)
+        {
+            var motivo = Limpio(nota);
+            if (motivo == null || motivo.Length < 5) return ServiceResult<CobroDto>.BadRequest("Escribe el motivo.");
+            // 🔒 Protocolo de bloqueo: empresa → periodo (hoy) → caja abierta → cobro
+            await using var b = await _bloqueo.EntrarAsync(businessId, (FechaColombia.Hoy, "Hoy"));
+            if (b.Bloqueado) return ServiceResult<CobroDto>.Conflict(b.Error!);
+            var caja = await _bloqueo.CajaAbiertaAsync(businessId);
+            if (caja == null) return ServiceResult<CobroDto>.Conflict("Abre la caja para pasarle los cobros sin caja.");
+            var p = await _context.AppointmentPayments.FirstOrDefaultAsync(x => x.PaymentId == paymentId && x.BusinessId == businessId);
+            if (p == null) return ServiceResult<CobroDto>.NotFound("Cobro no encontrado.");
+            if (!p.WithoutCash || p.CashSessionId != null) return ServiceResult<CobroDto>.Conflict("Ese cobro no está pendiente de caja.");
+            if (p.VoidedAt != null) return ServiceResult<CobroDto>.Conflict("Ese cobro está anulado.");
+            p.CashSessionId = caja.CashSessionId;
+            p.AssignedToSessionAt = DateTime.UtcNow;
+            p.AssignedByUserId = byUserId;
+            p.AssignNote = motivo;
+            _audit.Registrar(businessId, byUserId, AuditEntities.Payment, p.PaymentId, AuditActions.Update, p.Amount + p.Tip,
+                new { CashSessionId = (Guid?)null, p.WithoutCash }, new { p.CashSessionId, Session = caja.Code, p.AssignNote }, motivo);
+            Historial(p.AppointmentId, "PaymentAssigned", byUserId, $"Cobro sin caja ({CalculoPago.Pesos(p.Amount)} en {p.Method}) pasó a la caja {caja.Code}: {motivo}");
+            await AgendaApp.Middleware.PuntoDePrueba.EsperarAsync();
+            await _context.SaveChangesAsync();
+            await b.ConfirmarAsync();
+            return ServiceResult<CobroDto>.Ok((await SinCajaAsync(businessId)).FirstOrDefault(x => x.PaymentId == paymentId)
+                ?? new CobroDto { PaymentId = p.PaymentId, AppointmentId = p.AppointmentId, Amount = p.Amount, Tip = p.Tip, Method = p.Method, PaidOn = p.PaidOn, WithoutCash = true, AssignedSession = caja.Code, AssignNote = motivo });
         }
 
         public async Task<ServiceResult<CobrosTurnoDto>> AnularCobroAsync(Guid businessId, Guid paymentId, Guid callerId, bool puedeGestionar, string motivo)
@@ -680,6 +732,8 @@ namespace AgendaApp.Services.Contabilidad
                     Reference = p.Reference, PaidOn = p.PaidOn, CreatedAt = p.CreatedAt, VoidedAt = p.VoidedAt, VoidReason = p.VoidReason,
                     TipStatus = p.TipStatus, TipAlert = p.TipAlert, TipApprovalNote = p.TipApprovalNote,
                     IsRegularization = p.RegularizationNote != null, RegularizationNote = p.RegularizationNote,
+                    WithoutCash = p.WithoutCash, AssignNote = p.AssignNote,
+                    AssignedSession = p.WithoutCash ? _context.CashSessions.Where(x => x.CashSessionId == p.CashSessionId).Select(x => "CAJ-" + x.Number.ToString().PadLeft(4, '0')).FirstOrDefault() : null,
                     RegularizationApprovedByName = _context.Users.Where(u => u.UserId == p.RegularizationApprovedByUserId).Select(u => u.Name).FirstOrDefault(),
                     CountedInSession = _context.CashSessions.Where(x => x.CashSessionId == p.CountedInSessionId).Select(x => "CAJ-" + x.Number.ToString().PadLeft(4, '0')).FirstOrDefault(),
                     TipApprovedByName = _context.Users.Where(u => u.UserId == p.TipApprovedByUserId).Select(u => u.Name).FirstOrDefault(),

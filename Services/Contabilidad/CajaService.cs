@@ -11,13 +11,17 @@ namespace AgendaApp.Services.Contabilidad
     public interface ICajaService
     {
         Task<CashSession?> AbiertaAsync(Guid businessId);
+        // La caja se exige siempre, salvo con el modo contingencia vigente (T8)
         Task<bool> RequiereCajaAsync(Guid businessId);
+        Task<ServiceResult<EstadoCajaDto>> EncenderContingenciaAsync(Guid businessId, Guid byUserId, bool esDueno, string motivo);
+        Task<ServiceResult<EstadoCajaDto>> TerminarContingenciaAsync(Guid businessId, Guid byUserId, bool esDueno);
         // Cerrada = lo ligado a ella ya no se anula ni se edita
         Task<bool> SesionCerradaAsync(Guid? cashSessionId);
         // Primer día operado con sesiones (desde ahí el cuadre diario anterior queda de solo lectura)
         Task<DateTime?> PrimerDiaConSesionesAsync(Guid businessId);
 
         Task<EstadoCajaDto> EstadoAsync(Guid businessId, bool puedeOperar);
+        Task<EstadoCajaDto> EstadoAsync(Guid businessId, bool puedeOperar, bool esDueno);
         Task<SesionCajaDto?> DetalleAsync(Guid businessId, Guid id);
         Task<List<SesionCajaResumenDto>> ListarAsync(Guid businessId, DateTime from, DateTime to);
         Task<ServiceResult<SesionCajaDto>> AbrirAsync(Guid businessId, Guid byUserId, AbrirCajaDto dto);
@@ -57,8 +61,98 @@ namespace AgendaApp.Services.Contabilidad
         public Task<CashSession?> AbiertaAsync(Guid businessId) =>
             _context.CashSessions.AsNoTracking().FirstOrDefaultAsync(s => s.BusinessId == businessId && s.Status == CashSessionStatus.Open);
 
-        public Task<bool> RequiereCajaAsync(Guid businessId) =>
-            _context.Businesses.Where(b => b.BusinessId == businessId).Select(b => b.RequireOpenCash).FirstAsync();
+        // ──────────────────────────────────────────── Modo contingencia (T8, REGLAS-CONTABLES §6.5)
+        // Vigente = encendido, sin terminar y antes de su vencimiento. La caja se exige siempre; solo así se cobra sin caja.
+
+        public async Task<bool> RequiereCajaAsync(Guid businessId)
+        {
+            await TerminarSiVencioAsync(businessId);
+            var b = await _context.Businesses.AsNoTracking().Where(x => x.BusinessId == businessId)
+                .Select(x => new { x.CashContingencyFrom, x.CashContingencyUntil, x.CashContingencyEndedAt }).FirstAsync();
+            return !(b.CashContingencyFrom != null && b.CashContingencyEndedAt == null && b.CashContingencyUntil > DateTime.UtcNow);
+        }
+
+        // La deja terminada y en la bitácora (quién la encendió, cuándo terminó, por qué y cuántos cobros hubo)
+        private async Task CerrarContingenciaAsync(Business b, Guid? byUserId, string porque)
+        {
+            var desde = b.CashContingencyFrom!.Value;
+            var ahora = DateTime.UtcNow;
+            var cobros = await _context.AppointmentPayments.AsNoTracking()
+                .Where(p => p.BusinessId == b.BusinessId && p.WithoutCash && p.CreatedAt >= desde && p.CreatedAt <= ahora && p.VoidedAt == null)
+                .Select(p => p.Amount + p.Tip).ToListAsync();
+            b.CashContingencyEndedAt = ahora;
+            _audit.Registrar(b.BusinessId, byUserId, AuditEntities.CashContingency, b.BusinessId, AuditActions.Close, cobros.Sum(), null,
+                new { From = desde, Until = b.CashContingencyUntil, EndedAt = ahora, b.CashContingencyByUserId, Payments = cobros.Count, Amount = cobros.Sum(), EndReason = porque },
+                porque);
+        }
+
+        // Vence sola a las 24 h: la primera lectura después del vencimiento la deja terminada (con su rastro)
+        private async Task TerminarSiVencioAsync(Guid businessId)
+        {
+            var b = await _context.Businesses.FirstAsync(x => x.BusinessId == businessId);
+            if (b.CashContingencyFrom == null || b.CashContingencyEndedAt != null || b.CashContingencyUntil > DateTime.UtcNow) return;
+            await CerrarContingenciaAsync(b, null, "Venció a las 24 horas");
+            await _context.SaveChangesAsync();
+        }
+
+        public async Task<ServiceResult<EstadoCajaDto>> EncenderContingenciaAsync(Guid businessId, Guid byUserId, bool esDueno, string motivo)
+        {
+            // P-20: solo el dueño; quien opera la caja o gestiona la contabilidad no puede
+            if (!esDueno) return ServiceResult<EstadoCajaDto>.Unauthorized("El modo contingencia solo lo enciende el dueño.");
+            var nota = Limpio(motivo);
+            if (nota == null || nota.Length < 5) return ServiceResult<EstadoCajaDto>.BadRequest("Escribe el motivo.");
+            await TerminarSiVencioAsync(businessId);
+            // 🔒 Protocolo de bloqueo: empresa → periodo (hoy)
+            await using var bl = await _bloqueo.EntrarAsync(businessId, (FechaColombia.Hoy, "Hoy"));
+            if (bl.Bloqueado) return ServiceResult<EstadoCajaDto>.Conflict(bl.Error!);
+            if (await AbiertaAsync(businessId) is { } abierta)
+                return ServiceResult<EstadoCajaDto>.Conflict($"La caja {abierta.Code} está abierta: los cobros entran en ella. La contingencia es para cuando no se puede abrir la caja.");
+            var b = await _context.Businesses.FirstAsync(x => x.BusinessId == businessId);
+            if (b.CashContingencyFrom != null && b.CashContingencyEndedAt == null && b.CashContingencyUntil > DateTime.UtcNow)
+                return ServiceResult<EstadoCajaDto>.Conflict("El modo contingencia ya está encendido.");
+            var ahora = DateTime.UtcNow;
+            b.CashContingencyFrom = ahora;
+            b.CashContingencyUntil = ahora.AddHours(24);
+            b.CashContingencyEndedAt = null;
+            b.CashContingencyByUserId = byUserId;
+            b.CashContingencyReason = nota;
+            _audit.Registrar(businessId, byUserId, AuditEntities.CashContingency, businessId, AuditActions.Open, null, null,
+                new { From = ahora, Until = b.CashContingencyUntil, Reason = nota }, nota);
+            await AgendaApp.Middleware.PuntoDePrueba.EsperarAsync();
+            await _context.SaveChangesAsync();
+            await bl.ConfirmarAsync();
+            return ServiceResult<EstadoCajaDto>.Ok(await EstadoAsync(businessId, true, true));
+        }
+
+        public async Task<ServiceResult<EstadoCajaDto>> TerminarContingenciaAsync(Guid businessId, Guid byUserId, bool esDueno)
+        {
+            if (!esDueno) return ServiceResult<EstadoCajaDto>.Unauthorized("El modo contingencia solo lo termina el dueño (o vence solo).");
+            await using var bl = await _bloqueo.EntrarAsync(businessId);
+            var b = await _context.Businesses.FirstAsync(x => x.BusinessId == businessId);
+            if (b.CashContingencyFrom == null || b.CashContingencyEndedAt != null || b.CashContingencyUntil <= DateTime.UtcNow)
+                return ServiceResult<EstadoCajaDto>.Conflict("El modo contingencia no está encendido.");
+            await CerrarContingenciaAsync(b, byUserId, "La terminó el dueño");
+            await _context.SaveChangesAsync();
+            await bl.ConfirmarAsync();
+            return ServiceResult<EstadoCajaDto>.Ok(await EstadoAsync(businessId, true, true));
+        }
+
+        private async Task<ContingenciaDto?> ContingenciaAsync(Guid businessId, Dictionary<Guid, string> nombres)
+        {
+            var b = await _context.Businesses.AsNoTracking().FirstAsync(x => x.BusinessId == businessId);
+            if (b.CashContingencyFrom is not DateTime desde) return null;
+            var hasta = b.CashContingencyEndedAt ?? DateTime.UtcNow;
+            var cobros = await _context.AppointmentPayments.AsNoTracking()
+                .Where(p => p.BusinessId == businessId && p.WithoutCash && p.CreatedAt >= desde && p.CreatedAt <= hasta && p.VoidedAt == null)
+                .Select(p => p.Amount + p.Tip).ToListAsync();
+            return new ContingenciaDto
+            {
+                Active = b.CashContingencyEndedAt == null && b.CashContingencyUntil > DateTime.UtcNow,
+                From = desde, Until = b.CashContingencyUntil ?? desde, EndedAt = b.CashContingencyEndedAt,
+                ByName = b.CashContingencyByUserId is Guid u ? nombres.GetValueOrDefault(u) : null, Reason = b.CashContingencyReason,
+                Payments = cobros.Count, Amount = cobros.Sum()
+            };
+        }
 
         public async Task<bool> SesionCerradaAsync(Guid? cashSessionId) =>
             cashSessionId != null && await _context.CashSessions.AnyAsync(s => s.CashSessionId == cashSessionId && s.Status == CashSessionStatus.Closed);
@@ -194,7 +288,9 @@ namespace AgendaApp.Services.Contabilidad
             m.ReceiverName, m.Reference == null ? null : "Ref. " + m.Reference, m.Reason
         }.Where(x => !string.IsNullOrWhiteSpace(x)));
 
-        public async Task<EstadoCajaDto> EstadoAsync(Guid businessId, bool puedeOperar)
+        public Task<EstadoCajaDto> EstadoAsync(Guid businessId, bool puedeOperar) => EstadoAsync(businessId, puedeOperar, false);
+
+        public async Task<EstadoCajaDto> EstadoAsync(Guid businessId, bool puedeOperar, bool esDueno)
         {
             var abierta = await AbiertaAsync(businessId);
             var nombres = await NombresAsync(businessId);
@@ -209,6 +305,10 @@ namespace AgendaApp.Services.Contabilidad
                 SuggestedBase = base_,
                 HasSuggestion = hay,
                 TargetBase = await _context.Businesses.Where(x => x.BusinessId == businessId).Select(x => x.CashTargetBase).FirstAsync(),
+                Contingency = await ContingenciaAsync(businessId, nombres),
+                CanManageContingency = esDueno,
+                WithoutCashCount = await _context.AppointmentPayments.CountAsync(p => p.BusinessId == businessId && p.WithoutCash && p.CashSessionId == null && p.VoidedAt == null),
+                WithoutCashAmount = await _context.AppointmentPayments.Where(p => p.BusinessId == businessId && p.WithoutCash && p.CashSessionId == null && p.VoidedAt == null).SumAsync(p => (decimal?)(p.Amount + p.Tip)) ?? 0,
                 Recent = await ListarAsync(businessId, hoy.AddDays(-30), hoy),
                 Team = await _context.Users.AsNoTracking()
                     .Where(u => u.BusinessId == businessId && u.Active && u.Role != Roles.PlatformAdmin)
@@ -287,6 +387,11 @@ namespace AgendaApp.Services.Contabilidad
                 return ServiceResult<SesionCajaDto>.BadRequest(base_ < sugerida
                     ? $"En la caja quedaron {Pesos(sugerida)} y la base es {Pesos(base_)}: faltan {Pesos(sugerida - base_)}. Escribe por qué."
                     : $"En la caja quedaron {Pesos(sugerida)} y la base es {Pesos(base_)}: sobran {Pesos(base_ - sugerida)}. Escribe por qué (si el dueño puso dinero, abre con lo que quedó y registra un aporte del dueño).");
+
+            // T8: abrir la caja termina el modo contingencia (con su rastro)
+            var negocio = await _context.Businesses.FirstAsync(x => x.BusinessId == businessId);
+            if (negocio.CashContingencyFrom != null && negocio.CashContingencyEndedAt == null)
+                await CerrarContingenciaAsync(negocio, byUserId, negocio.CashContingencyUntil > DateTime.UtcNow ? "Terminó al abrir la caja" : "Venció a las 24 horas");
 
             var numero = (await _context.CashSessions.Where(s => s.BusinessId == businessId).MaxAsync(s => (int?)s.Number) ?? 0) + 1;
             var s = new CashSession

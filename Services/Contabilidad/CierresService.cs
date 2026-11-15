@@ -245,7 +245,8 @@ namespace AgendaApp.Services.Contabilidad
 
             var cobros = await _context.AppointmentPayments.AsNoTracking()
                 .Where(p => p.BusinessId == businessId && p.VoidedAt == null && p.PaidOn >= from && p.PaidOn <= to)
-                .Select(p => new { p.Method, p.Amount, p.Tip, Servicio = p.Appointment.DateTimeStart, Regularizado = p.RegularizationNote != null })
+                .Select(p => new { p.Method, p.Amount, p.Tip, Servicio = p.Appointment.DateTimeStart, Regularizado = p.RegularizationNote != null,
+                    SinCaja = p.WithoutCash && p.CashSessionId == null })
                 .ToListAsync();
 
             var gastos = await _context.Expenses.AsNoTracking()
@@ -282,7 +283,10 @@ namespace AgendaApp.Services.Contabilidad
                 Courtesies = filas.Count(f => f.EstadoCobro == ChargeStatuses.Courtesy),
                 // T7 (P-44): lo cobrado en el rango de servicios de antes del rango, y las regularizaciones (pagos de otro día registrados tarde)
                 CollectedPriorPeriods = cobros.Where(c => c.Servicio < from).Sum(c => c.Amount),
-                Regularized = cobros.Where(c => c.Regularizado).Sum(c => c.Amount)
+                Regularized = cobros.Where(c => c.Regularizado).Sum(c => c.Amount),
+                // T8: cobros sin caja (contingencia) que aún no pasan a una caja
+                WithoutCashCount = cobros.Count(c => c.SinCaja),
+                WithoutCashAmount = cobros.Where(c => c.SinCaja).Sum(c => c.Amount + c.Tip)
             };
 
             var desglose = new DesgloseCierreDto
@@ -536,6 +540,14 @@ namespace AgendaApp.Services.Contabilidad
             if (caja != null)
                 return ServiceResult<CierreDetalleDto>.Conflict(
                     $"La caja CAJ-{caja.Number:0000} (del {caja.BusinessDate:dd/MM/yyyy}) sigue abierta. Ciérrala antes de cerrar el periodo: lo que entre a esa caja quedaría fuera del cierre.");
+
+            // T8 (P-53): el cierre advierte si quedan cobros sin caja por regularizar en el rango; para cerrar igual, se confirma
+            var sinCaja = await _context.AppointmentPayments.AsNoTracking()
+                .Where(p => p.BusinessId == businessId && p.WithoutCash && p.CashSessionId == null && p.VoidedAt == null && p.PaidOn >= from && p.PaidOn <= to)
+                .Select(p => p.Amount + p.Tip).ToListAsync();
+            if (sinCaja.Count > 0 && !pedido.ConfirmWithoutCash)
+                return ServiceResult<CierreDetalleDto>.Conflict(
+                    $"Cobros sin caja: hay {sinCaja.Count} cobro{(sinCaja.Count == 1 ? "" : "s")} del periodo ({CalculoPago.Pesos(sinCaja.Sum())}) hecho{(sinCaja.Count == 1 ? "" : "s")} en modo contingencia que no ha{(sinCaja.Count == 1 ? "" : "n")} pasado a una caja. Regularízalos o confirma el cierre.");
 
             var cierre = await CrearInternoAsync(businessId, byUserId, pedido, null);
             _audit.Registrar(businessId, byUserId, AuditEntities.Closure, cierre.ClosureId, AuditActions.Create, cierre.Payroll, null, Foto(cierre),

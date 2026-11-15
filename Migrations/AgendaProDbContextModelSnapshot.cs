@@ -299,6 +299,19 @@ namespace AgendaApp.Migrations
 
                     MySqlPropertyBuilderExtensions.HasCharSet(b.Property<Guid>("AppointmentId"), "utf8mb4");
 
+                    b.Property<string>("AssignNote")
+                        .HasMaxLength(300)
+                        .HasColumnType("varchar(300)");
+
+                    b.Property<Guid?>("AssignedByUserId")
+                        .HasColumnType("char(36)")
+                        .UseCollation("utf8mb4_0900_ai_ci");
+
+                    MySqlPropertyBuilderExtensions.HasCharSet(b.Property<Guid?>("AssignedByUserId"), "utf8mb4");
+
+                    b.Property<DateTime?>("AssignedToSessionAt")
+                        .HasColumnType("datetime(6)");
+
                     b.Property<Guid>("BusinessId")
                         .HasColumnType("char(36)")
                         .UseCollation("utf8mb4_0900_ai_ci");
@@ -380,6 +393,9 @@ namespace AgendaApp.Migrations
                         .UseCollation("utf8mb4_0900_ai_ci");
 
                     MySqlPropertyBuilderExtensions.HasCharSet(b.Property<Guid?>("VoidedByUserId"), "utf8mb4");
+
+                    b.Property<bool>("WithoutCash")
+                        .HasColumnType("tinyint(1)");
 
                     b.HasKey("PaymentId");
 
@@ -538,6 +554,25 @@ namespace AgendaApp.Migrations
                         .ValueGeneratedOnAdd()
                         .HasColumnType("int")
                         .HasDefaultValue(2);
+
+                    b.Property<Guid?>("CashContingencyByUserId")
+                        .HasColumnType("char(36)")
+                        .UseCollation("utf8mb4_0900_ai_ci");
+
+                    MySqlPropertyBuilderExtensions.HasCharSet(b.Property<Guid?>("CashContingencyByUserId"), "utf8mb4");
+
+                    b.Property<DateTime?>("CashContingencyEndedAt")
+                        .HasColumnType("datetime(6)");
+
+                    b.Property<DateTime?>("CashContingencyFrom")
+                        .HasColumnType("datetime(6)");
+
+                    b.Property<string>("CashContingencyReason")
+                        .HasMaxLength(300)
+                        .HasColumnType("varchar(300)");
+
+                    b.Property<DateTime?>("CashContingencyUntil")
+                        .HasColumnType("datetime(6)");
 
                     b.Property<decimal?>("CashTargetBase")
                         .HasColumnType("decimal(12,2)");

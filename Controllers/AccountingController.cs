@@ -126,6 +126,28 @@ namespace AgendaApp.Controllers
             return Ok(await _conta.ConSaldoAsync(B, from, to, clientId, false));
         }
 
+        // T8: cobros sin caja por regularizar y pasar uno a la caja abierta (quien gestiona la contabilidad)
+        [HttpGet("without-cash")]
+        public async Task<ActionResult> WithoutCash()
+        {
+            if (!await PuedeVer()) return SinVer();
+            return Ok(await _conta.SinCajaAsync(B));
+        }
+
+        [HttpPost("payments/{id:guid}/assign-session")]
+        public async Task<ActionResult> AssignSession(Guid id, [FromBody] EstadoCobroDto dto)
+        {
+            if (!await PuedeGestionar()) return SinGestionar();
+            var r = await _conta.PasarACajaAsync(B, id, U, dto.Note ?? "");
+            return r.ErrorType switch
+            {
+                ServiceErrorType.None => Ok(r.Data),
+                ServiceErrorType.NotFound => NotFound(r.Error),
+                ServiceErrorType.Conflict => Conflict(r.Error),
+                _ => BadRequest(r.Error)
+            };
+        }
+
         [HttpPost("payments/{id:guid}/void")]
         public async Task<ActionResult> VoidPayment(Guid id, [FromBody] AnularDto dto) =>
             Responder(await _conta.AnularCobroAsync(B, id, U, await PuedeGestionar(), dto.Reason));

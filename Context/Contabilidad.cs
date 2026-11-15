@@ -49,6 +49,13 @@ namespace AgendaApp.Context
         public Guid? RegularizationApprovedByUserId { get; set; }
         public Guid? CountedInSessionId { get; set; }
 
+        // T8: cobrado sin caja abierta (modo contingencia). Se regulariza pasándolo a una caja abierta, con motivo: su
+        // efectivo entra a ese arqueo. Mientras CashSessionId siga vacío, cuenta como "sin caja por regularizar".
+        public bool WithoutCash { get; set; }
+        public DateTime? AssignedToSessionAt { get; set; }
+        public Guid? AssignedByUserId { get; set; }
+        [MaxLength(300)] public string? AssignNote { get; set; }
+
         [ForeignKey("AppointmentId")] public Appointment Appointment { get; set; } = null!;
     }
 

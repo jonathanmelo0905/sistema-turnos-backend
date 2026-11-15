@@ -168,6 +168,11 @@ namespace AgendaApp.Dtos
         public bool HasSuggestion { get; set; }
         // Base objetivo del negocio (null = lo que quedó)
         public decimal? TargetBase { get; set; }
+        // T8: modo contingencia (vigente o el último), si quien mira puede encenderlo (solo el dueño) y los cobros sin caja por regularizar
+        public ContingenciaDto? Contingency { get; set; }
+        public bool CanManageContingency { get; set; }
+        public int WithoutCashCount { get; set; }
+        public decimal WithoutCashAmount { get; set; }
         public List<SesionCajaResumenDto> Recent { get; set; } = new();
         // Equipo activo, para elegir responsable o a quién se entrega en un relevo
         public List<PersonaCajaDto> Team { get; set; } = new();
@@ -216,5 +221,23 @@ namespace AgendaApp.Dtos
         public decimal ToBankDirect { get; set; }            // en el rango: consignado directo desde una caja
         public bool CanOperate { get; set; }
         public List<MovimientoCajaFuerteDto> Items { get; set; } = new();
+    }
+
+    // T8: modo contingencia de caja
+    public class ContingenciaDto
+    {
+        public bool Active { get; set; }
+        public DateTime From { get; set; }
+        public DateTime Until { get; set; }
+        public DateTime? EndedAt { get; set; }
+        public string? ByName { get; set; }
+        public string? Reason { get; set; }
+        public int Payments { get; set; }          // cobros sin caja hechos mientras estuvo encendido
+        public decimal Amount { get; set; }
+    }
+
+    public class EncenderContingenciaDto
+    {
+        [Required(ErrorMessage = "Escribe el motivo."), MinLength(5, ErrorMessage = "Escribe el motivo."), MaxLength(300)] public string Reason { get; set; } = "";
     }
 }

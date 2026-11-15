@@ -50,7 +50,7 @@ namespace AgendaApp.Controllers
         public async Task<ActionResult> Current()
         {
             if (!await PuedeVer()) return SinVer();
-            return Ok(await _caja.EstadoAsync(B, await PuedeOperar()));
+            return Ok(await _caja.EstadoAsync(B, await PuedeOperar(), _tenant.IsOwner));
         }
 
         [HttpGet]
@@ -98,6 +98,15 @@ namespace AgendaApp.Controllers
             if (!await PuedeOperar()) return SinOperar();
             return Responder(await _caja.AnularMovimientoAsync(B, id, movementId, U, dto.Reason));
         }
+
+        // T8: modo contingencia (solo el dueño; vence al abrir la caja o a las 24 h)
+        [HttpPost("contingency")]
+        public async Task<ActionResult> StartContingency([FromBody] EncenderContingenciaDto dto) =>
+            Responder(await _caja.EncenderContingenciaAsync(B, U, _tenant.IsOwner, dto.Reason));
+
+        [HttpPost("contingency/end")]
+        public async Task<ActionResult> EndContingency() =>
+            Responder(await _caja.TerminarContingenciaAsync(B, U, _tenant.IsOwner));
 
         // T7: servicios finalizados del día de la caja sin cobro y sin decisión (no dejan cerrarla)
         [HttpGet("{id:guid}/unpaid")]
