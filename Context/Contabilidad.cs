@@ -227,8 +227,64 @@ namespace AgendaApp.Context
         public Guid? VoidedByUserId { get; set; }
         // Sesión de caja de la que salió (solo efectivo del día, F3)
         public Guid? CashSessionId { get; set; }
-        // Cierre en el que se descontó (se limpia si ese cierre se anula)
+        // Cierre en el que terminó de descontarse (se limpia si ese cierre se anula). T12: lo descontado en cada cierre está en
+        // WorkerAdvanceApplications (puede descontarse en varias liquidaciones)
         public Guid? ClosureId { get; set; }
+        // T12: autorización del trabajador para descontarlo del pago (los anteriores a T12 se toman como autorizados)
+        public bool WorkerConsent { get; set; } = true;
+        [MaxLength(300)] public string? ConsentNote { get; set; }
+    }
+
+    // T12 (REGLAS-CONTABLES §8.3, decisión 12): cuánto de cada anticipo se descontó en cada cierre. Pendiente = monto − lo
+    // aplicado en cierres vigentes. Si un cierre se anula o se reemplaza, sus aplicaciones dejan de contar (no se borran).
+    public class WorkerAdvanceApplication
+    {
+        [Key] public Guid ApplicationId { get; set; }
+        [Required] public Guid BusinessId { get; set; }
+        [Required] public Guid AdvanceId { get; set; }
+        [Required] public Guid ClosureId { get; set; }
+        [Required] public Guid UserId { get; set; }
+        [Column(TypeName = "decimal(12,2)")] public decimal Amount { get; set; }
+        public DateTime CreatedAt { get; set; } = DateTime.UtcNow;
+    }
+
+    // T12 (decisión 11): tipos de descuento al trabajador. Multa y corrección de comisión reducen la remuneración (el costo);
+    // compra de producto y daño son cobros al trabajador (recuperaciones, línea aparte). "Otro": el usuario elige el grupo.
+    public static class DeductionKinds
+    {
+        public const string Fine = "Fine";                                   // multa o sanción
+        public const string Purchase = "Purchase";                           // compra de producto
+        public const string Damage = "Damage";                               // daño
+        public const string Other = "Other";
+        public const string CommissionCorrection = "CommissionCorrection";   // corrección de comisión (T11, la crea el sistema)
+        public static readonly string[] DelUsuario = { Fine, Purchase, Damage, Other };
+        public const string Remuneration = "Remuneration";
+        public const string Recovery = "Recovery";
+
+        public static string GrupoDe(string? kind, string? group) => kind switch
+        {
+            Purchase or Damage => Recovery,
+            Other => group == Recovery ? Recovery : Remuneration,
+            _ => Remuneration
+        };
+
+        public static string Nombre(string? kind) => kind switch
+        {
+            Fine => "Multa", Purchase => "Compra de producto", Damage => "Daño", CommissionCorrection => "Corrección de comisión", _ => "Descuento"
+        };
+
+        // Lo que falta para registrar un descuento: tipo válido, grupo (si es "otro"), autorización del trabajador (P-49) y,
+        // para una multa, que la ponga el dueño. Null = válido. Los bonos no se validan aquí.
+        public static string? Validar(string tipo, string? kind, string? group, bool consentimiento, string? nota, bool esDueno)
+        {
+            if (tipo != "Descuento") return null;
+            if (kind == null || !DelUsuario.Contains(kind)) return "Elige el tipo de descuento: multa, compra de producto, daño u otro.";
+            if (kind == Other && group is not (Remuneration or Recovery)) return "Para \"otro\", elige si reduce la remuneración o es un cobro al trabajador.";
+            if (kind == Fine && !esDueno) return "Una multa la pone el dueño (consulte a su asesor laboral).";
+            if (!consentimiento || string.IsNullOrWhiteSpace(nota) || nota.Trim().Length < 3)
+                return "Falta la autorización del trabajador para descontarlo de su pago (cómo y cuándo la dio).";
+            return null;
+        }
     }
 
     // Cierre de un periodo (copia fija). Número consecutivo por empresa: CIE-0001.
@@ -292,6 +348,11 @@ namespace AgendaApp.Context
         public DateTime? VoidedAt { get; set; }
         [MaxLength(300)] public string? VoidReason { get; set; }
         public Guid? VoidedByUserId { get; set; }
+        // T12: tipo del descuento (DeductionKinds), su grupo y la autorización del trabajador
+        [MaxLength(25)] public string? Kind { get; set; }
+        [MaxLength(15)] public string? Group { get; set; }
+        public bool WorkerConsent { get; set; }
+        [MaxLength(300)] public string? ConsentNote { get; set; }
     }
 
     // Liquidación de una persona dentro de un cierre (comprobante CIE-0001-01)

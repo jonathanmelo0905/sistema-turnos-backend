@@ -272,8 +272,11 @@ namespace AgendaApp.Services.Contabilidad
                 Payouts = await PagosAsync(businessId, p => p.UserId == userId, 50),
                 Advances = anticipos,
                 PendingTotal = liquidaciones.Sum(l => l.Pending),
-                PendingAdvances = await _context.WorkerAdvances.Where(a => a.BusinessId == businessId && a.UserId == userId && a.VoidedAt == null && a.ClosureId == null)
-                    .SumAsync(a => (decimal?)a.Amount) ?? 0
+                // T12: pendiente = monto − lo descontado en cierres vigentes
+                PendingAdvances = await _context.WorkerAdvances.Where(a => a.BusinessId == businessId && a.UserId == userId && a.VoidedAt == null)
+                    .SumAsync(a => (decimal?)(a.Amount - (_context.WorkerAdvanceApplications.Where(x => x.AdvanceId == a.AdvanceId
+                        && _context.PayClosures.Any(c => c.ClosureId == x.ClosureId && c.VoidedAt == null && c.ReplacedByClosureId == null))
+                        .Sum(x => (decimal?)x.Amount) ?? 0))) ?? 0
             });
         }
 

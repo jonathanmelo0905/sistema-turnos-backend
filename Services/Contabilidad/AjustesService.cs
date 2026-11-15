@@ -160,7 +160,9 @@ namespace AgendaApp.Services.Contabilidad
                         Reason = $"Ajuste {aj.Code} de un cobro liquidado en CIE-{g.Key.Number:0000}: {motivo}".Length <= 300
                             ? $"Ajuste {aj.Code} de un cobro liquidado en CIE-{g.Key.Number:0000}: {motivo}"
                             : $"Ajuste {aj.Code} de un cobro liquidado en CIE-{g.Key.Number:0000}",
-                        CreatedByUserId = byUserId, CreatedAt = DateTime.UtcNow
+                        CreatedByUserId = byUserId, CreatedAt = DateTime.UtcNow,
+                        Kind = delta < 0 ? DeductionKinds.CommissionCorrection : null, Group = delta < 0 ? DeductionKinds.Remuneration : null,
+                        WorkerConsent = true, ConsentNote = "Corrección automática de la comisión (no es una multa)"
                     };
                     _context.PayClosureAdjustments.Add(post);
                     _audit.Registrar(businessId, byUserId, AuditEntities.ClosureAdjustment, post.AdjustmentId, AuditActions.Create, post.Amount, null,

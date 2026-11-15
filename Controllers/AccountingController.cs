@@ -328,10 +328,15 @@ namespace AgendaApp.Controllers
             return Responder(await _cierres.VistaPreviaAsync(B, dto));
         }
 
+        // T12: un descuento lleva su tipo, la autorización del trabajador y, si es multa, la pone el dueño
+        private string? DescuentosInvalidos(IEnumerable<AjusteDto> ajustes) =>
+            ajustes.Select(a => DeductionKinds.Validar(a.Type, a.Kind, a.Group, a.WorkerConsent, a.ConsentNote, _tenant.IsOwner)).FirstOrDefault(e => e != null);
+
         [HttpPost("closures"), Idempotente]
         public async Task<ActionResult> CreateClosure([FromBody] CierrePedidoDto dto)
         {
             if (!await PuedeGestionar()) return SinGestionar();
+            if (DescuentosInvalidos(dto.Adjustments) is { } malo) return BadRequest(malo);
             return Responder(await _cierres.CrearAsync(B, U, dto));
         }
 
@@ -385,6 +390,7 @@ namespace AgendaApp.Controllers
         public async Task<ActionResult> CreateAdjustment(Guid id, [FromBody] AjustePosteriorCrearDto dto)
         {
             if (!await PuedeGestionar()) return SinGestionar();
+            if (DeductionKinds.Validar(dto.Type, dto.Kind, dto.Group, dto.WorkerConsent, dto.ConsentNote, _tenant.IsOwner) is { } malo) return BadRequest(malo);
             return Responder(await _cierres.CrearAjusteAsync(B, id, U, dto));
         }
 
@@ -406,6 +412,7 @@ namespace AgendaApp.Controllers
         public async Task<ActionResult> Replace(Guid id, [FromBody] ReemplazarCierreDto dto)
         {
             if (!_tenant.IsOwner) return Prohibido("Solo el dueño rectifica un cierre.");
+            if (DescuentosInvalidos(dto.Adjustments) is { } malo) return BadRequest(malo);
             return Responder(await _cierres.ReemplazarAsync(B, id, U, dto));
         }
 

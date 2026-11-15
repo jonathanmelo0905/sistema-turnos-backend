@@ -120,7 +120,7 @@ namespace AgendaApp.Services.Contabilidad
         public async Task<AjustesContablesDto> AjustesAsync(Guid businessId)
         {
             var a = await _context.Businesses.AsNoTracking().Where(b => b.BusinessId == businessId)
-                .Select(b => new AjustesContablesDto { TaxId = b.TaxId, TipsPaidInClosure = b.TipsPaidInClosure, RequireOpenCash = b.RequireOpenCash, CashTargetBase = b.CashTargetBase, TipDeliveredCap = b.TipDeliveredCap }).FirstAsync();
+                .Select(b => new AjustesContablesDto { TaxId = b.TaxId, TipsPaidInClosure = b.TipsPaidInClosure, RequireOpenCash = b.RequireOpenCash, CashTargetBase = b.CashTargetBase, TipDeliveredCap = b.TipDeliveredCap, DeductionCap = b.DeductionCap }).FirstAsync();
             // T11: la base de la comisión que rige hoy (sin filas: "cobrado" desde siempre)
             var hoy = FechaColombia.Hoy;
             var vigente = await _context.BusinessCommissionBases.AsNoTracking().Where(x => x.BusinessId == businessId && x.ValidFrom <= hoy)
@@ -151,14 +151,15 @@ namespace AgendaApp.Services.Contabilidad
         public async Task GuardarAjustesAsync(Guid businessId, Guid byUserId, AjustesContablesDto dto)
         {
             var b = await _context.Businesses.FirstAsync(x => x.BusinessId == businessId);
-            var antes = new { b.TaxId, b.TipsPaidInClosure, b.RequireOpenCash, b.CashTargetBase, b.TipDeliveredCap };
+            var antes = new { b.TaxId, b.TipsPaidInClosure, b.RequireOpenCash, b.CashTargetBase, b.TipDeliveredCap, b.DeductionCap };
             b.TaxId = Limpio(dto.TaxId);
             b.TipsPaidInClosure = dto.TipsPaidInClosure;
             // T8: la caja se exige siempre; cobrar sin caja es el modo contingencia (solo el dueño, con vencimiento)
             b.RequireOpenCash = true;
             b.CashTargetBase = dto.CashTargetBase is decimal tb ? Dinero.Redondear(tb) : null;
             b.TipDeliveredCap = dto.TipDeliveredCap is decimal tc ? Dinero.Redondear(tc) : null;
-            var despues = new { b.TaxId, b.TipsPaidInClosure, b.RequireOpenCash, b.CashTargetBase, b.TipDeliveredCap };
+            b.DeductionCap = dto.DeductionCap is decimal dc ? Dinero.Redondear(dc) : null;
+            var despues = new { b.TaxId, b.TipsPaidInClosure, b.RequireOpenCash, b.CashTargetBase, b.TipDeliveredCap, b.DeductionCap };
             if (dto.CommissionBase != null && CommissionBases.Todas.Contains(dto.CommissionBase))
                 await CambiarBaseComisionAsync(businessId, byUserId, dto.CommissionBase);
             if (JsonSerializer.Serialize(antes) != JsonSerializer.Serialize(despues))
@@ -873,10 +874,14 @@ namespace AgendaApp.Services.Contabilidad
                 .Select(u => new { u.UserId, u.Name, u.Username, u.PhotoUrl, u.Role, u.IsWorker, u.Active })
                 .ToListAsync();
             var liquidacion = (await _cierres.LiquidarAsync(businessId, inicioMes, finMes)).ToDictionary(l => l.UserId);
-            var anticipos = await _context.WorkerAdvances.AsNoTracking()
-                .Where(a => a.BusinessId == businessId && a.VoidedAt == null && a.ClosureId == null)
-                .GroupBy(a => a.UserId).Select(g => new { g.Key, Total = g.Sum(x => x.Amount) })
-                .ToDictionaryAsync(x => x.Key, x => x.Total);
+            // T12: pendiente = monto − lo descontado en cierres vigentes
+            var anticipos = (await _context.WorkerAdvances.AsNoTracking()
+                .Where(a => a.BusinessId == businessId && a.VoidedAt == null)
+                .Select(a => new { a.UserId, Pendiente = a.Amount - (_context.WorkerAdvanceApplications.Where(x => x.AdvanceId == a.AdvanceId
+                        && _context.PayClosures.Any(c => c.ClosureId == x.ClosureId && c.VoidedAt == null && c.ReplacedByClosureId == null))
+                    .Sum(x => (decimal?)x.Amount) ?? 0) })
+                .ToListAsync())
+                .Where(a => a.Pendiente > 0).GroupBy(a => a.UserId).ToDictionary(g => g.Key, g => g.Sum(x => x.Pendiente));
 
             return usuarios
                 // Un inactivo sigue saliendo si tiene esquema, producción este mes o anticipos pendientes:
@@ -1139,10 +1144,17 @@ namespace AgendaApp.Services.Contabilidad
                     AdvanceId = a.AdvanceId, UserId = a.UserId, Date = a.Date, Amount = a.Amount, Method = a.Method, Note = a.Note,
                     VoidedAt = a.VoidedAt, VoidReason = a.VoidReason,
                     WorkerName = _context.Users.Where(u => u.UserId == a.UserId).Select(u => u.Name).FirstOrDefault(),
-                    DeductedNumber = _context.PayClosures.Where(c => c.ClosureId == a.ClosureId).Select(c => (int?)c.Number).FirstOrDefault()
+                    DeductedNumber = _context.PayClosures.Where(c => c.ClosureId == a.ClosureId).Select(c => (int?)c.Number).FirstOrDefault(),
+                    Applied = _context.WorkerAdvanceApplications.Where(x => x.AdvanceId == a.AdvanceId
+                            && _context.PayClosures.Any(c => c.ClosureId == x.ClosureId && c.VoidedAt == null && c.ReplacedByClosureId == null))
+                        .Sum(x => (decimal?)x.Amount) ?? 0
                 })
                 .ToListAsync();
-            foreach (var a in lista) a.DeductedIn = Codigo(a.DeductedNumber);
+            foreach (var a in lista)
+            {
+                a.DeductedIn = Codigo(a.DeductedNumber);
+                a.Pending = a.VoidedAt == null ? Math.Max(0, a.Amount - a.Applied) : 0;
+            }
             return lista;
         }
 
@@ -1152,6 +1164,9 @@ namespace AgendaApp.Services.Contabilidad
                 return ServiceResult<AnticipoDto>.NotFound("Persona no encontrada.");
             var fecha = dto.Date.Date;
             if (fecha > FechaColombia.Hoy) return ServiceResult<AnticipoDto>.BadRequest("La fecha del anticipo no puede ser futura.");
+            // T12 (decisión 12): se descuenta del pago con la autorización del trabajador
+            if (!dto.WorkerConsent || Limpio(dto.ConsentNote) is not { Length: >= 3 })
+                return ServiceResult<AnticipoDto>.BadRequest("Falta la autorización del trabajador para descontarlo de su pago (cómo y cuándo la dio).");
             var metodo = Metodo(dto.Method);
             if (metodo == null) return ServiceResult<AnticipoDto>.BadRequest("Medio de pago no válido.");
             // 🔒 Protocolo de bloqueo: empresa → periodo → caja
@@ -1166,7 +1181,7 @@ namespace AgendaApp.Services.Contabilidad
             {
                 AdvanceId = Guid.NewGuid(), BusinessId = businessId, UserId = userId, Date = fecha, Amount = Dinero.Redondear(dto.Amount),
                 Method = metodo, Note = Limpio(dto.Note), RecordedByUserId = byUserId, CreatedAt = DateTime.UtcNow,
-                CashSessionId = sesionAnticipo
+                CashSessionId = sesionAnticipo, WorkerConsent = true, ConsentNote = Limpio(dto.ConsentNote)
             };
             _context.WorkerAdvances.Add(a);
             _audit.Registrar(businessId, byUserId, AuditEntities.Advance, a.AdvanceId, AuditActions.Create, a.Amount, null, Foto(a));
@@ -1183,7 +1198,9 @@ namespace AgendaApp.Services.Contabilidad
             var a = await _context.WorkerAdvances.FirstOrDefaultAsync(x => x.AdvanceId == id && x.BusinessId == businessId);
             if (a == null) return ServiceResult<AnticipoDto>.NotFound("Anticipo no encontrado.");
             if (a.VoidedAt != null) return ServiceResult<AnticipoDto>.Conflict("Ese anticipo ya estaba anulado.");
-            if (a.ClosureId != null) return ServiceResult<AnticipoDto>.Conflict("Ese anticipo ya se descontó en un cierre.");
+            if (a.ClosureId != null || await _context.WorkerAdvanceApplications.AnyAsync(x => x.AdvanceId == a.AdvanceId
+                    && _context.PayClosures.Any(c => c.ClosureId == x.ClosureId && c.VoidedAt == null && c.ReplacedByClosureId == null)))
+                return ServiceResult<AnticipoDto>.Conflict("Ese anticipo ya se descontó (todo o en parte) en un cierre.");
             if (await _bloqueo.PeriodoAsync(businessId, (a.Date, "Ese anticipo")) is { } bloqueo)
                 return ServiceResult<AnticipoDto>.Conflict(bloqueo);
             if (await CajaCerradaAsync(businessId, a.CashSessionId, a.Date, a.Method, "Ese anticipo") is { } cerrada)

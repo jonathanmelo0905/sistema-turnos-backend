@@ -228,10 +228,20 @@ namespace AgendaApp.Services.Contabilidad
                 .ToDictionaryAsync(p => p.UserId);
             var vigencias = vigenciasForzadas == null ? await VigenciasAsync(businessId, soloUsuario) : null;
 
-            var anticipos = await _context.WorkerAdvances.AsNoTracking()
-                .Where(a => a.BusinessId == businessId && a.VoidedAt == null && (a.ClosureId == null || a.ClosureId == incluirDeCierre)
-                            && a.Date >= from && a.Date <= to && (soloUsuario == null || a.UserId == soloUsuario))
-                .ToListAsync();
+            // T12: anticipos con saldo pendiente hasta el fin del periodo (también los de antes, cuyo saldo pasó). Pendiente =
+            // monto − lo aplicado en cierres vigentes (sin contar el cierre que se recalcula).
+            var anticipos = (await _context.WorkerAdvances.AsNoTracking()
+                .Where(a => a.BusinessId == businessId && a.VoidedAt == null && a.Date <= to && (soloUsuario == null || a.UserId == soloUsuario))
+                .Select(a => new
+                {
+                    a.AdvanceId, a.UserId, a.Date, a.Amount, a.Note,
+                    Aplicado = _context.WorkerAdvanceApplications.Where(x => x.AdvanceId == a.AdvanceId && x.ClosureId != incluirDeCierre
+                            && _context.PayClosures.Any(c => c.ClosureId == x.ClosureId && c.VoidedAt == null && c.ReplacedByClosureId == null))
+                        .Sum(x => (decimal?)x.Amount) ?? 0
+                })
+                .ToListAsync())
+                .Where(a => a.Amount - a.Aplicado > 0).ToList();
+            var tope = await _context.Businesses.Where(b => b.BusinessId == businessId).Select(b => b.DeductionCap).FirstAsync();
 
             // T11: base de cada servicio por su fecha. Los de base "atendido" salen de la producción del periodo; los de base
             // "cobrado", de los pagos del periodo.
@@ -268,12 +278,14 @@ namespace AgendaApp.Services.Contabilidad
                             (x.Cantidad > 1 ? $"+ {x.Cantidad} × " : "+ ") + x.Nombre, x.Total, 0, x.Modo, x.Pct, Base: CommissionBases.Attended))))
                     .Concat(cobradas.Where(c => c.UserId == u.UserId).Select(c => c.Linea))
                     .ToList();
-                var susAjustes = (ajustes ?? Array.Empty<AjusteDto>()).Where(a => a.UserId == u.UserId)
-                    .Select(a => new CalculoPago.Ajuste(a.Type, a.Amount, a.Reason.Trim())).ToList();
+                // T12: cada descuento entra con su grupo (remuneración o cobro al trabajador)
+                var susAjustesDto = (ajustes ?? Array.Empty<AjusteDto>()).Where(a => a.UserId == u.UserId).ToList();
+                var susAjustes = susAjustesDto.Select(a => new CalculoPago.Ajuste(a.Type, a.Amount, a.Reason.Trim(),
+                    DeductionKinds.GrupoDe(a.Kind, a.Group) == DeductionKinds.Recovery ? "Recuperacion" : "Remuneracion")).ToList();
                 var susAnticipos = anticipos.Where(a => a.UserId == u.UserId)
-                    .Select(a => new CalculoPago.Anticipo(a.AdvanceId, a.Date, a.Amount, a.Note)).ToList();
+                    .Select(a => new CalculoPago.Anticipo(a.AdvanceId, a.Date, a.Amount - a.Aplicado, a.Note)).ToList();
 
-                var r = CalculoPago.CalcularVigencias(vig, from, to, ingreso, retiro, lineas, propinasEnCierre, susAjustes, susAnticipos);
+                var r = CalculoPago.CalcularVigencias(vig, from, to, ingreso, retiro, lineas, propinasEnCierre, susAjustes, susAnticipos, tope);
                 lista.Add(new LiquidacionDto
                 {
                     UserId = u.UserId,
@@ -300,11 +312,16 @@ namespace AgendaApp.Services.Contabilidad
                     TipsIncluded = r.PropinasIncluidas,
                     Bonuses = r.Bonos,
                     Deductions = r.Descuentos,
+                    Recoveries = r.Recuperaciones,
                     Advances = r.Anticipos,
+                    AdvancesCarried = r.AnticiposQuePasan,
                     Cost = r.Costo,
                     Total = r.Total,
-                    Adjustments = r.Ajustes.Select(a => new AjusteDto { UserId = u.UserId, Type = a.Tipo, Amount = a.Monto, Reason = a.Motivo }).ToList(),
-                    AdvancesList = r.ListaAnticipos.Select(a => new AnticipoDto { AdvanceId = a.Id, UserId = u.UserId, Date = a.Fecha, Amount = a.Monto, Note = a.Nota }).ToList(),
+                    Adjustments = susAjustesDto.Select(a => new AjusteDto { UserId = u.UserId, Type = a.Type, Amount = a.Amount, Reason = a.Reason.Trim(),
+                        Kind = a.Type == "Descuento" ? a.Kind ?? DeductionKinds.Other : null, Group = a.Type == "Descuento" ? DeductionKinds.GrupoDe(a.Kind, a.Group) : null,
+                        WorkerConsent = a.WorkerConsent, ConsentNote = a.ConsentNote }).ToList(),
+                    AdvancesList = r.ListaAnticipos.Select(a => new AnticipoDto { AdvanceId = a.Id, UserId = u.UserId, Date = a.Fecha, Amount = a.Monto,
+                        Pending = a.Monto, AppliedHere = a.Aplicado, Note = a.Nota }).ToList(),
                     Lines = r.Lineas.Select(l => new LineaLiquidacionDto
                     {
                         AppointmentId = l.AppointmentId, Date = l.Fecha, ClientName = l.Cliente, ServiceName = l.Servicio,
@@ -367,7 +384,9 @@ namespace AgendaApp.Services.Contabilidad
             var recaudo = cobros.Sum(c => c.Amount);
             var gastosTotal = gastos.Sum(g => g.Amount);
             var costo = equipo.Sum(e => e.Cost);
-            var utilidad = recaudo + ajIngreso - gastosTotal - ajGasto - costo;
+            // T12: los cobros al trabajador (compras, daños) entran al resultado como recuperación
+            var recuperaciones = equipo.Sum(e => e.Recoveries);
+            var utilidad = recaudo + ajIngreso - gastosTotal - ajGasto - costo + recuperaciones;
             var produccion = filas.Sum(f => f.Total);
 
             var totales = new TotalesCierreDto
@@ -392,6 +411,7 @@ namespace AgendaApp.Services.Contabilidad
                 // T8: cobros sin caja (contingencia) que aún no pasan a una caja
                 WithoutCashCount = cobros.Count(c => c.SinCaja),
                 WithoutCashAmount = cobros.Where(c => c.SinCaja).Sum(c => c.Amount + c.Tip),
+                Recoveries = recuperaciones,
                 AdjustmentsIncome = ajIngreso,
                 AdjustmentsExpense = ajGasto,
                 Adjustments = docsAjuste.Count
@@ -510,6 +530,12 @@ namespace AgendaApp.Services.Contabilidad
         private async Task<string?> ValidarPedidoAsync(Guid businessId, CierrePedidoDto p, bool estricto)
         {
             var from = p.From.Date; var to = p.To.Date;
+            // T12 (P-49): los descuentos de una persona no pasan el tope por liquidación del negocio
+            var topeDesc = await _context.Businesses.Where(b => b.BusinessId == businessId).Select(b => b.DeductionCap).FirstAsync();
+            if (topeDesc is decimal td)
+                foreach (var g in p.Adjustments.Where(a => a.Type == "Descuento").GroupBy(a => a.UserId))
+                    if (g.Sum(a => a.Amount) > td)
+                        return $"Los descuentos de una persona ({CalculoPago.Pesos(g.Sum(a => a.Amount))}) pasan el tope por liquidación ({CalculoPago.Pesos(td)}).";
             if (to < from) return "La fecha final debe ser igual o posterior a la inicial.";
             if ((to - from).TotalDays >= MaxDias) return "Un cierre puede cubrir hasta un año.";
             if (estricto && to > FechaColombia.Hoy) return "Solo se cierran días que ya pasaron o el día de hoy.";
@@ -560,11 +586,12 @@ namespace AgendaApp.Services.Contabilidad
                                where a.BusinessId == businessId && a.VoidedAt == null && o.To < desde
                                      && (a.AppliedInClosureId == null || a.AppliedInClosureId == incluirDeCierre)
                                orderby a.CreatedAt
-                               select new { a.AdjustmentId, a.UserId, a.Type, a.Amount, a.Reason, o.Number })
+                               select new { a.AdjustmentId, a.UserId, a.Type, a.Amount, a.Reason, o.Number, a.Kind, a.Group, a.WorkerConsent, a.ConsentNote })
                 .ToListAsync();
             return filas.Select(x => new AjustePendiente(x.AdjustmentId, new AjusteDto
             {
-                UserId = x.UserId, Type = x.Type, Amount = x.Amount, Reason = Cortar($"Ajuste posterior de CIE-{x.Number:0000}: {x.Reason}", 300)
+                UserId = x.UserId, Type = x.Type, Amount = x.Amount, Reason = Cortar($"Ajuste posterior de CIE-{x.Number:0000}: {x.Reason}", 300),
+                Kind = x.Kind, Group = x.Group, WorkerConsent = x.WorkerConsent, ConsentNote = x.ConsentNote
             })).ToList();
         }
 
@@ -657,6 +684,11 @@ namespace AgendaApp.Services.Contabilidad
                 return ServiceResult<CierreDetalleDto>.Conflict(
                     $"Cobros sin caja: hay {sinCaja.Count} cobro{(sinCaja.Count == 1 ? "" : "s")} del periodo ({CalculoPago.Pesos(sinCaja.Sum())}) hecho{(sinCaja.Count == 1 ? "" : "s")} en modo contingencia que no ha{(sinCaja.Count == 1 ? "" : "n")} pasado a una caja. Regularízalos o confirma el cierre.");
 
+            // T12 (REGLAS §8.3): la liquidación nunca baja de cero; los descuentos que la dejarían negativa se rechazan
+            var vista = await VistaPreviaInternaAsync(businessId, pedido, null);
+            if (vista.Data?.Workers.FirstOrDefault(w => w.Total < 0) is { } negativa)
+                return ServiceResult<CierreDetalleDto>.BadRequest($"Los descuentos de {negativa.Name} dejan su liquidación en {CalculoPago.Pesos(negativa.Total)}: nunca baja de cero. Reduce los descuentos o pásalos a la siguiente.");
+
             var cierre = await CrearInternoAsync(businessId, byUserId, pedido, null);
             _audit.Registrar(businessId, byUserId, AuditEntities.Closure, cierre.ClosureId, AuditActions.Create, cierre.Payroll, null, Foto(cierre),
                 pedido.Adjustments.Count > 0 ? $"{pedido.Adjustments.Count} ajuste(s) en la revisión" : null);
@@ -738,11 +770,19 @@ namespace AgendaApp.Services.Contabilidad
                     });
                 _context.PayClosureWorkers.Add(w);
 
-                // Los anticipos quedan descontados en este cierre
-                var ids = e.AdvancesList.Select(a => a.AdvanceId).ToList();
-                if (ids.Count > 0)
-                    await _context.WorkerAdvances.Where(a => ids.Contains(a.AdvanceId))
-                        .ExecuteUpdateAsync(s => s.SetProperty(a => a.ClosureId, cierre.ClosureId));
+                // T12: lo descontado de cada anticipo en este cierre queda en la tabla de aplicaciones; el que se descuenta completo
+                // queda marcado en este cierre. Lo que no alcanzó sigue pendiente para la siguiente liquidación.
+                foreach (var a in e.AdvancesList.Where(a => a.AppliedHere > 0))
+                {
+                    _context.WorkerAdvanceApplications.Add(new WorkerAdvanceApplication
+                    {
+                        ApplicationId = Guid.NewGuid(), BusinessId = businessId, AdvanceId = a.AdvanceId, ClosureId = cierre.ClosureId,
+                        UserId = e.UserId, Amount = a.AppliedHere, CreatedAt = DateTime.UtcNow
+                    });
+                    if (a.AppliedHere >= a.Pending)
+                        await _context.WorkerAdvances.Where(x => x.AdvanceId == a.AdvanceId)
+                            .ExecuteUpdateAsync(s => s.SetProperty(x => x.ClosureId, cierre.ClosureId));
+                }
 
                 // Rectificativo: avisa que el comprobante cambió. Histórico: no llena la campanita (decisión del usuario)
                 if (reemplaza != null)
@@ -784,11 +824,13 @@ namespace AgendaApp.Services.Contabilidad
             var a = new PayClosureAdjustment
             {
                 AdjustmentId = Guid.NewGuid(), BusinessId = businessId, OriginClosureId = closureId, UserId = dto.UserId, Type = dto.Type,
-                Amount = Dinero.Redondear(dto.Amount), Reason = dto.Reason.Trim(), CreatedByUserId = byUserId, CreatedAt = DateTime.UtcNow
+                Amount = Dinero.Redondear(dto.Amount), Reason = dto.Reason.Trim(), CreatedByUserId = byUserId, CreatedAt = DateTime.UtcNow,
+                Kind = dto.Type == "Descuento" ? dto.Kind : null, Group = dto.Type == "Descuento" ? DeductionKinds.GrupoDe(dto.Kind, dto.Group) : null,
+                WorkerConsent = dto.WorkerConsent, ConsentNote = dto.ConsentNote?.Trim()
             };
             _context.PayClosureAdjustments.Add(a);
             _audit.Registrar(businessId, byUserId, AuditEntities.ClosureAdjustment, a.AdjustmentId, AuditActions.Create, a.Amount, null,
-                new { Closure = c.Code, a.UserId, a.Type, a.Amount, a.Reason });
+                new { Closure = c.Code, a.UserId, a.Type, a.Amount, a.Reason, a.Kind, a.Group, a.WorkerConsent, a.ConsentNote });
             await _context.SaveChangesAsync();
             await b.ConfirmarAsync();
             return ServiceResult<AjustePosteriorDto>.Ok((await AjustesDeAsync(businessId, closureId)).First(x => x.AdjustmentId == a.AdjustmentId));

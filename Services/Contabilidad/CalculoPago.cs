@@ -30,8 +30,11 @@ namespace AgendaApp.Services.Contabilidad
         public record Tarifa(decimal? Pct, decimal? Fijo);
         public record Esquema(decimal BaseMensual, string Tipo, decimal ComisionPct, decimal FijoPorServicio,
             decimal Tope, decimal PctSobreTope, IReadOnlyList<Tramo> Tramos, IReadOnlyDictionary<Guid, Tarifa> PorServicio);
-        public record Ajuste(string Tipo, decimal Monto, string Motivo);           // Tipo: Bono | Descuento
-        public record Anticipo(Guid Id, DateTime Fecha, decimal Monto, string? Nota);
+        // Tipo: Bono | Descuento. T12: un descuento es del grupo "Remuneracion" (multa, corrección: reduce el costo) o
+        // "Recuperacion" (compra, daño: cobro al trabajador, línea propia que no reduce el costo)
+        public record Ajuste(string Tipo, decimal Monto, string Motivo, string Grupo = "Remuneracion");
+        // Monto = lo que falta descontar del anticipo; Aplicado = lo que se descuenta en esta liquidación (T12)
+        public record Anticipo(Guid Id, DateTime Fecha, decimal Monto, string? Nota, decimal Aplicado = 0);
 
         public record LineaCalculada(Guid AppointmentId, DateTime Fecha, string Cliente, string Servicio, decimal Precio,
             decimal Comision, string Tasa, decimal Propina, Linea? Origen = null);
@@ -52,8 +55,10 @@ namespace AgendaApp.Services.Contabilidad
             public decimal PropinasEnCustodia => Propinas - PropinasEntregadas;   // las que se pagan en la liquidación
             public bool PropinasIncluidas { get; init; }
             public decimal Bonos { get; init; }
-            public decimal Descuentos { get; init; }
-            public decimal Anticipos { get; init; }
+            public decimal Descuentos { get; init; }                // reducen la remuneración (y el costo)
+            public decimal Recuperaciones { get; init; }            // T12: cobros al trabajador (no reducen el costo)
+            public decimal Anticipos { get; init; }                 // aplicados en esta liquidación
+            public decimal AnticiposQuePasan { get; init; }         // T12: lo que no alcanzó y pasa a la siguiente
             public List<Ajuste> Ajustes { get; init; } = new();
             public List<Anticipo> ListaAnticipos { get; init; } = new();
             public List<LineaCalculada> Lineas { get; init; } = new();
@@ -87,7 +92,7 @@ namespace AgendaApp.Services.Contabilidad
             f == Math.Round(f) ? (f == 1 ? "1 mes" : $"{f:0} meses") : $"{f.ToString("0.####", Co)} de mes";
 
         public static Resultado Calcular(Esquema e, DateTime desde, DateTime hasta, IReadOnlyList<Linea> lineas,
-            bool propinasEnCierre, IReadOnlyList<Ajuste>? ajustes = null, IReadOnlyList<Anticipo>? anticipos = null)
+            bool propinasEnCierre, IReadOnlyList<Ajuste>? ajustes = null, IReadOnlyList<Anticipo>? anticipos = null, decimal? topeDescuentos = null)
         {
             var factor = Factor(desde, hasta);
             var produccion = lineas.Where(l => l.Comisionable).Sum(l => l.Precio);
@@ -178,14 +183,14 @@ namespace AgendaApp.Services.Contabilidad
             variable = R(variable);
             var listaAjustes = (ajustes ?? Array.Empty<Ajuste>()).ToList();
             var bonos = R(listaAjustes.Where(a => a.Tipo == "Bono").Sum(a => a.Monto));
-            var descuentos = R(listaAjustes.Where(a => a.Tipo == "Descuento").Sum(a => a.Monto));
-            var listaAnticipos = (anticipos ?? Array.Empty<Anticipo>()).ToList();
-            var totalAnticipos = R(listaAnticipos.Sum(a => a.Monto));
+            var (descuentos, recuperaciones) = Descuentos(listaAjustes);
             var propinasR = R(propinas);
             var entregadasR = R(lineas.Sum(l => l.PropinaEntregada));
 
             // Solo las propinas en custodia se pagan en la liquidación: las entregadas en el momento ya las tiene la persona
-            var total = baseP + variable + (propinasEnCierre ? propinasR - entregadasR : 0) + bonos - descuentos - totalAnticipos;
+            var antes = baseP + variable + (propinasEnCierre ? propinasR - entregadasR : 0) + bonos - descuentos - recuperaciones;
+            var (listaAnticipos, totalAnticipos, pasan) = AplicarAnticipos(anticipos, antes, descuentos + recuperaciones, topeDescuentos);
+            var total = antes - totalAnticipos;
 
             return new Resultado
             {
@@ -203,7 +208,9 @@ namespace AgendaApp.Services.Contabilidad
                 PropinasIncluidas = propinasEnCierre,
                 Bonos = bonos,
                 Descuentos = descuentos,
+                Recuperaciones = recuperaciones,
                 Anticipos = totalAnticipos,
+                AnticiposQuePasan = pasan,
                 Ajustes = listaAjustes,
                 ListaAnticipos = listaAnticipos,
                 Lineas = calculadas,
@@ -270,7 +277,7 @@ namespace AgendaApp.Services.Contabilidad
         // los ajustes y anticipos se aplican una sola vez al total.
         public static Resultado CalcularVigencias(IReadOnlyList<Vigencia> vigencias, DateTime desde, DateTime hasta,
             DateTime? ingreso, DateTime? retiro, IReadOnlyList<Linea> lineas, bool propinasEnCierre,
-            IReadOnlyList<Ajuste>? ajustes = null, IReadOnlyList<Anticipo>? anticipos = null)
+            IReadOnlyList<Ajuste>? ajustes = null, IReadOnlyList<Anticipo>? anticipos = null, decimal? topeDescuentos = null)
         {
             desde = desde.Date; hasta = hasta.Date;
             var orden = vigencias.OrderBy(v => v.Desde).ToList();
@@ -330,7 +337,7 @@ namespace AgendaApp.Services.Contabilidad
             if (partes.Count == 1)
             {
                 var p = partes[0];
-                var r = Calcular(p.E, p.Ini, p.Fin, p.L, propinasEnCierre, ajustes, anticipos);
+                var r = Calcular(p.E, p.Ini, p.Fin, p.L, propinasEnCierre, ajustes, anticipos, topeDescuentos);
                 if (p.Nota == null) return r;
                 return Copiar(r, baseTexto: $"{p.Nota}: {r.BaseTexto}");
             }
@@ -341,13 +348,13 @@ namespace AgendaApp.Services.Contabilidad
 
             var listaAjustes = (ajustes ?? Array.Empty<Ajuste>()).ToList();
             var bonos = R(listaAjustes.Where(a => a.Tipo == "Bono").Sum(a => a.Monto));
-            var descuentos = R(listaAjustes.Where(a => a.Tipo == "Descuento").Sum(a => a.Monto));
-            var listaAnticipos = (anticipos ?? Array.Empty<Anticipo>()).ToList();
-            var totalAnticipos = R(listaAnticipos.Sum(a => a.Monto));
+            var (descuentos, recuperaciones) = Descuentos(listaAjustes);
             var baseT = calculos.Sum(c => c.R.Base);
             var variable = calculos.Sum(c => c.R.Variable);
             var propinas = calculos.Sum(c => c.R.Propinas);
             var entregadas = calculos.Sum(c => c.R.PropinasEntregadas);
+            var antes = baseT + variable + (propinasEnCierre ? propinas - entregadas : 0) + bonos - descuentos - recuperaciones;
+            var (listaAnticipos, totalAnticipos, pasan) = AplicarAnticipos(anticipos, antes, descuentos + recuperaciones, topeDescuentos);
             return new Resultado
             {
                 Factor = calculos.Sum(c => c.R.Factor),
@@ -363,11 +370,13 @@ namespace AgendaApp.Services.Contabilidad
                 PropinasIncluidas = propinasEnCierre,
                 Bonos = bonos,
                 Descuentos = descuentos,
+                Recuperaciones = recuperaciones,
                 Anticipos = totalAnticipos,
+                AnticiposQuePasan = pasan,
                 Ajustes = listaAjustes,
                 ListaAnticipos = listaAnticipos,
                 Lineas = calculos.SelectMany(c => c.R.Lineas).OrderBy(l => l.Fecha).ThenBy(l => l.AppointmentId).ToList(),
-                Total = baseT + variable + (propinasEnCierre ? propinas - entregadas : 0) + bonos - descuentos - totalAnticipos
+                Total = antes - totalAnticipos
             };
         }
 
@@ -405,9 +414,33 @@ namespace AgendaApp.Services.Contabilidad
         {
             Factor = r.Factor, Servicios = r.Servicios, Produccion = r.Produccion, Base = r.Base, BaseTexto = baseTexto,
             Variable = r.Variable, VariableTexto = r.VariableTexto, Tramos = r.Tramos, Propinas = r.Propinas,
-            PropinasEntregadas = r.PropinasEntregadas, PropinasIncluidas = r.PropinasIncluidas, Bonos = r.Bonos, Descuentos = r.Descuentos, Anticipos = r.Anticipos,
+            PropinasEntregadas = r.PropinasEntregadas, PropinasIncluidas = r.PropinasIncluidas, Bonos = r.Bonos, Descuentos = r.Descuentos,
+            Recuperaciones = r.Recuperaciones, Anticipos = r.Anticipos, AnticiposQuePasan = r.AnticiposQuePasan,
             Ajustes = r.Ajustes, ListaAnticipos = r.ListaAnticipos, Lineas = r.Lineas, Total = r.Total
         };
+
+        // T12: descuentos que reducen la remuneración y cobros al trabajador (recuperaciones), por separado
+        private static (decimal Descuentos, decimal Recuperaciones) Descuentos(IReadOnlyList<Ajuste> ajustes) => (
+            R(ajustes.Where(a => a.Tipo == "Descuento" && a.Grupo != "Recuperacion").Sum(a => a.Monto)),
+            R(ajustes.Where(a => a.Tipo == "Descuento" && a.Grupo == "Recuperacion").Sum(a => a.Monto)));
+
+        // T12 (REGLAS §8.3, decisión 12): los anticipos se descuentan, del más viejo al más nuevo, solo hasta donde alcance
+        // el pago (la liquidación nunca baja de cero) y el tope de descuentos por liquidación, si hay. El resto pasa.
+        private static (List<Anticipo> Lista, decimal Aplicado, decimal Pasa) AplicarAnticipos(IReadOnlyList<Anticipo>? anticipos,
+            decimal antes, decimal yaDescontado, decimal? tope)
+        {
+            var lugar = Math.Max(0, antes);
+            if (tope is decimal t) lugar = Math.Min(lugar, Math.Max(0, t - yaDescontado));
+            var lista = new List<Anticipo>();
+            foreach (var a in (anticipos ?? Array.Empty<Anticipo>()).OrderBy(x => x.Fecha))
+            {
+                var ap = Math.Min(R(a.Monto), lugar);
+                lugar -= ap;
+                lista.Add(a with { Aplicado = ap });
+            }
+            var aplicado = lista.Sum(a => a.Aplicado);
+            return (lista, aplicado, R(lista.Sum(a => a.Monto)) - aplicado);
+        }
 
         public static Esquema DesdePerfil(WorkerPayProfile? p) => p == null
             ? new Esquema(0, PaySchemes.None, 0, 0, 0, 0, Array.Empty<Tramo>(), new Dictionary<Guid, Tarifa>())

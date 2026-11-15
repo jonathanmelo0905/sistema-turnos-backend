@@ -19,6 +19,8 @@ namespace AgendaApp.Dtos
         public bool RequireOpenCash { get; set; }
         // Base objetivo de la caja (T5): lo que se deja para la próxima. Null = lo que quedó.
         [PesosEnteros] [Range(0, 1_000_000_000, ErrorMessage = "La base objetivo no es válida.")] public decimal? CashTargetBase { get; set; }
+        // T12: tope de descuentos por liquidación (null = sin tope)
+        [PesosEnteros] [Range(0, 1_000_000_000, ErrorMessage = "El tope de descuentos no es válido.")] public decimal? DeductionCap { get; set; }
         // T11: base de la comisión del negocio (Attended | Collected) y desde cuándo rige (solo lectura; el cambio aplica desde
         // el inicio del periodo sin cerrar)
         [MaxLength(12)] public string? CommissionBase { get; set; }
@@ -364,6 +366,9 @@ namespace AgendaApp.Dtos
 
     public class AnticipoCrearDto
     {
+        // T12: autorización del trabajador para descontarlo de su pago
+        public bool WorkerConsent { get; set; }
+        [MaxLength(300)] public string? ConsentNote { get; set; }
         [Required(ErrorMessage = "Elige la fecha.")] public DateTime Date { get; set; }
         [PesosEnteros] [Range(1, 1_000_000_000, ErrorMessage = "El monto debe ser mayor a cero.")] public decimal Amount { get; set; }
         [Required(ErrorMessage = "Elige el medio de pago.")] public string Method { get; set; } = null!;
@@ -382,6 +387,10 @@ namespace AgendaApp.Dtos
         public DateTime? VoidedAt { get; set; }
         public string? VoidReason { get; set; }
         public string? DeductedIn { get; set; }
+        // T12: lo descontado en cierres vigentes, lo que falta y, en una liquidación, lo que se descuenta en ella
+        public decimal Applied { get; set; }
+        public decimal Pending { get; set; }
+        public decimal AppliedHere { get; set; }
         [System.Text.Json.Serialization.JsonIgnore] public int? DeductedNumber { get; set; }
     }
 
@@ -393,8 +402,14 @@ namespace AgendaApp.Dtos
         // Bono | Descuento
         [Required] public string Type { get; set; } = "Bono";
         [PesosEnteros] [Range(1, 1_000_000_000, ErrorMessage = "El ajuste debe ser mayor a cero.")] public decimal Amount { get; set; }
-        [Required(ErrorMessage = "Escribe el motivo del ajuste."), StringLength(150, MinimumLength = 3, ErrorMessage = "El motivo del ajuste debe tener entre 3 y 150 caracteres.")]
+        [Required(ErrorMessage = "Escribe el motivo del ajuste."), StringLength(300, MinimumLength = 3, ErrorMessage = "El motivo del ajuste debe tener entre 3 y 300 caracteres.")]
         public string Reason { get; set; } = null!;
+        // T12: tipo del descuento (Fine | Purchase | Damage | Other; CommissionCorrection lo pone el sistema), grupo para "otro"
+        // (Remuneration | Recovery) y la autorización del trabajador
+        [MaxLength(25)] public string? Kind { get; set; }
+        [MaxLength(15)] public string? Group { get; set; }
+        public bool WorkerConsent { get; set; }
+        [MaxLength(300)] public string? ConsentNote { get; set; }
     }
 
     public class LineaLiquidacionDto
@@ -437,6 +452,9 @@ namespace AgendaApp.Dtos
         public string SchemeText { get; set; } = "";
         // T11: base de la comisión de esta liquidación: Attended, Collected o Mixed (servicios con las dos bases)
         public string CommissionBase { get; set; } = "Collected";
+        // T12: cobros al trabajador (recuperaciones) y anticipos que no alcanzaron y pasan a la siguiente liquidación
+        public decimal Recoveries { get; set; }
+        public decimal AdvancesCarried { get; set; }
         public bool Configured { get; set; }
         public decimal Factor { get; set; }
         public int Services { get; set; }
@@ -510,6 +528,8 @@ namespace AgendaApp.Dtos
         public decimal AdjustmentsIncome { get; set; }
         public decimal AdjustmentsExpense { get; set; }
         public int Adjustments { get; set; }
+        // T12: cobros al trabajador (compras, daños): entran al resultado como recuperación
+        public decimal Recoveries { get; set; }
     }
 
     public class DesgloseCierreDto
@@ -546,6 +566,11 @@ namespace AgendaApp.Dtos
         [PesosEnteros] [Range(1, 1_000_000_000, ErrorMessage = "El monto debe ser mayor a cero.")] public decimal Amount { get; set; }
         [Required(ErrorMessage = "Escribe el motivo."), StringLength(300, MinimumLength = 5, ErrorMessage = "Explica el motivo (5 a 300 caracteres).")]
         public string Reason { get; set; } = null!;
+        // T12: igual que en AjusteDto
+        [MaxLength(25)] public string? Kind { get; set; }
+        [MaxLength(15)] public string? Group { get; set; }
+        public bool WorkerConsent { get; set; }
+        [MaxLength(300)] public string? ConsentNote { get; set; }
     }
 
     public class AjustePosteriorDto

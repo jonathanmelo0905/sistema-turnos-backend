@@ -171,6 +171,8 @@ namespace AgendaApp.Context
         [System.ComponentModel.DataAnnotations.Schema.Column(TypeName = "decimal(12,2)")] public decimal? CashTargetBase { get; set; }
         // T6: tope de propina entregada en el momento en un pago parcial; por encima, pide aprobación. Null = toda pide aprobación.
         [System.ComponentModel.DataAnnotations.Schema.Column(TypeName = "decimal(12,2)")] public decimal? TipDeliveredCap { get; set; }
+        // T12: tope de descuentos por liquidación (descuentos, cobros al trabajador y anticipos); null = sin tope
+        [System.ComponentModel.DataAnnotations.Schema.Column(TypeName = "decimal(12,2)")] public decimal? DeductionCap { get; set; }
         // T8 (REGLAS-CONTABLES §6.5): modo contingencia de caja. La caja se exige siempre; solo el dueño enciende la
         // contingencia (con motivo) y vence sola al abrir la siguiente caja o a las 24 h. Mientras está vigente se cobra sin
         // caja y esos cobros quedan marcados (AppointmentPayments.WithoutCash) para regularizarlos después.

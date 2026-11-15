@@ -60,6 +60,7 @@ namespace AgendaApp.Context
         public DbSet<SafeDeposit> SafeDeposits { get; set; }
         public DbSet<FinancialAdjustment> FinancialAdjustments { get; set; }
         public DbSet<BusinessCommissionBase> BusinessCommissionBases { get; set; }
+        public DbSet<WorkerAdvanceApplication> WorkerAdvanceApplications { get; set; }
         public DbSet<AuditChainHead> AuditChainHeads { get; set; }
         public DbSet<IdempotencyKey> IdempotencyKeys { get; set; }
 
@@ -384,6 +385,11 @@ namespace AgendaApp.Context
             Col<BusinessCommissionBase>(x => x.Id); Col<BusinessCommissionBase>(x => x.BusinessId); ColN<BusinessCommissionBase>(x => x.CreatedByUserId);
             modelBuilder.Entity<BusinessCommissionBase>().HasIndex(x => new { x.BusinessId, x.ValidFrom }).HasDatabaseName("IX_BusinessCommissionBases_Business_From");
             ColN<PayClosureLine>(x => x.PaymentId);
+            Col<WorkerAdvanceApplication>(x => x.ApplicationId); Col<WorkerAdvanceApplication>(x => x.BusinessId); Col<WorkerAdvanceApplication>(x => x.AdvanceId);
+            Col<WorkerAdvanceApplication>(x => x.ClosureId); Col<WorkerAdvanceApplication>(x => x.UserId);
+            modelBuilder.Entity<WorkerAdvanceApplication>().HasIndex(x => x.AdvanceId).HasDatabaseName("IX_WorkerAdvanceApplications_Advance");
+            modelBuilder.Entity<WorkerAdvanceApplication>().HasIndex(x => x.ClosureId).HasDatabaseName("IX_WorkerAdvanceApplications_Closure");
+            modelBuilder.Entity<WorkerAdvance>().Property(x => x.WorkerConsent).HasDefaultValue(true);
             modelBuilder.Entity<PayClosureLine>().Property(x => x.Base).HasDefaultValue(CommissionBases.Attended);
             modelBuilder.Entity<SafeDeposit>().HasIndex(x => new { x.BusinessId, x.Date }).HasDatabaseName("IX_SafeDeposits_Business_Date");
             ColN<AppointmentPayment>(x => x.CashSessionId); ColN<Expense>(x => x.CashSessionId); ColN<WorkerAdvance>(x => x.CashSessionId);

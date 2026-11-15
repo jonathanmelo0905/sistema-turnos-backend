@@ -29,7 +29,7 @@ namespace AgendaApp.Tests
 
         // Mes completo de noviembre de 2026 (30 días)
         public static Resultado Noviembre(Esquema e, IReadOnlyList<Linea> lineas, bool propinasEnCierre = false,
-            IReadOnlyList<Ajuste>? ajustes = null, IReadOnlyList<Anticipo>? anticipos = null) =>
-            Calcular(e, Dia(1), Dia(30), lineas, propinasEnCierre, ajustes, anticipos);
+            IReadOnlyList<Ajuste>? ajustes = null, IReadOnlyList<Anticipo>? anticipos = null, decimal? tope = null) =>
+            Calcular(e, Dia(1), Dia(30), lineas, propinasEnCierre, ajustes, anticipos, tope);
     }
 }
