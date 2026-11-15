@@ -32,7 +32,22 @@ namespace AgendaApp.Context
         [MaxLength(300)] public string? VoidReason { get; set; }
         public Guid? VoidedByUserId { get; set; }
 
+        // T6 (REGLAS-CONTABLES §9): la propina queda en custodia del negocio (Held: se paga en la liquidación) o se
+        // entregó en el momento (Delivered: solo en efectivo; no queda en la caja ni entra a la liquidación). Null = sin propina.
+        [MaxLength(10)] public string? TipStatus { get; set; }
+        // Alerta: pago parcial con propina entregada en el mismo cobro
+        public bool TipAlert { get; set; }
+        // Aprobación de una propina entregada en un pago parcial por encima del tope (quien gestiona la contabilidad, con motivo)
+        public Guid? TipApprovedByUserId { get; set; }
+        [MaxLength(300)] public string? TipApprovalNote { get; set; }
+
         [ForeignKey("AppointmentId")] public Appointment Appointment { get; set; } = null!;
+    }
+
+    public static class TipStatuses
+    {
+        public const string Held = "Held";            // en custodia
+        public const string Delivered = "Delivered";  // entregada en el momento (solo efectivo)
     }
 
     public class ExpenseCategory

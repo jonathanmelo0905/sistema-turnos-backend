@@ -14,8 +14,9 @@ namespace AgendaApp.Services.Contabilidad
 
         // Una línea por turno; los adicionales vendidos van como líneas aparte del mismo turno con su modo de comisión
         // (ExtraModo: null = servicio; Service = igual que el servicio; Own = ExtraPct propio; None = todo para la empresa)
+        // PropinaEntregada: la parte de Propina que se entregó en el momento (T6); el resto queda en custodia y se paga aquí
         public record Linea(Guid AppointmentId, DateTime Fecha, string Cliente, Guid ServiceId, string Servicio, decimal Precio, decimal Propina,
-            string? ExtraModo = null, decimal? ExtraPct = null)
+            string? ExtraModo = null, decimal? ExtraPct = null, decimal PropinaEntregada = 0)
         {
             public bool EsAdicional => ExtraModo != null;
             // Suma a la producción del trabajador (tope, tramos y % de comisión)
@@ -42,7 +43,9 @@ namespace AgendaApp.Services.Contabilidad
             public decimal Variable { get; init; }
             public string VariableTexto { get; init; } = "";
             public List<TramoCalculado> Tramos { get; init; } = new();
-            public decimal Propinas { get; init; }
+            public decimal Propinas { get; init; }                 // recibidas (todas)
+            public decimal PropinasEntregadas { get; init; }       // entregadas en el momento (ya no se deben)
+            public decimal PropinasEnCustodia => Propinas - PropinasEntregadas;   // las que se pagan en la liquidación
             public bool PropinasIncluidas { get; init; }
             public decimal Bonos { get; init; }
             public decimal Descuentos { get; init; }
@@ -175,8 +178,10 @@ namespace AgendaApp.Services.Contabilidad
             var listaAnticipos = (anticipos ?? Array.Empty<Anticipo>()).ToList();
             var totalAnticipos = R(listaAnticipos.Sum(a => a.Monto));
             var propinasR = R(propinas);
+            var entregadasR = R(lineas.Sum(l => l.PropinaEntregada));
 
-            var total = baseP + variable + (propinasEnCierre ? propinasR : 0) + bonos - descuentos - totalAnticipos;
+            // Solo las propinas en custodia se pagan en la liquidación: las entregadas en el momento ya las tiene la persona
+            var total = baseP + variable + (propinasEnCierre ? propinasR - entregadasR : 0) + bonos - descuentos - totalAnticipos;
 
             return new Resultado
             {
@@ -189,6 +194,7 @@ namespace AgendaApp.Services.Contabilidad
                 VariableTexto = variableTexto,
                 Tramos = tramos,
                 Propinas = propinasR,
+                PropinasEntregadas = entregadasR,
                 PropinasIncluidas = propinasEnCierre,
                 Bonos = bonos,
                 Descuentos = descuentos,
@@ -322,6 +328,7 @@ namespace AgendaApp.Services.Contabilidad
             var baseT = calculos.Sum(c => c.R.Base);
             var variable = calculos.Sum(c => c.R.Variable);
             var propinas = calculos.Sum(c => c.R.Propinas);
+            var entregadas = calculos.Sum(c => c.R.PropinasEntregadas);
             return new Resultado
             {
                 Factor = calculos.Sum(c => c.R.Factor),
@@ -333,6 +340,7 @@ namespace AgendaApp.Services.Contabilidad
                 VariableTexto = string.Join(" · ", calculos.Select(c => $"{Etiqueta(c.p)}: {c.R.VariableTexto}")),
                 Tramos = calculos.SelectMany(c => c.R.Tramos).ToList(),
                 Propinas = propinas,
+                PropinasEntregadas = entregadas,
                 PropinasIncluidas = propinasEnCierre,
                 Bonos = bonos,
                 Descuentos = descuentos,
@@ -340,7 +348,7 @@ namespace AgendaApp.Services.Contabilidad
                 Ajustes = listaAjustes,
                 ListaAnticipos = listaAnticipos,
                 Lineas = calculos.SelectMany(c => c.R.Lineas).OrderBy(l => l.Fecha).ThenBy(l => l.AppointmentId).ToList(),
-                Total = baseT + variable + (propinasEnCierre ? propinas : 0) + bonos - descuentos - totalAnticipos
+                Total = baseT + variable + (propinasEnCierre ? propinas - entregadas : 0) + bonos - descuentos - totalAnticipos
             };
         }
 
@@ -378,7 +386,7 @@ namespace AgendaApp.Services.Contabilidad
         {
             Factor = r.Factor, Servicios = r.Servicios, Produccion = r.Produccion, Base = r.Base, BaseTexto = baseTexto,
             Variable = r.Variable, VariableTexto = r.VariableTexto, Tramos = r.Tramos, Propinas = r.Propinas,
-            PropinasIncluidas = r.PropinasIncluidas, Bonos = r.Bonos, Descuentos = r.Descuentos, Anticipos = r.Anticipos,
+            PropinasEntregadas = r.PropinasEntregadas, PropinasIncluidas = r.PropinasIncluidas, Bonos = r.Bonos, Descuentos = r.Descuentos, Anticipos = r.Anticipos,
             Ajustes = r.Ajustes, ListaAnticipos = r.ListaAnticipos, Lineas = r.Lineas, Total = r.Total
         };
 

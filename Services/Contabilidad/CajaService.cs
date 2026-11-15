@@ -81,7 +81,7 @@ namespace AgendaApp.Services.Contabilidad
             var abierta = s.Status == CashSessionStatus.Open;
 
             var cobros = await _context.AppointmentPayments.AsNoTracking().Where(p => p.CashSessionId == id)
-                .Select(p => new { p.PaymentId, p.CreatedAt, p.Amount, p.Tip, p.Method, p.VoidedAt, p.VoidReason, p.RecordedByUserId,
+                .Select(p => new { p.PaymentId, p.CreatedAt, p.Amount, p.Tip, p.Method, p.VoidedAt, p.VoidReason, p.RecordedByUserId, p.TipStatus, p.TipAlert,
                     Cliente = p.Appointment.Client.Name, Servicio = p.Appointment.Service.Name })
                 .ToListAsync();
             var gastos = await _context.Expenses.AsNoTracking().Where(e => e.CashSessionId == id)
@@ -101,7 +101,8 @@ namespace AgendaApp.Services.Contabilidad
             // El traslado del cierre sale después de contar: no entra en el esperado
             var traslado = manuales.FirstOrDefault(m => m.AtClose && m.VoidedAt == null);
             manuales = manuales.Where(m => !m.AtClose).ToList();
-            var entra = cobrosV.Where(p => p.Method == Efectivo).Sum(p => p.Amount + p.Tip)
+            // T6 (P-17 y P-18): la propina entregada en el momento no queda en la caja; la que queda en custodia, sí
+            var entra = cobrosV.Where(p => p.Method == Efectivo).Sum(p => p.Amount + (p.TipStatus == TipStatuses.Delivered ? 0 : p.Tip))
                         + manuales.Where(m => m.VoidedAt == null && m.Type == CashMovementTypes.In).Sum(m => m.Amount);
             var sale = gastos.Where(g => g.VoidedAt == null).Sum(g => g.Amount)
                        + anticipos.Where(a => a.VoidedAt == null).Sum(a => a.Amount)
@@ -112,7 +113,8 @@ namespace AgendaApp.Services.Contabilidad
             movs.AddRange(cobros.Select(p => new MovimientoSesionDto
             {
                 Id = p.PaymentId, Kind = "Cobro", At = p.CreatedAt, Title = p.Cliente ?? "Cliente", Detail = p.Servicio, Method = p.Method,
-                Amount = p.Amount, Tip = p.Tip, Voided = p.VoidedAt != null, VoidReason = p.VoidReason, RecordedByName = N(p.RecordedByUserId)
+                Amount = p.Amount, Tip = p.Tip, Voided = p.VoidedAt != null, VoidReason = p.VoidReason, RecordedByName = N(p.RecordedByUserId),
+                TipDelivered = p.TipStatus == TipStatuses.Delivered, TipAlert = p.TipAlert
             }));
             movs.AddRange(gastos.Select(g => new MovimientoSesionDto
             {

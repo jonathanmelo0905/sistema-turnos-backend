@@ -59,7 +59,7 @@ namespace AgendaApp.Services.Contabilidad
         };
 
         private record Fila(Guid AppointmentId, Guid UserId, DateTime Fecha, string Cliente, Guid ServiceId, string Servicio,
-            decimal Precio, decimal Propina, decimal Pagado)
+            decimal Precio, decimal Propina, decimal Pagado, decimal PropinaEntregada = 0)
         {
             // Adicionales vigentes del turno (se cargan aparte)
             public List<FilaAdicional> Adicionales { get; init; } = new();
@@ -82,7 +82,8 @@ namespace AgendaApp.Services.Contabilidad
                 .Select(a => new Fila(a.AppointmentId, a.UserId, a.DateTimeStart, a.Client.Name ?? "Cliente", a.serviceId, a.Service.Name,
                     a.Price ?? a.Service.Price,
                     a.Payments.Where(p => p.VoidedAt == null).Sum(p => (decimal?)p.Tip) ?? 0,
-                    a.Payments.Where(p => p.VoidedAt == null).Sum(p => (decimal?)p.Amount) ?? 0))
+                    a.Payments.Where(p => p.VoidedAt == null).Sum(p => (decimal?)p.Amount) ?? 0,
+                    a.Payments.Where(p => p.VoidedAt == null && p.TipStatus == TipStatuses.Delivered).Sum(p => (decimal?)p.Tip) ?? 0))
                 .ToListAsync();
 
             var adicionales = await _context.AppointmentExtras.AsNoTracking()
@@ -128,8 +129,9 @@ namespace AgendaApp.Services.Contabilidad
             Guid? incluirDeCierre = null)
         {
             from = from.Date; to = to.Date;
-            var propinasEnCierre = await _context.Businesses.Where(b => b.BusinessId == businessId)
-                .Select(b => b.TipsPaidInClosure).FirstAsync();
+            // T6: cada propina dice si quedó en custodia o se entregó en el momento. Las de custodia siempre se pagan
+            // en la liquidación; las entregadas solo se informan. (TipsPaidInClosure ya solo es el valor por defecto al cobrar.)
+            const bool propinasEnCierre = true;
 
             var perfiles = await _context.WorkerPayProfiles.AsNoTracking().Include(p => p.ServiceRates)
                 .Where(p => p.BusinessId == businessId && (soloUsuario == null || p.UserId == soloUsuario))
@@ -166,7 +168,7 @@ namespace AgendaApp.Services.Contabilidad
                               ?? CalculoPago.DesdePerfil(null);
                 var (ingreso, retiro) = fechasForzadas ?? (perfil?.StartDate, perfil?.EndDate);
                 var lineas = filas.Where(f => f.UserId == u.UserId)
-                    .SelectMany(f => new[] { new CalculoPago.Linea(f.AppointmentId, f.Fecha, f.Cliente, f.ServiceId, f.Servicio, f.Precio, f.Propina) }
+                    .SelectMany(f => new[] { new CalculoPago.Linea(f.AppointmentId, f.Fecha, f.Cliente, f.ServiceId, f.Servicio, f.Precio, f.Propina, PropinaEntregada: f.PropinaEntregada) }
                         .Concat(f.Adicionales.Select(x => new CalculoPago.Linea(f.AppointmentId, f.Fecha, f.Cliente, f.ServiceId,
                             (x.Cantidad > 1 ? $"+ {x.Cantidad} × " : "+ ") + x.Nombre, x.Total, 0, x.Modo, x.Pct))))
                     .ToList();
@@ -196,6 +198,7 @@ namespace AgendaApp.Services.Contabilidad
                     VariableText = r.VariableTexto,
                     Tiers = r.Tramos.Select(t => new TramoLiquidacionDto { From = t.Desde, To = t.Hasta, Pct = t.Pct, Base = t.Base, Value = t.Valor }).ToList(),
                     Tips = r.Propinas,
+                    TipsDelivered = r.PropinasEntregadas,
                     TipsIncluded = r.PropinasIncluidas,
                     Bonuses = r.Bonos,
                     Deductions = r.Descuentos,

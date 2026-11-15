@@ -25,6 +25,8 @@ namespace AgendaApp.Services.Contabilidad
         Task<CajaDiaDto> CajaAsync(Guid businessId, DateTime fecha);
         Task<ServiceResult<CajaDiaDto>> CuadrarCajaAsync(Guid businessId, DateTime fecha, Guid byUserId, CajaCerrarDto dto);
         Task<List<CajaResumenDto>> CuadresAsync(Guid businessId, DateTime from, DateTime to);
+        // Libro de propinas por persona (T6)
+        Task<LibroPropinasDto> LibroPropinasAsync(Guid businessId, DateTime from, DateTime to);
 
         Task<List<TrabajadorPagoDto>> TrabajadoresAsync(Guid businessId);
         Task<ServiceResult<PerfilPagoDto>> PerfilAsync(Guid businessId, Guid userId);
@@ -84,7 +86,8 @@ namespace AgendaApp.Services.Contabilidad
         }
 
         // Fotos de cada registro para la bitácora (antes / después)
-        private static object Foto(AppointmentPayment p) => new { p.AppointmentId, p.Amount, p.Tip, p.Method, p.Reference, PaidOn = p.PaidOn.ToString("yyyy-MM-dd") };
+        private static object Foto(AppointmentPayment p) => new { p.AppointmentId, p.Amount, p.Tip, p.Method, p.Reference, PaidOn = p.PaidOn.ToString("yyyy-MM-dd"),
+            p.TipStatus, p.TipAlert, p.TipApprovedByUserId, p.TipApprovalNote };
         private static object Foto(Expense e) => new { Date = e.Date.ToString("yyyy-MM-dd"), e.CategoryId, e.Concept, e.Supplier, e.Amount, e.Method, e.Reference, e.Note };
         private static object Foto(WorkerAdvance a) => new { a.UserId, Date = a.Date.ToString("yyyy-MM-dd"), a.Amount, a.Method, a.Note };
         private static object Foto(WorkerPayProfile p) => new
@@ -110,17 +113,18 @@ namespace AgendaApp.Services.Contabilidad
 
         public async Task<AjustesContablesDto> AjustesAsync(Guid businessId) =>
             await _context.Businesses.AsNoTracking().Where(b => b.BusinessId == businessId)
-                .Select(b => new AjustesContablesDto { TaxId = b.TaxId, TipsPaidInClosure = b.TipsPaidInClosure, RequireOpenCash = b.RequireOpenCash, CashTargetBase = b.CashTargetBase }).FirstAsync();
+                .Select(b => new AjustesContablesDto { TaxId = b.TaxId, TipsPaidInClosure = b.TipsPaidInClosure, RequireOpenCash = b.RequireOpenCash, CashTargetBase = b.CashTargetBase, TipDeliveredCap = b.TipDeliveredCap }).FirstAsync();
 
         public async Task GuardarAjustesAsync(Guid businessId, Guid byUserId, AjustesContablesDto dto)
         {
             var b = await _context.Businesses.FirstAsync(x => x.BusinessId == businessId);
-            var antes = new { b.TaxId, b.TipsPaidInClosure, b.RequireOpenCash, b.CashTargetBase };
+            var antes = new { b.TaxId, b.TipsPaidInClosure, b.RequireOpenCash, b.CashTargetBase, b.TipDeliveredCap };
             b.TaxId = Limpio(dto.TaxId);
             b.TipsPaidInClosure = dto.TipsPaidInClosure;
             b.RequireOpenCash = dto.RequireOpenCash;
             b.CashTargetBase = dto.CashTargetBase is decimal tb ? Dinero.Redondear(tb) : null;
-            var despues = new { b.TaxId, b.TipsPaidInClosure, b.RequireOpenCash, b.CashTargetBase };
+            b.TipDeliveredCap = dto.TipDeliveredCap is decimal tc ? Dinero.Redondear(tc) : null;
+            var despues = new { b.TaxId, b.TipsPaidInClosure, b.RequireOpenCash, b.CashTargetBase, b.TipDeliveredCap };
             if (JsonSerializer.Serialize(antes) != JsonSerializer.Serialize(despues))
                 _audit.Registrar(businessId, byUserId, AuditEntities.Settings, businessId, AuditActions.Config, null, antes, despues);
             await _context.SaveChangesAsync();
@@ -153,6 +157,8 @@ namespace AgendaApp.Services.Contabilidad
                 {
                     PaymentId = p.PaymentId, AppointmentId = p.AppointmentId, Amount = p.Amount, Tip = p.Tip, Method = p.Method,
                     Reference = p.Reference, PaidOn = p.PaidOn, CreatedAt = p.CreatedAt, VoidedAt = p.VoidedAt, VoidReason = p.VoidReason,
+                    TipStatus = p.TipStatus, TipAlert = p.TipAlert, TipApprovalNote = p.TipApprovalNote,
+                    TipApprovedByName = _context.Users.Where(u => u.UserId == p.TipApprovedByUserId).Select(u => u.Name).FirstOrDefault(),
                     RecordedByName = _context.Users.Where(u => u.UserId == p.RecordedByUserId).Select(u => u.Name).FirstOrDefault()
                 })
                 .ToListAsync();
@@ -164,8 +170,13 @@ namespace AgendaApp.Services.Contabilidad
             var pagado = pagos.Where(p => p.VoidedAt == null).Sum(p => p.Amount);
             var abierto = cierre == null && await _periodos.CierreEnAsync(businessId, FechaColombia.Hoy) == null;
             var caja = await _caja.AbiertaAsync(businessId);
+            var negocio = await _context.Businesses.AsNoTracking().Where(x => x.BusinessId == businessId)
+                .Select(x => new { x.TipsPaidInClosure, x.TipDeliveredCap }).FirstAsync();
             return ServiceResult<CobrosTurnoDto>.Ok(new CobrosTurnoDto
             {
+                TipsHeldByDefault = negocio.TipsPaidInClosure,
+                TipDeliveredCap = negocio.TipDeliveredCap,
+                CanApproveTips = puedeGestionar,
                 RequireOpenCash = await _caja.RequiereCajaAsync(businessId),
                 CashSession = caja?.Code,
                 CashResponsible = caja == null ? null : await _context.Users.Where(u => u.UserId == caja.ResponsibleUserId).Select(u => u.Name).FirstOrDefaultAsync(),
@@ -190,6 +201,9 @@ namespace AgendaApp.Services.Contabilidad
             {
                 if (Metodo(i.Method) == null) return ServiceResult<CobrosTurnoDto>.BadRequest("Medio de pago no válido.");
                 if (i.Amount < 0 || i.Tip < 0 || i.Amount + i.Tip <= 0) return ServiceResult<CobrosTurnoDto>.BadRequest("Cada medio de pago debe tener un monto mayor a cero.");
+                // P-46: solo la propina en efectivo se entrega en el momento; la de tarjeta o transferencia queda en custodia
+                if (i.TipDelivered == true && i.Tip > 0 && Metodo(i.Method) != Efectivo)
+                    return ServiceResult<CobrosTurnoDto>.BadRequest($"La propina en {Metodo(i.Method)} no se entrega en el momento: queda en custodia y se paga en la liquidación.");
             }
             var hoy = FechaColombia.Hoy;
 
@@ -224,6 +238,26 @@ namespace AgendaApp.Services.Contabilidad
                 return ServiceResult<CobrosTurnoDto>.BadRequest(
                     $"El cobro supera el total del turno ({CalculoPago.Pesos(precio)}; ya cobrado {CalculoPago.Pesos(pagado)}). Si el cliente dejó más, regístralo como propina.");
 
+            // T6 (REGLAS-CONTABLES §9): cada propina queda en custodia o se entrega en el momento (solo efectivo).
+            // Sin dato, lo que diga el negocio. Una propina entregada en un pago parcial dispara la alerta y, por encima
+            // del tope (sin tope: cualquiera), pide aprobación de quien gestiona la contabilidad, con motivo (P-47).
+            var negocio = await _context.Businesses.Where(x => x.BusinessId == businessId)
+                .Select(x => new { x.TipsPaidInClosure, x.TipDeliveredCap }).FirstAsync();
+            bool Entregada(CobroItemDto i) => i.Tip > 0 && Metodo(i.Method) == Efectivo && (i.TipDelivered ?? !negocio.TipsPaidInClosure);
+            var entregada = dto.Items.Where(Entregada).Sum(i => Dinero.Redondear(i.Tip));
+            var parcial = pagado + nuevo < precio;
+            var alerta = parcial && entregada > 0;
+            var aprobacion = Limpio(dto.TipApprovalNote);
+            var pideAprobacion = alerta && entregada > (negocio.TipDeliveredCap ?? 0);
+            if (pideAprobacion)
+            {
+                var tope = negocio.TipDeliveredCap is decimal t ? $"el tope es {CalculoPago.Pesos(t)}" : "no hay tope definido";
+                if (!puedeGestionar)
+                    return ServiceResult<CobrosTurnoDto>.Conflict($"Pago parcial con {CalculoPago.Pesos(entregada)} de propina entregada ({tope}): lo aprueba quien gestiona la contabilidad. Deja la propina en custodia o pídele que registre el cobro.");
+                if (aprobacion == null || aprobacion.Length < 5)
+                    return ServiceResult<CobrosTurnoDto>.BadRequest($"Pago parcial con {CalculoPago.Pesos(entregada)} de propina entregada ({tope}): escribe el motivo de la aprobación.");
+            }
+
             foreach (var i in dto.Items)
             {
                 var pago = new AppointmentPayment
@@ -231,12 +265,19 @@ namespace AgendaApp.Services.Contabilidad
                     PaymentId = Guid.NewGuid(), BusinessId = businessId, AppointmentId = appointmentId,
                     Amount = Dinero.Redondear(i.Amount), Tip = Dinero.Redondear(i.Tip), Method = Metodo(i.Method)!,
                     Reference = Limpio(i.Reference), PaidOn = hoy, RecordedByUserId = callerId, CreatedAt = DateTime.UtcNow,
-                    CashSessionId = caja?.CashSessionId
+                    CashSessionId = caja?.CashSessionId,
+                    TipStatus = i.Tip <= 0 ? null : Entregada(i) ? TipStatuses.Delivered : TipStatuses.Held
                 };
+                if (pago.TipStatus == TipStatuses.Delivered && alerta)
+                {
+                    pago.TipAlert = true;
+                    if (pideAprobacion) { pago.TipApprovedByUserId = callerId; pago.TipApprovalNote = aprobacion; }
+                }
                 _context.AppointmentPayments.Add(pago);
                 _audit.Registrar(businessId, callerId, AuditEntities.Payment, pago.PaymentId, AuditActions.Create, pago.Amount + pago.Tip, null, Foto(pago));
                 Historial(appointmentId, "PaymentAdded", callerId,
-                    $"Cobro {CalculoPago.Pesos(pago.Amount)} en {pago.Method}" + (pago.Tip > 0 ? $" + propina {CalculoPago.Pesos(pago.Tip)}" : ""));
+                    $"Cobro {CalculoPago.Pesos(pago.Amount)} en {pago.Method}" + (pago.Tip > 0
+                        ? $" + propina {CalculoPago.Pesos(pago.Tip)} ({(pago.TipStatus == TipStatuses.Delivered ? "entregada en el momento" : "en custodia")})" : ""));
             }
             await AgendaApp.Middleware.PuntoDePrueba.EsperarAsync();
             await _context.SaveChangesAsync();
@@ -432,6 +473,72 @@ namespace AgendaApp.Services.Contabilidad
             return ServiceResult<GastoDto>.Ok(await GastoAsync(id));
         }
 
+        // ──────────────────────────────────────────── Libro de propinas (T6, REGLAS-CONTABLES §9)
+        // Por persona y por la fecha del turno (como la liquidación): recibidas, entregadas en el momento, en custodia y,
+        // de la custodia, lo que aún no está en un cierre vigente de esa persona. Frente al promedio de propina por servicio.
+
+        public async Task<LibroPropinasDto> LibroPropinasAsync(Guid businessId, DateTime from, DateTime to)
+        {
+            var desde = from.Date; var hasta = to.Date.AddDays(1);
+            var pagos = await _context.AppointmentPayments.AsNoTracking()
+                .Where(p => p.BusinessId == businessId && p.VoidedAt == null && p.Tip > 0
+                            && p.Appointment.DateTimeStart >= desde && p.Appointment.DateTimeStart < hasta)
+                .Select(p => new { p.PaymentId, p.Tip, p.TipStatus, p.TipAlert, p.Appointment.UserId, Fecha = p.Appointment.DateTimeStart })
+                .ToListAsync();
+            var servicios = await _context.Appointments.AsNoTracking()
+                .Where(a => a.BusinessId == businessId && a.Status == AppointmentStatus.Completed && a.DateTimeStart >= desde && a.DateTimeStart < hasta)
+                .GroupBy(a => a.UserId).Select(g => new { g.Key, N = g.Count() }).ToDictionaryAsync(x => x.Key, x => x.N);
+            // Cierres vigentes (ni anulados ni reemplazados) de cada persona: su custodia ya está liquidada
+            var cierres = await _context.PayClosureWorkers.AsNoTracking()
+                .Where(w => w.BusinessId == businessId && w.Closure.VoidedAt == null && w.Closure.ReplacedByClosureId == null
+                            && w.Closure.From < hasta && w.Closure.To >= desde)
+                .Select(w => new { w.UserId, w.Closure.From, w.Closure.To }).ToListAsync();
+            bool Liquidada(Guid u, DateTime f) => cierres.Any(c => c.UserId == u && f.Date >= c.From.Date && f.Date <= c.To.Date);
+
+            var nombres = await _context.Users.AsNoTracking().Where(u => u.BusinessId == businessId).ToDictionaryAsync(u => u.UserId, u => u.Name);
+            var totalServicios = servicios.Values.Sum();
+            var recibido = pagos.Sum(p => p.Tip);
+            var promedio = totalServicios > 0 ? Dinero.Redondear(recibido / totalServicios) : 0;
+
+            var personas = pagos.Select(p => p.UserId).Concat(servicios.Keys).Distinct().Select(u =>
+            {
+                var suyos = pagos.Where(p => p.UserId == u).ToList();
+                var n = servicios.GetValueOrDefault(u);
+                var rec = suyos.Sum(p => p.Tip);
+                var ent = suyos.Where(p => p.TipStatus == TipStatuses.Delivered).Sum(p => p.Tip);
+                var porServicio = n > 0 ? Dinero.Redondear(rec / n) : 0;
+                return new PropinasPersonaDto
+                {
+                    UserId = u, Name = nombres.GetValueOrDefault(u) ?? "—", Services = n,
+                    WithTip = suyos.Select(p => p.Fecha).Count(), Received = rec, Delivered = ent, Held = rec - ent,
+                    HeldUnsettled = suyos.Where(p => p.TipStatus != TipStatuses.Delivered && !Liquidada(u, p.Fecha)).Sum(p => p.Tip),
+                    PerService = porServicio,
+                    VsAveragePct = promedio > 0 && n > 0 ? Math.Round((porServicio / promedio - 1) * 100, 0, MidpointRounding.AwayFromZero) : null,
+                    Alerts = suyos.Count(p => p.TipAlert)
+                };
+            }).Where(p => p.Received > 0 || p.Services > 0).OrderByDescending(p => p.Received).ThenBy(p => p.Name).ToList();
+
+            var idsAlerta = pagos.Where(p => p.TipAlert).Select(p => p.PaymentId).ToList();
+            var alertas = await _context.AppointmentPayments.AsNoTracking().Where(p => idsAlerta.Contains(p.PaymentId))
+                .OrderByDescending(p => p.CreatedAt).Take(50)
+                .Select(p => new CobroDto
+                {
+                    PaymentId = p.PaymentId, AppointmentId = p.AppointmentId, Amount = p.Amount, Tip = p.Tip, Method = p.Method,
+                    PaidOn = p.PaidOn, CreatedAt = p.CreatedAt, TipStatus = p.TipStatus, TipAlert = p.TipAlert, TipApprovalNote = p.TipApprovalNote,
+                    TipApprovedByName = _context.Users.Where(u => u.UserId == p.TipApprovedByUserId).Select(u => u.Name).FirstOrDefault(),
+                    RecordedByName = _context.Users.Where(u => u.UserId == p.RecordedByUserId).Select(u => u.Name).FirstOrDefault(),
+                    ClientName = p.Appointment.Client.Name, ServiceName = p.Appointment.Service.Name,
+                    WorkerName = _context.Users.Where(u => u.UserId == p.Appointment.UserId).Select(u => u.Name).FirstOrDefault()
+                }).ToListAsync();
+
+            return new LibroPropinasDto
+            {
+                From = from.Date, To = to.Date, Received = recibido,
+                Delivered = personas.Sum(p => p.Delivered), Held = personas.Sum(p => p.Held), HeldUnsettled = personas.Sum(p => p.HeldUnsettled),
+                AveragePerService = promedio, Alerts = idsAlerta.Count, People = personas, AlertPayments = alertas
+            };
+        }
+
         // ──────────────────────────────────────────── Caja
 
         public async Task<CajaDiaDto> CajaAsync(Guid businessId, DateTime fecha)
@@ -444,6 +551,8 @@ namespace AgendaApp.Services.Contabilidad
                 {
                     PaymentId = p.PaymentId, AppointmentId = p.AppointmentId, Amount = p.Amount, Tip = p.Tip, Method = p.Method,
                     Reference = p.Reference, PaidOn = p.PaidOn, CreatedAt = p.CreatedAt, VoidedAt = p.VoidedAt, VoidReason = p.VoidReason,
+                    TipStatus = p.TipStatus, TipAlert = p.TipAlert, TipApprovalNote = p.TipApprovalNote,
+                    TipApprovedByName = _context.Users.Where(u => u.UserId == p.TipApprovedByUserId).Select(u => u.Name).FirstOrDefault(),
                     RecordedByName = _context.Users.Where(u => u.UserId == p.RecordedByUserId).Select(u => u.Name).FirstOrDefault(),
                     ClientName = p.Appointment.Client.Name, ServiceName = p.Appointment.Service.Name, WorkerName = p.Appointment.User.Name
                 })
@@ -452,7 +561,7 @@ namespace AgendaApp.Services.Contabilidad
             var anticipos = (await AnticiposAsync(businessId, null, dia)).Where(a => a.Method == Efectivo && a.VoidedAt == null).ToList();
 
             var vigentes = pagos.Where(p => p.VoidedAt == null).ToList();
-            var entra = vigentes.Where(p => p.Method == Efectivo).Sum(p => p.Amount + p.Tip);
+            var entra = vigentes.Where(p => p.Method == Efectivo).Sum(p => p.Amount + (p.TipStatus == TipStatuses.Delivered ? 0 : p.Tip));
             var sale = gastos.Sum(g => g.Amount) + anticipos.Sum(a => a.Amount);
 
             var hasta = dia.AddDays(1);

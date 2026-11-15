@@ -19,6 +19,8 @@ namespace AgendaApp.Dtos
         public bool RequireOpenCash { get; set; }
         // Base objetivo de la caja (T5): lo que se deja para la próxima. Null = lo que quedó.
         [PesosEnteros] [Range(0, 1_000_000_000, ErrorMessage = "La base objetivo no es válida.")] public decimal? CashTargetBase { get; set; }
+        // Tope de propina entregada en un pago parcial (T6). Null = toda propina entregada en un pago parcial pide aprobación.
+        [PesosEnteros] [Range(0, 1_000_000_000, ErrorMessage = "El tope de propina no es válido.")] public decimal? TipDeliveredCap { get; set; }
     }
 
     public class EmpresaDocDto
@@ -42,12 +44,16 @@ namespace AgendaApp.Dtos
         [Required(ErrorMessage = "Elige el medio de pago.")]
         public string Method { get; set; } = null!;
         [MaxLength(80)] public string? Reference { get; set; }
+        // T6: la propina se entregó a la persona en el momento (solo efectivo). Sin dato: lo que diga el negocio (TipsPaidInClosure).
+        public bool? TipDelivered { get; set; }
     }
 
     public class CobroCrearDto
     {
         [Required, MinLength(1, ErrorMessage = "Agrega al menos un medio de pago."), MaxLength(4, ErrorMessage = "Máximo 4 medios de pago por cobro.")]
         public List<CobroItemDto> Items { get; set; } = new();
+        // T6: aprobación (con motivo) de una propina entregada en un pago parcial por encima del tope
+        [MaxLength(300)] public string? TipApprovalNote { get; set; }
     }
 
     public class CobroDto
@@ -63,6 +69,11 @@ namespace AgendaApp.Dtos
         public string? RecordedByName { get; set; }
         public DateTime? VoidedAt { get; set; }
         public string? VoidReason { get; set; }
+        // T6: Held (en custodia) | Delivered (entregada en el momento) | null; alerta de pago parcial con propina entregada
+        public string? TipStatus { get; set; }
+        public bool TipAlert { get; set; }
+        public string? TipApprovedByName { get; set; }
+        public string? TipApprovalNote { get; set; }
         // Datos del turno (para la caja)
         public string? ClientName { get; set; }
         public string? ServiceName { get; set; }
@@ -71,6 +82,10 @@ namespace AgendaApp.Dtos
 
     public class CobrosTurnoDto
     {
+        // T6: valores del negocio para la propina (por defecto en custodia, tope en pago parcial) y si quien cobra puede aprobar
+        public bool TipsHeldByDefault { get; set; }
+        public decimal? TipDeliveredCap { get; set; }
+        public bool CanApproveTips { get; set; }
         // Total a cobrar: precio del servicio + adicionales
         public decimal Price { get; set; }
         public decimal ServicePrice { get; set; }
@@ -368,7 +383,8 @@ namespace AgendaApp.Dtos
         public decimal Variable { get; set; }
         public string VariableText { get; set; } = "";
         public List<TramoLiquidacionDto> Tiers { get; set; } = new();
-        public decimal Tips { get; set; }
+        public decimal Tips { get; set; }                  // recibidas
+        public decimal TipsDelivered { get; set; }         // entregadas en el momento (T6); el resto va en el total
         public bool TipsIncluded { get; set; }
         public decimal Bonuses { get; set; }
         public decimal Deductions { get; set; }
@@ -589,5 +605,36 @@ namespace AgendaApp.Dtos
         public List<MesContableDto> ByMonth { get; set; } = new();
         public int OpenAppointments { get; set; }
         public List<string> ClosuresInRange { get; set; } = new();
+    }
+
+    // Libro de propinas (T6): por persona, recibidas, entregadas en el momento, en custodia y cuánto de la custodia falta
+    // por liquidar (sus turnos no están en un cierre vigente). Frente al promedio del negocio por servicio.
+    public class LibroPropinasDto
+    {
+        public DateTime From { get; set; }
+        public DateTime To { get; set; }
+        public decimal Received { get; set; }
+        public decimal Delivered { get; set; }
+        public decimal Held { get; set; }
+        public decimal HeldUnsettled { get; set; }
+        public decimal AveragePerService { get; set; }
+        public int Alerts { get; set; }
+        public List<PropinasPersonaDto> People { get; set; } = new();
+        public List<CobroDto> AlertPayments { get; set; } = new();
+    }
+
+    public class PropinasPersonaDto
+    {
+        public Guid UserId { get; set; }
+        public string Name { get; set; } = "";
+        public int Services { get; set; }
+        public int WithTip { get; set; }
+        public decimal Received { get; set; }
+        public decimal Delivered { get; set; }
+        public decimal Held { get; set; }
+        public decimal HeldUnsettled { get; set; }
+        public decimal PerService { get; set; }
+        public decimal? VsAveragePct { get; set; }      // % sobre o bajo el promedio del negocio por servicio
+        public int Alerts { get; set; }
     }
 }

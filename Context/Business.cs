@@ -169,6 +169,8 @@ namespace AgendaApp.Context
         public bool RequireOpenCash { get; set; } = true;
         // T5: base objetivo de la caja (lo que se deja para la próxima; puede ser 0). Null = lo que quedó.
         [System.ComponentModel.DataAnnotations.Schema.Column(TypeName = "decimal(12,2)")] public decimal? CashTargetBase { get; set; }
+        // T6: tope de propina entregada en el momento en un pago parcial; por encima, pide aprobación. Null = toda pide aprobación.
+        [System.ComponentModel.DataAnnotations.Schema.Column(TypeName = "decimal(12,2)")] public decimal? TipDeliveredCap { get; set; }
 
         // Propietario principal (quien registró la empresa): ningún otro Owner lo desactiva ni le quita el rol.
         public Guid? OwnerUserId { get; set; }

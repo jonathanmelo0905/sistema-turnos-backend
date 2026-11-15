@@ -86,6 +86,9 @@ namespace AgendaApp.Dtos
         public string? ReceiverName { get; set; }
         public string? Reference { get; set; }
         public bool AtClose { get; set; }
+        // Cobros (T6): la propina se entregó en el momento (no está en la caja) y alerta de pago parcial con propina entregada
+        public bool TipDelivered { get; set; }
+        public bool TipAlert { get; set; }
     }
 
     public class RelevoDto
@@ -117,7 +120,7 @@ namespace AgendaApp.Dtos
         public string? ClosedByName { get; set; }
         public string? CloseNote { get; set; }
 
-        public decimal CashIn { get; set; }                  // cobros en efectivo (con propina) + ingresos manuales
+        public decimal CashIn { get; set; }                  // cobros en efectivo (con la propina que queda en custodia) + ingresos manuales
         public decimal CashOut { get; set; }                 // gastos, anticipos y pagos de nómina en efectivo + retiros
         public decimal Expected { get; set; }
         public decimal? Counted { get; set; }

@@ -315,6 +315,23 @@ namespace AgendaApp.Migrations
                     b.Property<decimal>("Tip")
                         .HasColumnType("decimal(12,2)");
 
+                    b.Property<bool>("TipAlert")
+                        .HasColumnType("tinyint(1)");
+
+                    b.Property<string>("TipApprovalNote")
+                        .HasMaxLength(300)
+                        .HasColumnType("varchar(300)");
+
+                    b.Property<Guid?>("TipApprovedByUserId")
+                        .HasColumnType("char(36)")
+                        .UseCollation("utf8mb4_0900_ai_ci");
+
+                    MySqlPropertyBuilderExtensions.HasCharSet(b.Property<Guid?>("TipApprovedByUserId"), "utf8mb4");
+
+                    b.Property<string>("TipStatus")
+                        .HasMaxLength(10)
+                        .HasColumnType("varchar(10)");
+
                     b.Property<string>("VoidReason")
                         .HasMaxLength(300)
                         .HasColumnType("varchar(300)");
@@ -625,6 +642,9 @@ namespace AgendaApp.Migrations
                     b.Property<string>("TikTok")
                         .HasMaxLength(200)
                         .HasColumnType("varchar(200)");
+
+                    b.Property<decimal?>("TipDeliveredCap")
+                        .HasColumnType("decimal(12,2)");
 
                     b.Property<bool>("TipsPaidInClosure")
                         .ValueGeneratedOnAdd()

@@ -194,6 +194,15 @@ namespace AgendaApp.Controllers
             return Ok(await _conta.CuadresAsync(B, d, h));
         }
 
+        // Libro de propinas por persona (T6)
+        [HttpGet("tips")]
+        public async Task<ActionResult> Tips([FromQuery] DateTime? from, [FromQuery] DateTime? to)
+        {
+            if (!await PuedeVer()) return SinVer();
+            var (d, h) = Rango(from ?? new DateTime(FechaColombia.Hoy.Year, FechaColombia.Hoy.Month, 1), to);
+            return Ok(await _conta.LibroPropinasAsync(B, d, h));
+        }
+
         // ── Pago al equipo
 
         [HttpGet("workers")]
