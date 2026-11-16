@@ -121,6 +121,11 @@ namespace AgendaApp.Services.Contabilidad
                 else if (await _context.CashDays.AnyAsync(c => c.BusinessId == businessId && c.Date == hoy))
                     return ServiceResult<EstadoPagoDto>.Conflict("La caja de hoy ya se cuadró: registra el pago con otro medio.");
             }
+            if (sesion is Guid sp)
+            {
+                var (falta, faltante) = await _caja.FaltanteAsync(businessId, sp, monto, 0, dto.CoverShortfall, byUserId, "el pago");
+                if (falta != null) return ServiceResult<EstadoPagoDto>.Conflict(falta, CajaService.FaltaEfectivo, faltante);
+            }
 
             var p = new WorkerPayout
             {

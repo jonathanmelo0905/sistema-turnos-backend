@@ -179,6 +179,8 @@ namespace AgendaApp.Dtos
 
     public class GastoGuardarDto
     {
+        // Si el efectivo deja la caja en negativo: registrar antes un aporte del dueño por lo que falta
+        public bool CoverShortfall { get; set; }
         [Required(ErrorMessage = "Elige la fecha.")] public DateTime Date { get; set; }
         [Required(ErrorMessage = "Elige la categoría.")] public Guid CategoryId { get; set; }
         [Required(ErrorMessage = "Escribe el concepto."), StringLength(150, MinimumLength = 2, ErrorMessage = "El concepto debe tener entre 2 y 150 caracteres.")]
@@ -368,6 +370,7 @@ namespace AgendaApp.Dtos
 
     public class AnticipoCrearDto
     {
+        public bool CoverShortfall { get; set; }
         // T12: autorización del trabajador para descontarlo de su pago
         public bool WorkerConsent { get; set; }
         [MaxLength(300)] public string? ConsentNote { get; set; }
@@ -782,6 +785,7 @@ namespace AgendaApp.Dtos
     // Documento de ajuste de ingreso o gasto (T10)
     public class AjusteCrearDto
     {
+        public bool CoverShortfall { get; set; }
         [Required] public string SourceType { get; set; } = "";       // Payment | Expense
         public Guid SourceId { get; set; }
         // Con signo: + suma al original (más ingreso o más gasto), − resta (devolución, cobro de más, gasto menor)

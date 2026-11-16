@@ -27,6 +27,8 @@ namespace AgendaApp.Services.Contabilidad
         Task<ServiceResult<SesionCajaDto>> AbrirAsync(Guid businessId, Guid byUserId, AbrirCajaDto dto);
         Task<ServiceResult<SesionCajaDto>> RelevarAsync(Guid businessId, Guid id, Guid byUserId, RelevoCajaDto dto);
         Task<ServiceResult<SesionCajaDto>> MovimientoAsync(Guid businessId, Guid id, Guid byUserId, MovimientoCajaDto dto);
+        // Una salida que dejaría la caja en negativo: sin "cubrir" dice cuánto falta; con "cubrir" registra antes el aporte del dueño
+        Task<(string? Error, decimal Faltante)> FaltanteAsync(Guid businessId, Guid sesionId, decimal salida, decimal yaIncluido, bool cubrir, Guid byUserId, string que);
         Task<ServiceResult<SesionCajaDto>> AnularMovimientoAsync(Guid businessId, Guid id, Guid movementId, Guid byUserId, string motivo);
         Task<ServiceResult<SesionCajaDto>> CerrarAsync(Guid businessId, Guid id, Guid byUserId, CerrarCajaDto dto);
 
@@ -527,6 +529,32 @@ namespace AgendaApp.Services.Contabilidad
             if (lugar == CashPlaces.Safe && receptor == null) return sale ? "Escribe quién guarda el efectivo en la caja fuerte." : "Escribe quién saca el efectivo de la caja fuerte.";
             if (lugar == CashPlaces.Person && receptor == null) return sale ? "Escribe quién recibe el efectivo." : "Escribe quién trae el efectivo.";
             return null;
+        }
+
+        public const string FaltaEfectivo = "FaltaEfectivo";
+
+        // Condición 6 de los auditores (quinta revisión de Claudia, R-03 de OpenIA): un esperado negativo no es efectivo real.
+        // Si una salida (gasto, anticipo, pago o ajuste) es mayor que lo que hay, lo que faltaba lo puso alguien: sin "cubrir"
+        // se responde cuánto falta (409 FaltaEfectivo); con "cubrir" primero se registra un aporte del dueño por esa diferencia,
+        // y así el arqueo cuadra. Lo llama quien ya tiene el bloqueo de la empresa y la sesión abierta.
+        // yaIncluido: lo que esa misma salida ya resta del esperado (al editar un gasto ligado a esta caja).
+        public async Task<(string? Error, decimal Faltante)> FaltanteAsync(Guid businessId, Guid sesionId, decimal salida, decimal yaIncluido, bool cubrir, Guid byUserId, string que)
+        {
+            var s = await _context.CashSessions.AsNoTracking().FirstAsync(x => x.CashSessionId == sesionId && x.BusinessId == businessId);
+            var hay = (await ArmarAsync(s, new())).Expected + yaIncluido;
+            var faltante = salida - hay;
+            if (faltante <= 0) return (null, 0);
+            if (!cubrir)
+                return ($"En la caja {s.Code} hay {Pesos(Math.Max(hay, 0))} y {que} es de {Pesos(salida)}: faltan {Pesos(faltante)}. Si el dueño puso lo que faltaba, regístralo como su aporte.", faltante);
+            var m = new CashMovement
+            {
+                MovementId = Guid.NewGuid(), CashSessionId = sesionId, BusinessId = businessId, Type = CashMovementTypes.In, Amount = faltante,
+                Reason = $"Lo que faltaba para {que}", At = DateTime.UtcNow, RecordedByUserId = byUserId, Nature = CashNatures.OwnerContribution
+            };
+            _context.CashMovements.Add(m);
+            _audit.Registrar(businessId, byUserId, AuditEntities.CashMovement, m.MovementId, AuditActions.Create, faltante, null,
+                new { s.Code, m.Type, m.Amount, m.Reason, m.Nature });
+            return (null, faltante);
         }
 
         public async Task<ServiceResult<SesionCajaDto>> MovimientoAsync(Guid businessId, Guid id, Guid byUserId, MovimientoCajaDto dto)

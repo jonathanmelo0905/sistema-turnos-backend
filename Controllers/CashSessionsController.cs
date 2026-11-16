@@ -41,6 +41,7 @@ namespace AgendaApp.Controllers
         {
             ServiceErrorType.None => Ok(r.Data),
             ServiceErrorType.NotFound => NotFound(r.Error),
+            ServiceErrorType.Conflict when r.Code != null => Conflict(new { message = r.Error, code = r.Code, amount = r.Amount }),
             ServiceErrorType.Conflict => Conflict(r.Error),
             ServiceErrorType.Unauthorized => Prohibido(r.Error!),
             _ => BadRequest(r.Error)

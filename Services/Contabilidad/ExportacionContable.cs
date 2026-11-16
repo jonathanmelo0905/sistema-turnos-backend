@@ -24,7 +24,7 @@ namespace AgendaApp.Services.Contabilidad
 
     public class ExportacionContable : IExportacionContable
     {
-        public const string VersionEsquema = "1.1";
+        public const string VersionEsquema = "1.2";
         public const int MaxDias = 366;
         private static readonly CultureInfo Inv = CultureInfo.InvariantCulture;
 
@@ -108,7 +108,7 @@ namespace AgendaApp.Services.Contabilidad
                 ("Marcados como no pagó (cartera)", t.WrittenOff, "Saldo de los servicios que el negocio marcó 'no pagó'. Sigue siendo cartera: el deterioro o castigo lo decide el contador", "servicios_produccion.csv: estado_cobro Unpaid"),
                 ("Cobros de servicios de periodos anteriores", t.CollectedPriorPeriods, "Parte de los servicios cobrados cuyo servicio es de antes del periodo", "cobros.csv: fecha_servicio anterior al periodo"),
                 ("Regularizaciones", t.Regularized, "Parte de los servicios cobrados registrada tarde con motivo y autorización", "cobros.csv: regularizacion = sí"),
-                ("Base de la comisión", r.CommissionBasis, "Collected = sobre lo cobrado; Attended = sobre lo atendido; Mixed = según la persona", "—"),
+                ("Base de la comisión", Es_(r.CommissionBasis), "Sobre lo cobrado, sobre lo atendido o Mixta (según la fecha o la persona)", "—"),
                 ("Periodo reabierto", r.Reopened.Count == 0 ? "no" : string.Join(", ", r.Reopened.Select(x => x.Code)), "Cierres anulados que cubrían parte del periodo", "ajustes_y_rectificaciones.csv: tipo Anulación de cierre")
             };
             archivos.Add(Tabla("resumen_periodo.csv", "Las cifras del periodo con su fórmula y contra qué detalle concilian (REGLAS-CONTABLES §3).", resumen,

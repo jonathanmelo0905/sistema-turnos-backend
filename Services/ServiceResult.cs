@@ -18,10 +18,14 @@ namespace AgendaApp.Services
         public ServiceErrorType ErrorType { get; init; } = ServiceErrorType.None;
         // Solo con TooManyRequests: segundos que faltan para poder intentarlo de nuevo.
         public int? RetryAfterSeconds { get; init; }
+        // Solo en algunos Conflict: código para que el front ofrezca una salida (p. ej. "FaltaEfectivo") y el monto que falta
+        public string? Code { get; init; }
+        public decimal? Amount { get; init; }
 
         public static ServiceResult<T> Ok(T data) => new() { Data = data, ErrorType = ServiceErrorType.None };
         public static ServiceResult<T> NotFound(string message) => new() { Error = message, ErrorType = ServiceErrorType.NotFound };
         public static ServiceResult<T> Conflict(string message) => new() { Error = message, ErrorType = ServiceErrorType.Conflict };
+        public static ServiceResult<T> Conflict(string message, string code, decimal amount) => new() { Error = message, ErrorType = ServiceErrorType.Conflict, Code = code, Amount = amount };
         public static ServiceResult<T> BadRequest(string message) => new() { Error = message, ErrorType = ServiceErrorType.BadRequest };
         public static ServiceResult<T> Unauthorized(string message) => new() { Error = message, ErrorType = ServiceErrorType.Unauthorized };
         public static ServiceResult<T> TooManyRequests(string message, int retryAfterSeconds) => new() { Error = message, ErrorType = ServiceErrorType.TooManyRequests, RetryAfterSeconds = retryAfterSeconds };

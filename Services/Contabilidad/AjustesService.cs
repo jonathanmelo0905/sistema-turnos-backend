@@ -124,8 +124,8 @@ namespace AgendaApp.Services.Contabilidad
                 var efecto = kind == AdjustmentKinds.Income ? monto : -monto;
                 if (efecto < 0)
                 {
-                    var esperado = (await _caja.DetalleAsync(businessId, caja.CashSessionId))!.Expected;
-                    if (-efecto > esperado) return ServiceResult<AjusteFinancieroDto>.BadRequest($"No hay tanto efectivo en la caja: se esperan {Pesos(esperado)}.");
+                    var (falta, faltante) = await _caja.FaltanteAsync(businessId, caja.CashSessionId, -efecto, 0, dto.CoverShortfall, byUserId, "el ajuste");
+                    if (falta != null) return ServiceResult<AjusteFinancieroDto>.Conflict(falta, CajaService.FaltaEfectivo, faltante);
                 }
             }
 

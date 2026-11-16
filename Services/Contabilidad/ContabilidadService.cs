@@ -83,13 +83,16 @@ namespace AgendaApp.Services.Contabilidad
                 : null;
         }
 
-        // Sesión a la que se liga un gasto o anticipo: solo el efectivo de hoy, con la caja abierta.
+        // Sesión a la que se liga un gasto o anticipo en efectivo: la caja abierta si ya estaba abierta ese día
+        // (también una caja abierta desde un día anterior que sigue sin cerrar: el efectivo salió de ella).
+        // Un día anterior sin caja abierta no toca ninguna caja (su arqueo ya se cerró con su nota de diferencia).
         // Con "Exigir caja abierta" y sin caja, el efectivo de hoy no se registra.
         private async Task<(Guid? Sesion, string? Error)> SesionParaSalidaAsync(Guid businessId, DateTime fecha, string metodo)
         {
-            if (metodo != Efectivo || fecha.Date != FechaColombia.Hoy) return (null, null);
+            if (metodo != Efectivo || fecha.Date > FechaColombia.Hoy) return (null, null);
             var abierta = await _bloqueo.CajaAbiertaAsync(businessId);
-            if (abierta != null) return (abierta.CashSessionId, null);
+            if (abierta != null && abierta.BusinessDate.Date <= fecha.Date) return (abierta.CashSessionId, null);
+            if (fecha.Date != FechaColombia.Hoy) return (null, null);
             return await _caja.RequiereCajaAsync(businessId) ? (null, SinCaja) : (null, null);
         }
 
@@ -691,6 +694,12 @@ namespace AgendaApp.Services.Contabilidad
             if (sinCaja != null) return ServiceResult<GastoDto>.Conflict(sinCaja);
             if (sesionGasto == null && await CajaCuadradaAsync(businessId, fecha, metodo))
                 return ServiceResult<GastoDto>.Conflict("La caja de ese día ya se cuadró: los gastos en efectivo de ese día ya no cambian.");
+            if (sesionGasto is Guid sg)
+            {
+                var yaIncluido = id != null && e.CashSessionId == sg ? e.Amount : 0;
+                var (falta, faltante) = await _caja.FaltanteAsync(businessId, sg, Dinero.Redondear(dto.Amount), yaIncluido, dto.CoverShortfall, byUserId, "el gasto");
+                if (falta != null) return ServiceResult<GastoDto>.Conflict(falta, CajaService.FaltaEfectivo, faltante);
+            }
             e.CashSessionId = sesionGasto;
 
             e.Date = fecha;
@@ -1224,6 +1233,11 @@ namespace AgendaApp.Services.Contabilidad
             if (sinCaja != null) return ServiceResult<AnticipoDto>.Conflict(sinCaja);
             if (sesionAnticipo == null && await CajaCuadradaAsync(businessId, fecha, metodo))
                 return ServiceResult<AnticipoDto>.Conflict("La caja de ese día ya se cuadró: registra el anticipo en efectivo con la fecha de hoy.");
+            if (sesionAnticipo is Guid sa)
+            {
+                var (falta, faltante) = await _caja.FaltanteAsync(businessId, sa, Dinero.Redondear(dto.Amount), 0, dto.CoverShortfall, byUserId, "el anticipo");
+                if (falta != null) return ServiceResult<AnticipoDto>.Conflict(falta, CajaService.FaltaEfectivo, faltante);
+            }
 
             var a = new WorkerAdvance
             {
