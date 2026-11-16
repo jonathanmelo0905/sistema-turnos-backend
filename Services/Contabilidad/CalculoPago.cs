@@ -123,7 +123,7 @@ namespace AgendaApp.Services.Contabilidad
                         calculadas.Add(new LineaCalculada(l.AppointmentId, l.Fecha, l.Cliente, l.Servicio, l.Precio, valor, tasa, l.Propina, l));
                     }
                     variableTexto = e.Tipo == PaySchemes.Commission
-                        ? $"Comisión del {Pct(e.ComisionPct)} sobre lo producido" + (e.PorServicio.Count > 0 ? " (con tarifas por servicio)" : "")
+                        ? $"Comisión del {Pct(e.ComisionPct)} sobre cada servicio liquidado" + (e.PorServicio.Count > 0 ? " (con tarifas por servicio)" : "")
                         : $"{Pesos(e.FijoPorServicio)} por servicio atendido" + (e.PorServicio.Count > 0 ? " (con tarifas por servicio)" : "");
                     break;
 

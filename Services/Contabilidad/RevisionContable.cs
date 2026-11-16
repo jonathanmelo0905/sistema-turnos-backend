@@ -71,6 +71,17 @@ namespace AgendaApp.Services.Contabilidad
                     ? (await db.PayClosures.Where(x => x.BusinessId == b && x.ReplacedByClosureId != null).Select(x => x.ClosureId).ToListAsync()).ToHashSet()
                     : new HashSet<Guid>();
                 var perfiles = await db.WorkerPayProfiles.AsNoTracking().Where(x => x.BusinessId == b).CountAsync();
+                // Finanzas 2: cajas por turno, sus movimientos, pagos al equipo, ajustes y ajustes posteriores (solo con la base al día)
+                var sesiones = conBitacora ? await db.CashSessions.AsNoTracking().Where(x => x.BusinessId == b)
+                    .Select(x => new { x.Number, x.Status, x.Counted, x.Difference, x.CloseNote }).ToListAsync() : new();
+                var movs = conBitacora ? await db.CashMovements.AsNoTracking().Where(x => x.BusinessId == b)
+                    .Select(x => new { x.Type, x.Amount, x.VoidedAt }).ToListAsync() : new();
+                var payouts = conBitacora ? await db.WorkerPayouts.AsNoTracking().Where(x => x.BusinessId == b)
+                    .Select(x => new { x.Amount, x.VoidedAt }).ToListAsync() : new();
+                var docsAjuste = conBitacora ? await db.FinancialAdjustments.AsNoTracking().Where(x => x.BusinessId == b)
+                    .Select(x => new { x.Kind, x.Amount, x.VoidedAt }).ToListAsync() : new();
+                var posteriores = conBitacora ? await db.PayClosureAdjustments.AsNoTracking().Where(x => x.BusinessId == b)
+                    .Select(x => new { x.Type, x.Amount, x.VoidedAt }).ToListAsync() : new();
                 if (turnos.Count == 0 && pagos.Count == 0 && gastos.Count == 0 && cuadres.Count == 0 && anticipos.Count == 0 && cierres.Count == 0
                     && !(conBitacora && await db.AuditLogs.AnyAsync(x => x.BusinessId == b)))
                 {
@@ -150,6 +161,12 @@ namespace AgendaApp.Services.Contabilidad
                 R($"   Cobros: {pagosVig.Count} vigentes ({pagosVig.Sum(p => p.Amount):N0} + propinas {pagosVig.Sum(p => p.Tip):N0}), {pagos.Count - pagosVig.Count} anulados");
                 R($"   Gastos: {gastos.Count(x => x.VoidedAt == null)} vigentes ({gastos.Where(x => x.VoidedAt == null).Sum(x => x.Amount):N0}), {gastos.Count(x => x.VoidedAt != null)} anulados, {gastos.Count(x => x.UpdatedAt != null)} editados");
                 R($"   Cuadres de caja: {cuadres.Count} · Anticipos: {anticipos.Count(x => x.VoidedAt == null)} vigentes · Esquemas de pago: {perfiles}");
+                if (conBitacora)
+                    R($"   Cajas: {sesiones.Count} ({sesiones.Count(x => x.Status == CashSessionStatus.Closed)} cerradas) · Movimientos de caja: {movs.Count(x => x.VoidedAt == null)} vigentes · Pagos al equipo: {payouts.Count(x => x.VoidedAt == null)} vigentes · Ajustes: {docsAjuste.Count(x => x.VoidedAt == null)} vigentes · Ajustes posteriores: {posteriores.Count(x => x.VoidedAt == null)} vigentes");
+                // Observación (no es hallazgo: el arqueo cerrado no cambia): cajas cerradas con diferencia y sin una explicación concreta
+                foreach (var x in sesiones.Where(x => x.Status == CashSessionStatus.Closed && (x.Difference ?? 0) != 0
+                                                      && (x.CloseNote?.Trim().Length ?? 0) < CajaService.MinNotaDiferencia).OrderBy(x => x.Number))
+                    R($"   · Observación: CAJ-{x.Number:0000} cerró con diferencia {x.Difference:N0} y la nota \"{x.CloseNote}\" no la explica.");
                 R(conBitacora ? $"   Bitácora: {cadena.Filas} registro(s), {(cadena.Integra ? "íntegra" : "ALTERADA")}" : "   Bitácora: aún no existe en esta base");
                 R($"   Cierres: {vigentes.Count} vigentes ({string.Join(", ", vigentes.Select(c => $"{c.Code} {c.From:yyyy-MM-dd}→{c.To:yyyy-MM-dd}"))}), {cierres.Count - vigentes.Count} anulados");
                 if (hallazgos.Count == 0) R("   Sin hallazgos.");
@@ -160,9 +177,17 @@ namespace AgendaApp.Services.Contabilidad
                 huella.AppendLine($"empresa {b}");
                 huella.AppendLine($"  turnos {turnos.Count} finalizados {completados.Count} produccion {completados.Sum(t => (t.Price ?? 0) + t.Extras):F0} sinprecio {sinPrecioTodos}");
                 huella.AppendLine($"  cobros {pagos.Count} vigentes {pagosVig.Count} monto {pagosVig.Sum(p => p.Amount):F0} propina {pagosVig.Sum(p => p.Tip):F0}");
-                huella.AppendLine($"  gastos {gastos.Count} vigentes {gastos.Where(x => x.VoidedAt == null).Sum(x => x.Amount):F0}");
+                huella.AppendLine($"  gastos {gastos.Count} vigentes {gastos.Count(x => x.VoidedAt == null)} anulados {gastos.Count(x => x.VoidedAt != null)} monto {gastos.Where(x => x.VoidedAt == null).Sum(x => x.Amount):F0}");
                 huella.AppendLine($"  cuadres {cuadres.Count} contado {cuadres.Sum(c => c.Counted):F0} diferencia {cuadres.Sum(c => c.Difference):F0}");
-                huella.AppendLine($"  anticipos {anticipos.Count} vigentes {anticipos.Where(x => x.VoidedAt == null).Sum(x => x.Amount):F0}");
+                huella.AppendLine($"  anticipos {anticipos.Count} vigentes {anticipos.Count(x => x.VoidedAt == null)} monto {anticipos.Where(x => x.VoidedAt == null).Sum(x => x.Amount):F0}");
+                if (conBitacora)
+                {
+                    huella.AppendLine($"  cajas {sesiones.Count} cerradas {sesiones.Count(x => x.Status == CashSessionStatus.Closed)} contado {sesiones.Sum(x => x.Counted ?? 0):F0} diferencia {sesiones.Sum(x => x.Difference ?? 0):F0}");
+                    huella.AppendLine($"  movimientos {movs.Count} vigentes {movs.Count(x => x.VoidedAt == null)} entra {movs.Where(x => x.VoidedAt == null && x.Type == "In").Sum(x => x.Amount):F0} sale {movs.Where(x => x.VoidedAt == null && x.Type == "Out").Sum(x => x.Amount):F0}");
+                    huella.AppendLine($"  pagos-equipo {payouts.Count} vigentes {payouts.Count(x => x.VoidedAt == null)} monto {payouts.Where(x => x.VoidedAt == null).Sum(x => x.Amount):F0}");
+                    huella.AppendLine($"  ajustes {docsAjuste.Count} vigentes {docsAjuste.Count(x => x.VoidedAt == null)} ingreso {docsAjuste.Where(x => x.VoidedAt == null && x.Kind == AdjustmentKinds.Income).Sum(x => x.Amount):F0} gasto {docsAjuste.Where(x => x.VoidedAt == null && x.Kind == AdjustmentKinds.Expense).Sum(x => x.Amount):F0}");
+                    huella.AppendLine($"  ajustes-posteriores {posteriores.Count} vigentes {posteriores.Count(x => x.VoidedAt == null)} monto {posteriores.Where(x => x.VoidedAt == null).Sum(x => x.Type == "Bono" ? x.Amount : -x.Amount):F0}");
+                }
                 foreach (var c in cierres)
                     huella.AppendLine($"  {c.Code} {(c.VoidedAt == null ? "vigente" : "anulado")} {Hash(c)}");
             }

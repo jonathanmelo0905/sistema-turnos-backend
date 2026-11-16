@@ -142,7 +142,7 @@ namespace AgendaApp.Services.Contabilidad
                 new("adicionales", "Adicionales vigentes vendidos en el servicio", x => x.Adicionales),
                 new("total", "precio_neto + adicionales", x => (x.Price ?? 0) + x.Adicionales),
                 new("cobrado", "Importe vigente cobrado de este servicio (de cualquier fecha)", x => x.Cobrado),
-                new("estado_cobro", "Decisión sobre el saldo: Pending (debe), Courtesy (cortesía), Unpaid (no pagó) o vacío", x => x.ChargeStatus),
+                new("estado_cobro", "Decisión sobre el saldo: Queda pendiente (el cliente debe), Cortesía, No pagó (sigue siendo cartera) o vacío", x => Es_(x.ChargeStatus)),
                 new("nota_cobro", "Motivo de la decisión", x => x.ChargeNote)));
 
             // 3. Cobros: por fecha del pago, vigentes y anulados
@@ -164,7 +164,7 @@ namespace AgendaApp.Services.Contabilidad
                 new("medio", "Medio de pago", x => x.Method),
                 new("importe", "Importe aplicado al servicio (sin propina)", x => x.Amount),
                 new("propina", "Propina del cobro", x => x.Tip),
-                new("estado_propina", "Held = en custodia (se paga en la liquidación); Delivered = entregada en el momento", x => x.Tip > 0 ? x.TipStatus : null),
+                new("estado_propina", "En custodia (se paga en la liquidación) o Entregada en el momento", x => x.Tip > 0 ? Es_(x.TipStatus) : null),
                 new("referencia", "Referencia de la transacción", x => x.Reference),
                 new("sesion_caja", "Caja donde quedó el dinero (CAJ-0000)", x => Caja(x.CashSessionId)),
                 new("contado_en_caja", "Regularización ya contada en una caja cerrada", x => Caja(x.CountedInSessionId)),
@@ -180,6 +180,8 @@ namespace AgendaApp.Services.Contabilidad
             var lineasPropina = await _db.PayClosureLines.AsNoTracking()
                 .Where(l => l.Worker.BusinessId == businessId && l.Tip > 0)
                 .Select(l => new { l.AppointmentId, l.PaymentId, l.Worker.ClosureId }).ToListAsync();
+            Guid? CierrePropina(Guid pago, Guid cita) =>
+                lineasPropina.FirstOrDefault(l => vigentes.Contains(l.ClosureId) && (l.PaymentId == pago || (l.PaymentId == null && l.AppointmentId == cita)))?.ClosureId;
             archivos.Add(Tabla("propinas.csv", "Propinas por cobro: de quién son, si quedaron en custodia o se entregaron, y en qué cierre se pagaron.",
                 cobros.Where(c => c.Tip > 0),
                 new("cobro_id", "Cobro que trajo la propina (cobros.cobro_id)", x => x.PaymentId),
@@ -189,9 +191,9 @@ namespace AgendaApp.Services.Contabilidad
                 new("persona", "Nombre", x => Nombre(x.PersonaServicio)),
                 new("propina", "Valor", x => x.Tip),
                 new("medio", "Medio", x => x.Method),
-                new("estado_propina", "Held = en custodia; Delivered = entregada en el momento (no se paga en la liquidación)", x => x.TipStatus),
-                new("pagada_en_cierre", "Cierre vigente cuya liquidación incluyó la propina", x =>
-                    Cierre(lineasPropina.FirstOrDefault(l => vigentes.Contains(l.ClosureId) && (l.PaymentId == x.PaymentId || (l.PaymentId == null && l.AppointmentId == x.AppointmentId)))?.ClosureId)),
+                new("estado_propina", "Entregada en el momento; En custodia (pendiente de pagar); o Pagada en la liquidación (en custodia y ya incluida en un cierre vigente)", x =>
+                    x.TipStatus == TipStatuses.Delivered ? Es_(x.TipStatus) : CierrePropina(x.PaymentId, x.AppointmentId) != null ? "Pagada en la liquidación" : Es_(x.TipStatus)),
+                new("pagada_en_cierre", "Cierre vigente cuya liquidación incluyó la propina", x => Cierre(CierrePropina(x.PaymentId, x.AppointmentId))),
                 new("estado", "vigente o anulado (el del cobro)", x => Estado(x.VoidedAt))));
 
             // 5. Gastos
@@ -222,7 +224,7 @@ namespace AgendaApp.Services.Contabilidad
                 .Select(w => new
                 {
                     w.ClosureWorkerId, w.ClosureId, w.Closure.Number, w.Closure.From, w.Closure.To, w.Closure.VoidedAt, w.Closure.ReplacedByClosureId,
-                    w.Closure.ReplacesClosureId, w.Closure.IsHistorical, w.Seq, w.UserId, w.WorkerName, w.Scheme, w.Services, w.Production,
+                    w.Closure.ReplacesClosureId, w.Closure.IsHistorical, w.Seq, w.UserId, w.WorkerName, w.Scheme, w.Services, w.Production, w.DetailJson,
                     w.Base, w.Variable, w.Tips, w.Bonuses, w.Deductions, w.Advances, w.Total,
                     Pagado = _db.WorkerPayouts.Where(p => p.ClosureWorkerId == w.ClosureWorkerId && p.VoidedAt == null).Sum(p => (decimal?)p.Amount) ?? 0
                 }).ToListAsync();
@@ -238,11 +240,14 @@ namespace AgendaApp.Services.Contabilidad
                 new("reconstruido", "Cierre de antes de registrar cobros y gastos (histórico)", x => SiNo(x.IsHistorical)),
                 new("persona_id", "Persona", x => x.UserId),
                 new("persona", "Nombre al cerrar", x => x.WorkerName),
-                new("esquema", "Esquema de pago aplicado (la versión de cada fecha va en el comprobante)", x => x.Scheme),
+                new("esquema", "Tipo de esquema de pago aplicado", x => Es_(x.Scheme)),
+                new("esquema_detalle", "El esquema con sus valores (base mensual, porcentajes) y sus cambios por fecha", x => Detalle(x.DetailJson)?.SchemeText),
                 new("servicios", "Servicios liquidados", x => x.Services),
                 new("produccion", "Producción liquidada", x => x.Production),
                 new("base", "Base prorrateada", x => x.Base),
+                new("calculo_base", "Cómo se llegó a la base (base mensual × parte del mes)", x => Detalle(x.DetailJson)?.BaseText),
                 new("variable", "Comisión o variable", x => x.Variable),
+                new("calculo_variable", "Cómo se llegó a la comisión o variable", x => Detalle(x.DetailJson)?.VariableText),
                 new("propinas", "Propinas en custodia que se pagan aquí", x => x.Tips),
                 new("bonos", "Bonos", x => x.Bonuses),
                 new("descuentos", "Descuentos de remuneración (multas y otros); los cobros al trabajador (compras, daños) van aparte, en el comprobante", x => x.Deductions),
@@ -261,7 +266,7 @@ namespace AgendaApp.Services.Contabilidad
                 new("persona_id", "Persona", x => x.UserId),
                 new("persona", "Nombre", x => x.Name),
                 new("esquema", "Esquema de pago vigente en el periodo (con sus cambios por fecha)", x => x.SchemeText),
-                new("base_comision", "Collected = sobre lo cobrado; Attended = sobre lo atendido", x => x.CommissionBase),
+                new("base_comision", "Sobre lo cobrado, Sobre lo atendido o Mixta (cambió de base dentro del periodo)", x => Es_(x.CommissionBase)),
                 new("factor_prorrateo", "Proporción del mes que cubre el periodo (días del periodo ÷ días del mes)", x => x.Factor),
                 new("base_prorrateada", "Base fija del periodo", x => x.Base),
                 new("calculo_base", "Cómo se prorrateó la base", x => x.BaseText),
@@ -329,6 +334,7 @@ namespace AgendaApp.Services.Contabilidad
                 new("motivo_anulacion", "Motivo", x => x.VoidReason)));
 
             // 9. Sesiones de caja
+            var primeraCaja = await _db.CashSessions.AsNoTracking().Where(s => s.BusinessId == businessId).MinAsync(s => (int?)s.Number) ?? 0;
             var cajas = await _db.CashSessions.AsNoTracking().Where(s => s.BusinessId == businessId && s.BusinessDate >= from && s.BusinessDate <= to)
                 .OrderBy(s => s.Number)
                 .Select(s => new
@@ -341,7 +347,7 @@ namespace AgendaApp.Services.Contabilidad
                 new("caja", "Consecutivo CAJ-0000", x => $"CAJ-{x.Number:0000}"),
                 new("caja_id", "Identificador", x => x.CashSessionId),
                 new("fecha_operativa", "Día contable de la caja", x => Fecha(x.BusinessDate)),
-                new("estado", "Open o Closed", x => x.Status),
+                new("estado", "Abierta o Cerrada", x => Es_(x.Status)),
                 new("abierta_utc", "Apertura (UTC)", x => Utc(x.OpenedAt)),
                 new("abrio", "Quien la abrió", x => Nombre(x.OpenedByUserId)),
                 new("responsable", "Responsable al cierre", x => Nombre(x.ResponsibleUserId)),
@@ -349,6 +355,7 @@ namespace AgendaApp.Services.Contabilidad
                 new("base_sugerida", "Lo que quedó de la caja anterior", x => x.OpeningSuggested),
                 new("origen_base", "De dónde sale la base: la caja anterior o, en la primera caja, un saldo inicial o aporte", x =>
                     x.OpeningSuggested == null ? "Primera caja: saldo inicial o aporte (sin caja anterior)"
+                    : x.Number == primeraCaja ? "Cuadre del sistema anterior (antes de las cajas por turno)"
                     : x.OpeningBase == x.OpeningSuggested ? "Lo que quedó de la caja anterior"
                     : "Distinta de lo que quedó de la caja anterior (ver nota_apertura)"),
                 new("nota_apertura", "Explicación si abrió con otra base", x => x.OpeningNote),
@@ -373,10 +380,10 @@ namespace AgendaApp.Services.Contabilidad
                 new("movimiento_id", "Identificador", x => x.Id),
                 new("caja", "Caja (vacío en las consignaciones)", x => x.Caja),
                 new("fecha", "Hora (UTC) del movimiento o fecha de la consignación", x => x.Fecha),
-                new("tipo", "In = entra; Out = sale", x => x.Tipo),
-                new("naturaleza", "Traslado, aporte o retiro del dueño, otro, consignación", x => x.Naturaleza),
+                new("tipo", "Entra o Sale", x => Es_(x.Tipo)),
+                new("naturaleza", "Traslado de efectivo, aporte o retiro del dueño, otro o consignación", x => Es_(x.Naturaleza)),
                 new("valor", "Valor", x => x.Valor),
-                new("lugar", "A dónde fue (caja fuerte, banco, persona)", x => x.Lugar),
+                new("lugar", "A dónde fue (caja fuerte, banco, una persona)", x => Es_(x.Lugar)),
                 new("recibe", "Quién recibió", x => x.Recibe),
                 new("referencia", "Referencia", x => x.Referencia),
                 new("motivo", "Motivo", x => x.Motivo),
@@ -486,6 +493,25 @@ namespace AgendaApp.Services.Contabilidad
 
         // ── Formato
 
+        // Códigos internos → español en los CSV (el diccionario los describe en español)
+        private static readonly Dictionary<string, string> Es = new()
+        {
+            ["Held"] = "En custodia", ["Delivered"] = "Entregada en el momento",
+            ["Pending"] = "Queda pendiente", ["Courtesy"] = "Cortesía", ["Unpaid"] = "No pagó",
+            ["Open"] = "Abierta", ["Closed"] = "Cerrada", ["In"] = "Entra", ["Out"] = "Sale",
+            ["CashTransfer"] = "Traslado de efectivo", ["OwnerContribution"] = "Aporte del dueño", ["OwnerWithdrawal"] = "Retiro del dueño", ["Other"] = "Otro",
+            ["Safe"] = "Caja fuerte", ["Bank"] = "Banco", ["Person"] = "Una persona",
+            ["None"] = "Solo base", ["Commission"] = "Comisión", ["FixedPerService"] = "Monto por servicio", ["OverThreshold"] = "Comisión sobre un tope", ["Tiered"] = "Por tramos",
+            ["Collected"] = "Sobre lo cobrado", ["Attended"] = "Sobre lo atendido", ["Mixed"] = "Mixta (según la fecha o la persona)"
+        };
+        private static string? Es_(string? codigo) => codigo == null ? null : Es.GetValueOrDefault(codigo, codigo);
+
+        private static AgendaApp.Dtos.LiquidacionDto? Detalle(string? json)
+        {
+            try { return string.IsNullOrEmpty(json) ? null : System.Text.Json.JsonSerializer.Deserialize<AgendaApp.Dtos.LiquidacionDto>(json, CalculoPago.Json); }
+            catch (System.Text.Json.JsonException) { return null; }
+        }
+
         private static string Fecha(DateTime d) => d.ToString("yyyy-MM-dd", Inv);
         private static string? Utc(DateTime? d) => d is DateTime x ? DateTime.SpecifyKind(x, DateTimeKind.Utc).ToString("yyyy-MM-dd'T'HH:mm:ss'Z'", Inv) : null;
         private static string SiNo(bool b) => b ? "sí" : "no";
@@ -577,11 +603,12 @@ namespace AgendaApp.Services.Contabilidad
             sb.AppendLine("| `cobros.csv`, `propinas.csv`, `gastos.csv`, `anticipos.csv`, `pagos_personal.csv`, `movimientos_caja.csv` | `estado = vigente` |");
             sb.AppendLine("| `liquidaciones_personal.csv` | `estado_cierre = vigente` (no sume las de cierres anulados ni reemplazados) |");
             sb.AppendLine("| `ajustes_y_rectificaciones.csv` | `estado = vigente` para los ajustes; las anulaciones y rectificativos son eventos |");
-            sb.AppendLine("| `sesiones_caja.csv` | `estado = Closed` (una caja abierta todavía no tiene arqueo) |");
+            sb.AppendLine("| `sesiones_caja.csv` | `estado = Cerrada` (una caja abierta todavía no tiene arqueo) |");
             sb.AppendLine("| `servicios_produccion.csv`, `costo_equipo_periodo.csv`, `bitacora.csv` | sin filtro (solo trae lo que cuenta, o es un registro) |");
             sb.AppendLine();
             sb.AppendLine("- Un texto que empieza por `=`, `+`, `-` o `@` lleva un apóstrofo delante para que la hoja de cálculo no lo ejecute.");
-            sb.AppendLine("- Sin datos personales: los clientes van por su identificador; el documento y la cuenta del equipo, enmascarados. Sin direcciones IP.");
+            sb.AppendLine("- **Datos personales limitados:** los clientes se identifican por código; los nombres del equipo y de quienes registran se incluyen para conciliar;");
+            sb.AppendLine("  el documento y la cuenta de pago del equipo van enmascarados; no se exportan direcciones IP. Maneje este archivo según la Ley 1581 de 2012.");
             sb.AppendLine();
             sb.AppendLine("## Integridad");
             sb.AppendLine();
@@ -589,6 +616,8 @@ namespace AgendaApp.Services.Contabilidad
             if (ancla != null) sb.AppendLine($"- Último sello diario enviado al dueño: {Utc(ancla.SentAt)}, {ancla.Count} registros, hash `{ancla.LastHash}`.");
             sb.AppendLine("- `manifiesto.csv` trae el SHA-256 de cada archivo. Para comprobar uno: `certutil -hashfile cobros.csv SHA256` (Windows) o `sha256sum cobros.csv`.");
             sb.AppendLine("- La exportación quedó registrada en la bitácora de Azuenda con el SHA-256 de `manifiesto.csv`: si coincide, ningún archivo cambió después de generarse.");
+            sb.AppendLine("  Ese registro no puede venir en este mismo paquete (se escribe al terminarlo): se ve en Contabilidad › Actividad (\"Exportación para el contador\")");
+            sb.AppendLine("  o en `bitacora.csv` de la siguiente exportación.");
             return sb.ToString();
         }
     }

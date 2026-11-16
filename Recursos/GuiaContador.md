@@ -35,6 +35,8 @@ Cada cifra tiene un solo nombre. Todas están en pesos colombianos enteros. Son 
 | **Resultado operativo (base caja)** | **Indicador de gestión, no estado de resultados**: servicios cobrados + ajustes de ingreso − gastos − ajustes de gasto − costo del equipo + recuperaciones | Caja | — | Impuestos, prestaciones, aportes, depreciación, costo de ventas |
 | **Margen operativo** | Resultado operativo ÷ servicios cobrados | — | — | — |
 
+**El pago al dueño.** Si el dueño tiene un esquema de pago en Azuenda, su base entra en el costo del equipo y baja el resultado operativo. Si ese pago es remuneración, honorarios o un retiro del propietario lo decide el contador (punto 6); según esa decisión, el resultado operativo cambia.
+
 **Base de la comisión.** Cada negocio, y cada persona si se configura, comisiona "sobre lo cobrado" (por defecto: ingreso y costo en la misma base de caja) o "sobre lo atendido". Con "sobre lo atendido" el resultado operativo mezcla bases temporales distintas: compara un costo devengado (por fecha del servicio) contra un ingreso de caja (por fecha del pago). `resumen_periodo.csv` declara la base usada.
 
 **Propinas (Ley 1935 de 2018).** Son voluntarias, **no son salario** y son de quienes participan en la cadena de servicios: el establecimiento no puede disponer de ellas. Sin un acuerdo de distribución, se reparten de forma equitativa, y el reparto no puede pasar de un mes. **Azuenda hoy asigna cada propina a quien atendió el servicio**; si el negocio tiene otro acuerdo, o sus liquidaciones superan un mes, debe aplicarlo y documentarlo por fuera. Detalle en el punto 6.
@@ -88,7 +90,7 @@ Todos los archivos traen el identificador de origen de cada fila, y los anulados
 | `cobros.csv`, `propinas.csv`, `gastos.csv`, `anticipos.csv`, `pagos_personal.csv`, `movimientos_caja.csv` | `estado = vigente` |
 | `liquidaciones_personal.csv` | `estado_cierre = vigente`: no sume las de cierres anulados ni reemplazados (un cierre rectificativo reemplaza al original) |
 | `ajustes_y_rectificaciones.csv` | `estado = vigente` para los ajustes; las anulaciones y los rectificativos son eventos |
-| `sesiones_caja.csv` | `estado = Closed` (una caja abierta todavía no tiene arqueo) |
+| `sesiones_caja.csv` | `estado = Cerrada` (una caja abierta todavía no tiene arqueo) |
 | `servicios_produccion.csv`, `costo_equipo_periodo.csv`, `bitacora.csv` | Sin filtro |
  `diccionario_datos.csv` describe cada columna. Los CSV sirven como **fuente de información**; no son comprobantes contables listos para importar (no traen cuentas contables, terceros con NIT ni impuestos discriminados).
 
@@ -149,8 +151,8 @@ Azuenda no hace lo siguiente. Si el negocio lo necesita, debe resolverlo con su 
 
 - **Bitácora encadenada.** Cada registro financiero guarda el hash SHA-256 del anterior de su empresa, así que un registro cambiado o borrado rompe la cadena. Las filas viejas se verifican con la versión 1 del cálculo y las nuevas con la versión 2 (`version_hash`).
 - **Sello diario por correo.** Cada noche que hubo movimiento, el dueño recibe un correo con la cantidad de registros y el último hash. Con esos dos datos, en Contabilidad › Actividad › "Verificar con un correo", se comprueba que nadie borró ni rehízo registros después.
-- **Manifiesto.** `manifiesto.csv` trae el SHA-256 de cada archivo. La exportación queda en la bitácora con el SHA-256 del manifiesto: si coincide, ningún archivo cambió después de generarse.
-- **Datos personales.** Los clientes van por su identificador. El documento y la cuenta de pago del equipo van enmascarados (••••4521).
+- **Manifiesto.** `manifiesto.csv` trae el SHA-256 de cada archivo. La exportación queda en la bitácora con el SHA-256 del manifiesto: si coincide, ningún archivo cambió después de generarse. Ese registro se escribe al terminar el paquete, así que no viene en él: se ve en Contabilidad › Actividad ("Exportación para el contador") o en `bitacora.csv` de la siguiente exportación.
+- **Datos personales limitados.** Los clientes van por su identificador; los nombres del equipo se incluyen para conciliar; el documento y la cuenta de pago del equipo van enmascarados (••••4521); no hay direcciones IP. El paquete se maneja según la Ley 1581 de 2012.
 
 ## 9. Versión y control de cambios
 
