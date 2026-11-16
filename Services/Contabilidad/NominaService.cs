@@ -121,15 +121,16 @@ namespace AgendaApp.Services.Contabilidad
                 else if (await _context.CashDays.AnyAsync(c => c.BusinessId == businessId && c.Date == hoy))
                     return ServiceResult<EstadoPagoDto>.Conflict("La caja de hoy ya se cuadró: registra el pago con otro medio.");
             }
+            var pagoId = Guid.NewGuid();
             if (sesion is Guid sp)
             {
-                var (falta, faltante) = await _caja.FaltanteAsync(businessId, sp, monto, 0, dto.CoverShortfall, byUserId, "el pago");
+                var (falta, faltante) = await _caja.FaltanteAsync(businessId, sp, pagoId, monto, 0, dto.CoverShortfall, byUserId, "el pago");
                 if (falta != null) return ServiceResult<EstadoPagoDto>.Conflict(falta, CajaService.FaltaEfectivo, faltante);
             }
 
             var p = new WorkerPayout
             {
-                PayoutId = Guid.NewGuid(), BusinessId = businessId, UserId = w.UserId, ClosureWorkerId = closureWorkerId, Amount = monto,
+                PayoutId = pagoId, BusinessId = businessId, UserId = w.UserId, ClosureWorkerId = closureWorkerId, Amount = monto,
                 Method = metodo, Reference = Limpio(dto.Reference), PaidOn = fecha, Note = Limpio(dto.Note), CashSessionId = sesion,
                 RecordedByUserId = byUserId, CreatedAt = DateTime.UtcNow
             };
@@ -154,6 +155,7 @@ namespace AgendaApp.Services.Contabilidad
             p.VoidReason = motivo.Trim();
             p.VoidedByUserId = byUserId;
             _audit.Registrar(businessId, byUserId, AuditEntities.Payout, p.PayoutId, AuditActions.Void, p.Amount, Foto(p), null, p.VoidReason);
+            await _caja.AnularAportesDeAsync(businessId, p.PayoutId, byUserId, $"Se anuló el pago que lo originó: {p.VoidReason}");
             await AgendaApp.Middleware.PuntoDePrueba.EsperarAsync();
             await _context.SaveChangesAsync();
             await b.ConfirmarAsync();

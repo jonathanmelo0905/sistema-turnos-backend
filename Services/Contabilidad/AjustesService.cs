@@ -117,6 +117,7 @@ namespace AgendaApp.Services.Contabilidad
             // Efecto en caja: solo si hoy se movió efectivo real (una devolución, un pago que faltó). Entra a la caja abierta.
             var kind = tipo == AdjustmentSources.Payment ? AdjustmentKinds.Income : AdjustmentKinds.Expense;
             CashSession? caja = null;
+            var ajusteId = Guid.NewGuid();
             if (dto.CashEffect)
             {
                 caja = await _bloqueo.CajaAbiertaAsync(businessId);
@@ -124,7 +125,7 @@ namespace AgendaApp.Services.Contabilidad
                 var efecto = kind == AdjustmentKinds.Income ? monto : -monto;
                 if (efecto < 0)
                 {
-                    var (falta, faltante) = await _caja.FaltanteAsync(businessId, caja.CashSessionId, -efecto, 0, dto.CoverShortfall, byUserId, "el ajuste");
+                    var (falta, faltante) = await _caja.FaltanteAsync(businessId, caja.CashSessionId, ajusteId, -efecto, 0, dto.CoverShortfall, byUserId, "el ajuste");
                     if (falta != null) return ServiceResult<AjusteFinancieroDto>.Conflict(falta, CajaService.FaltaEfectivo, faltante);
                 }
             }
@@ -132,7 +133,7 @@ namespace AgendaApp.Services.Contabilidad
             var numero = (await _context.FinancialAdjustments.Where(a => a.BusinessId == businessId).MaxAsync(a => (int?)a.Number) ?? 0) + 1;
             var aj = new FinancialAdjustment
             {
-                AdjustmentId = Guid.NewGuid(), BusinessId = businessId, Number = numero, Kind = kind, SourceType = tipo, SourceId = o.Id,
+                AdjustmentId = ajusteId, BusinessId = businessId, Number = numero, Kind = kind, SourceType = tipo, SourceId = o.Id,
                 SourceDate = o.Fecha.Date, SourceText = o.Texto.Length <= 200 ? o.Texto : o.Texto[..200], Amount = monto, Date = hoy, Reason = motivo,
                 CashEffect = dto.CashEffect, Method = dto.CashEffect ? Efectivo : null, CashSessionId = caja?.CashSessionId,
                 RecordedByUserId = byUserId, AuthorizedByUserId = byUserId, SelfAuthorized = auto, AuthorizationNote = nota, CreatedAt = DateTime.UtcNow
@@ -197,6 +198,7 @@ namespace AgendaApp.Services.Contabilidad
             aj.VoidedByUserId = byUserId;
             _audit.Registrar(businessId, byUserId, AuditEntities.FinancialAdjustment, aj.AdjustmentId, AuditActions.Void, aj.Amount,
                 new { aj.Code, aj.Amount, aj.SourceId }, null, nota);
+            await _caja.AnularAportesDeAsync(businessId, aj.AdjustmentId, byUserId, $"Se anuló el ajuste que lo originó: {nota}");
             await AgendaApp.Middleware.PuntoDePrueba.EsperarAsync();
             await _context.SaveChangesAsync();
             await b.ConfirmarAsync();

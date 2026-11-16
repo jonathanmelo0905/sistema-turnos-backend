@@ -87,11 +87,15 @@ namespace AgendaApp.Services.Contabilidad
         // (también una caja abierta desde un día anterior que sigue sin cerrar: el efectivo salió de ella).
         // Un día anterior sin caja abierta no toca ninguna caja (su arqueo ya se cerró con su nota de diferencia).
         // Con "Exigir caja abierta" y sin caja, el efectivo de hoy no se registra.
+        // R-02 (OpenIA v0.4/v0.5): la regla, aparte para probarla sin depender del reloj (Tests/ReglasCajaTests.cs)
+        public static bool SaleDeLaCajaAbierta(DateTime abiertaDesde, DateTime fecha, DateTime hoy) =>
+            fecha.Date <= hoy.Date && abiertaDesde.Date <= fecha.Date;
+
         private async Task<(Guid? Sesion, string? Error)> SesionParaSalidaAsync(Guid businessId, DateTime fecha, string metodo)
         {
             if (metodo != Efectivo || fecha.Date > FechaColombia.Hoy) return (null, null);
             var abierta = await _bloqueo.CajaAbiertaAsync(businessId);
-            if (abierta != null && abierta.BusinessDate.Date <= fecha.Date) return (abierta.CashSessionId, null);
+            if (abierta != null && SaleDeLaCajaAbierta(abierta.BusinessDate, fecha, FechaColombia.Hoy)) return (abierta.CashSessionId, null);
             if (fecha.Date != FechaColombia.Hoy) return (null, null);
             return await _caja.RequiereCajaAsync(businessId) ? (null, SinCaja) : (null, null);
         }
@@ -694,10 +698,13 @@ namespace AgendaApp.Services.Contabilidad
             if (sinCaja != null) return ServiceResult<GastoDto>.Conflict(sinCaja);
             if (sesionGasto == null && await CajaCuadradaAsync(businessId, fecha, metodo))
                 return ServiceResult<GastoDto>.Conflict("La caja de ese día ya se cuadró: los gastos en efectivo de ese día ya no cambian.");
+            // Al editar, el aporte automático anterior se anula y se vuelve a calcular con el valor nuevo (H-35)
+            var aporteAnterior = id != null ? await _caja.AnularAportesDeAsync(businessId, e.ExpenseId, byUserId, "El gasto se editó: el aporte se recalcula") : 0;
             if (sesionGasto is Guid sg)
             {
-                var yaIncluido = id != null && e.CashSessionId == sg ? e.Amount : 0;
-                var (falta, faltante) = await _caja.FaltanteAsync(businessId, sg, Dinero.Redondear(dto.Amount), yaIncluido, dto.CoverShortfall, byUserId, "el gasto");
+                var yaIncluido = (id != null && e.CashSessionId == sg ? e.Amount : 0) - aporteAnterior;
+                var (falta, faltante) = await _caja.FaltanteAsync(businessId, sg, e.ExpenseId, Dinero.Redondear(dto.Amount), yaIncluido,
+                    dto.CoverShortfall || aporteAnterior > 0, byUserId, $"el gasto \"{(dto.Concept.Trim().Length <= 100 ? dto.Concept.Trim() : dto.Concept.Trim()[..100])}\"");
                 if (falta != null) return ServiceResult<GastoDto>.Conflict(falta, CajaService.FaltaEfectivo, faltante);
             }
             e.CashSessionId = sesionGasto;
@@ -738,6 +745,7 @@ namespace AgendaApp.Services.Contabilidad
             e.VoidReason = motivo.Trim();
             e.VoidedByUserId = byUserId;
             _audit.Registrar(businessId, byUserId, AuditEntities.Expense, e.ExpenseId, AuditActions.Void, e.Amount, Foto(e), null, e.VoidReason);
+            await _caja.AnularAportesDeAsync(businessId, e.ExpenseId, byUserId, $"Se anuló el gasto que lo originó: {e.VoidReason}");
             await AgendaApp.Middleware.PuntoDePrueba.EsperarAsync();
             await _context.SaveChangesAsync();
             await b.ConfirmarAsync();
@@ -1233,15 +1241,16 @@ namespace AgendaApp.Services.Contabilidad
             if (sinCaja != null) return ServiceResult<AnticipoDto>.Conflict(sinCaja);
             if (sesionAnticipo == null && await CajaCuadradaAsync(businessId, fecha, metodo))
                 return ServiceResult<AnticipoDto>.Conflict("La caja de ese día ya se cuadró: registra el anticipo en efectivo con la fecha de hoy.");
+            var anticipoId = Guid.NewGuid();
             if (sesionAnticipo is Guid sa)
             {
-                var (falta, faltante) = await _caja.FaltanteAsync(businessId, sa, Dinero.Redondear(dto.Amount), 0, dto.CoverShortfall, byUserId, "el anticipo");
+                var (falta, faltante) = await _caja.FaltanteAsync(businessId, sa, anticipoId, Dinero.Redondear(dto.Amount), 0, dto.CoverShortfall, byUserId, "el anticipo");
                 if (falta != null) return ServiceResult<AnticipoDto>.Conflict(falta, CajaService.FaltaEfectivo, faltante);
             }
 
             var a = new WorkerAdvance
             {
-                AdvanceId = Guid.NewGuid(), BusinessId = businessId, UserId = userId, Date = fecha, Amount = Dinero.Redondear(dto.Amount),
+                AdvanceId = anticipoId, BusinessId = businessId, UserId = userId, Date = fecha, Amount = Dinero.Redondear(dto.Amount),
                 Method = metodo, Note = Limpio(dto.Note), RecordedByUserId = byUserId, CreatedAt = DateTime.UtcNow,
                 CashSessionId = sesionAnticipo, WorkerConsent = true, ConsentNote = Limpio(dto.ConsentNote)
             };
@@ -1271,6 +1280,7 @@ namespace AgendaApp.Services.Contabilidad
             a.VoidReason = motivo.Trim();
             a.VoidedByUserId = byUserId;
             _audit.Registrar(businessId, byUserId, AuditEntities.Advance, a.AdvanceId, AuditActions.Void, a.Amount, Foto(a), null, a.VoidReason);
+            await _caja.AnularAportesDeAsync(businessId, a.AdvanceId, byUserId, $"Se anuló el anticipo que lo originó: {a.VoidReason}");
             await AgendaApp.Middleware.PuntoDePrueba.EsperarAsync();
             await _context.SaveChangesAsync();
             await b.ConfirmarAsync();

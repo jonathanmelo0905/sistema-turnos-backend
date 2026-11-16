@@ -24,7 +24,7 @@ namespace AgendaApp.Services.Contabilidad
 
     public class ExportacionContable : IExportacionContable
     {
-        public const string VersionEsquema = "1.2";
+        public const string VersionEsquema = "1.3";
         public const int MaxDias = 366;
         private static readonly CultureInfo Inv = CultureInfo.InvariantCulture;
 
@@ -343,6 +343,19 @@ namespace AgendaApp.Services.Contabilidad
                     s.OpeningNote, s.ClosedAt, s.ClosedByUserId, s.Expected, s.Counted, s.Difference, s.RetainedForNext, s.CloseNote,
                     Relevos = _db.CashHandovers.Count(h => h.CashSessionId == s.CashSessionId)
                 }).ToListAsync();
+            // H-36 (sexta revisión de Claudia): gastos y anticipos en efectivo de los días de una caja cerrada, registrados
+            // después de su cierre y sin caja. No cambian el arqueo cerrado, pero pueden explicar su faltante: van en la misma fila.
+            var sinCaja = (await _db.Expenses.AsNoTracking().Where(e => e.BusinessId == businessId && e.Method == "Efectivo" && e.CashSessionId == null && e.VoidedAt == null && e.Date >= from)
+                    .Select(e => new { e.Date, e.CreatedAt, e.Amount }).ToListAsync())
+                .Concat(await _db.WorkerAdvances.AsNoTracking().Where(a => a.BusinessId == businessId && a.Method == "Efectivo" && a.CashSessionId == null && a.VoidedAt == null && a.Date >= from)
+                    .Select(a => new { a.Date, a.CreatedAt, a.Amount }).ToListAsync())
+                .ToList();
+            decimal? Posteriores(DateTime dia, DateTime? cerrada)
+            {
+                if (cerrada is not DateTime c) return null;
+                var hasta = TimeZoneInfo.ConvertTimeFromUtc(DateTime.SpecifyKind(c, DateTimeKind.Utc), FechaColombia.Zona).Date;
+                return sinCaja.Where(x => x.Date.Date >= dia.Date && x.Date.Date <= hasta && x.CreatedAt > c).Sum(x => x.Amount);
+            }
             archivos.Add(Tabla("sesiones_caja.csv", "Sesiones de caja por fecha operativa (el acta completa de cada una está en el panel).", cajas,
                 new("caja", "Consecutivo CAJ-0000", x => $"CAJ-{x.Number:0000}"),
                 new("caja_id", "Identificador", x => x.CashSessionId),
@@ -366,6 +379,7 @@ namespace AgendaApp.Services.Contabilidad
                 new("diferencia", "Contado − esperado", x => x.Difference),
                 new("queda_para_siguiente", "Base que queda para la siguiente caja", x => x.RetainedForNext),
                 new("nota_cierre", "Explicación de la diferencia", x => x.CloseNote),
+                new("salidas_efectivo_despues_del_cierre", "Gastos y anticipos en efectivo de los días de esta caja registrados después de su cierre (no cambian el arqueo; pueden explicar un faltante)", x => Posteriores(x.BusinessDate, x.ClosedAt)),
                 new("relevos", "Cantidad de relevos de responsable", x => x.Relevos)));
 
             // 10. Movimientos de caja (manuales y lo que sale al cerrar) y consignaciones de la caja fuerte

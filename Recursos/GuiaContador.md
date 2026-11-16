@@ -1,4 +1,4 @@
-# Guía para el contador · Azuenda · versión 1.3
+# Guía para el contador · Azuenda · versión 1.4
 
 Esta guía acompaña cada exportación contable de Azuenda. Explica de dónde sale cada cifra y qué información trae el paquete, para que el contador del negocio la aproveche.
 
@@ -146,7 +146,7 @@ Azuenda no hace lo siguiente. Si el negocio lo necesita, debe resolverlo con su 
 16. Un servicio antiguo sin precio congelado cuenta 0 ("precio histórico no disponible"); nunca se usa el precio actual del catálogo.
 17. Las cifras son tan completas como los registros del negocio. Un cobro o un gasto que no se registra no aparece.
 18. Los días son de Colombia (America/Bogota).
-19. Un gasto en efectivo registrado después de cerrar la caja de ese día no se liga a esa caja: su arqueo ya mostró el faltante. Toda diferencia de caja lleva una nota de al menos 15 caracteres que la explica: léala antes de interpretar la diferencia. (Cuando una salida es mayor que lo que hay en la caja, el sistema registra antes el aporte del dueño por lo que falta: en `movimientos_caja.csv` sale como "Aporte del dueño" con el motivo "Lo que faltaba para…".)
+19. Un gasto o anticipo en efectivo registrado después de cerrar la caja de ese día no se liga a esa caja: su arqueo ya mostró el faltante. Para unirlos, `sesiones_caja.csv` trae en la misma fila `salidas_efectivo_despues_del_cierre` (lo registrado después para los días de esa caja), junto a `diferencia` y `nota_cierre` (al menos 15 caracteres). (Cuando una salida es mayor que lo que hay en la caja, el sistema registra antes el aporte del dueño por lo que falta: en `movimientos_caja.csv` sale como "Aporte del dueño" con el motivo "Lo que faltaba para…" y, en `referencia`, el identificador de la salida que lo originó. Si esa salida se anula, el aporte se anula con ella.)
 
 ## 8. Evidencia de integridad
 
@@ -160,6 +160,7 @@ Azuenda no hace lo siguiente. Si el negocio lo necesita, debe resolverlo con su 
 | Versión de la guía | Esquema de exportación | Fecha | Cambio |
 |---|---|---|---|
 | 1 | 1.0 | 2026-11-15 | Primera versión, tras tres rondas de auditoría contable externa |
+| 1.4 | 1.3 | 2026-11-16 | `sesiones_caja.csv` con `salidas_efectivo_despues_del_cierre`; el aporte automático del dueño se anula con la salida que lo originó |
 | 1.3 | 1.2 | 2026-11-16 | Verificación de cierre de los auditores: `liquidaciones_personal.csv` con `esquema_detalle`, `calculo_base` y `calculo_variable`; valores en español en todos los archivos (antes: Closed, Held, Mixed…); propina "Pagada en la liquidación"; origen de la base de la primera caja; "datos personales limitados"; límite 19 (faltantes de caja); la caja nunca queda en negativo: lo que falta se registra como aporte del dueño |
 | 1.2 | 1.1 | 2026-11-15 | Segunda revisión del contador: total de cartera pendiente; `costo_equipo_periodo.csv` con el cálculo del costo estimado por persona; campo de estado de cada archivo para filtrar; autorización registrada en anulaciones y rectificativos; explicación obligatoria de las diferencias de caja y origen de la base; propinas (Ley 1935) a la vista en el punto 2 |
 | 1.1 | 1.0 | 2026-11-15 | Aviso de alcance (herramienta de apoyo). Ajustes de un contador público: la producción no es ingreso contable; "no pagó" es cartera, no pérdida; el resultado operativo es un indicador de gestión; naturaleza por tipo de vínculo y de anticipo; propinas según la Ley 1935 de 2018; límites tributarios, laborales y financieros |

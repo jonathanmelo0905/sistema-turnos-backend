@@ -28,7 +28,9 @@ namespace AgendaApp.Services.Contabilidad
         Task<ServiceResult<SesionCajaDto>> RelevarAsync(Guid businessId, Guid id, Guid byUserId, RelevoCajaDto dto);
         Task<ServiceResult<SesionCajaDto>> MovimientoAsync(Guid businessId, Guid id, Guid byUserId, MovimientoCajaDto dto);
         // Una salida que dejaría la caja en negativo: sin "cubrir" dice cuánto falta; con "cubrir" registra antes el aporte del dueño
-        Task<(string? Error, decimal Faltante)> FaltanteAsync(Guid businessId, Guid sesionId, decimal salida, decimal yaIncluido, bool cubrir, Guid byUserId, string que);
+        Task<(string? Error, decimal Faltante)> FaltanteAsync(Guid businessId, Guid sesionId, Guid salidaId, decimal salida, decimal yaIncluido, bool cubrir, Guid byUserId, string que);
+        // H-35: los aportes automáticos de una salida (Reference = su id). Al anularla se anulan con ella; al editarla se rehacen
+        Task<decimal> AnularAportesDeAsync(Guid businessId, Guid salidaId, Guid byUserId, string motivo);
         Task<ServiceResult<SesionCajaDto>> AnularMovimientoAsync(Guid businessId, Guid id, Guid movementId, Guid byUserId, string motivo);
         Task<ServiceResult<SesionCajaDto>> CerrarAsync(Guid businessId, Guid id, Guid byUserId, CerrarCajaDto dto);
 
@@ -354,7 +356,7 @@ namespace AgendaApp.Services.Contabilidad
         private static string DetalleManual(CashMovement m) => string.Join(" · ", new[]
         {
             m.Place == null ? null : (m.Type == CashMovementTypes.In ? "Desde " : "A ") + CashPlaces.Nombre(m.Place).ToLowerInvariant(),
-            m.ReceiverName, m.Reference == null ? null : "Ref. " + m.Reference, m.Reason
+            m.ReceiverName, m.Reference == null || Guid.TryParse(m.Reference, out _) ? null : "Ref. " + m.Reference, m.Reason   // un Guid es la salida de un aporte automático (H-35): el motivo ya la nombra
         }.Where(x => !string.IsNullOrWhiteSpace(x)));
 
         public Task<EstadoCajaDto> EstadoAsync(Guid businessId, bool puedeOperar) => EstadoAsync(businessId, puedeOperar, false);
@@ -538,7 +540,7 @@ namespace AgendaApp.Services.Contabilidad
         // se responde cuánto falta (409 FaltaEfectivo); con "cubrir" primero se registra un aporte del dueño por esa diferencia,
         // y así el arqueo cuadra. Lo llama quien ya tiene el bloqueo de la empresa y la sesión abierta.
         // yaIncluido: lo que esa misma salida ya resta del esperado (al editar un gasto ligado a esta caja).
-        public async Task<(string? Error, decimal Faltante)> FaltanteAsync(Guid businessId, Guid sesionId, decimal salida, decimal yaIncluido, bool cubrir, Guid byUserId, string que)
+        public async Task<(string? Error, decimal Faltante)> FaltanteAsync(Guid businessId, Guid sesionId, Guid salidaId, decimal salida, decimal yaIncluido, bool cubrir, Guid byUserId, string que)
         {
             var s = await _context.CashSessions.AsNoTracking().FirstAsync(x => x.CashSessionId == sesionId && x.BusinessId == businessId);
             var hay = (await ArmarAsync(s, new())).Expected + yaIncluido;
@@ -549,12 +551,31 @@ namespace AgendaApp.Services.Contabilidad
             var m = new CashMovement
             {
                 MovementId = Guid.NewGuid(), CashSessionId = sesionId, BusinessId = businessId, Type = CashMovementTypes.In, Amount = faltante,
-                Reason = $"Lo que faltaba para {que}", At = DateTime.UtcNow, RecordedByUserId = byUserId, Nature = CashNatures.OwnerContribution
+                Reason = $"Lo que faltaba para {que}", At = DateTime.UtcNow, RecordedByUserId = byUserId, Nature = CashNatures.OwnerContribution,
+                Reference = salidaId.ToString()
             };
             _context.CashMovements.Add(m);
             _audit.Registrar(businessId, byUserId, AuditEntities.CashMovement, m.MovementId, AuditActions.Create, faltante, null,
-                new { s.Code, m.Type, m.Amount, m.Reason, m.Nature });
+                new { s.Code, m.Type, m.Amount, m.Reason, m.Nature, m.Reference });
             return (null, faltante);
+        }
+
+        // H-35 (sexta revisión de Claudia): si se anula solo la salida, su aporte seguiría sumando al esperado y el cierre
+        // mostraría un faltante falso. Se anulan juntos, en la misma transacción. Devuelve lo que sumaban.
+        public async Task<decimal> AnularAportesDeAsync(Guid businessId, Guid salidaId, Guid byUserId, string motivo)
+        {
+            var referencia = salidaId.ToString();
+            var aportes = await _context.CashMovements.Where(m => m.BusinessId == businessId && m.Reference == referencia
+                && m.Nature == CashNatures.OwnerContribution && m.Type == CashMovementTypes.In && m.VoidedAt == null && !m.AtClose).ToListAsync();
+            foreach (var m in aportes)
+            {
+                m.VoidedAt = DateTime.UtcNow;
+                m.VoidReason = motivo.Length <= 300 ? motivo : motivo[..300];
+                m.VoidedByUserId = byUserId;
+                _audit.Registrar(businessId, byUserId, AuditEntities.CashMovement, m.MovementId, AuditActions.Void, m.Amount,
+                    new { m.Type, m.Amount, m.Reason, m.Nature, m.Reference }, null, m.VoidReason);
+            }
+            return aportes.Sum(m => m.Amount);
         }
 
         public async Task<ServiceResult<SesionCajaDto>> MovimientoAsync(Guid businessId, Guid id, Guid byUserId, MovimientoCajaDto dto)
