@@ -194,11 +194,13 @@ namespace AgendaApp.Context
         // P5: vigencia de las tarjetas de regalo vendidas, en meses desde la venta (mínimo 12, SIC; solo se sube)
         public int GiftCardValidityMonths { get; set; } = 12;
 
-        // Colores de la marca (#RRGGBB), hasta 3 (Services/ColoresMarca.cs). Hoy: certificado y página del regalo; a futuro,
-        // la web de la empresa. Solo el principal hace falta: los otros se calculan. null = el índigo de Azuenda
+        // Colores de la marca (#RRGGBB), hasta 3 (Services/ColoresMarca.cs). Se usan en el certificado, la página del regalo
+        // y, con BrandOnWeb, en la web de la empresa. Solo el principal hace falta: los otros se calculan. null = el índigo de Azuenda
         [System.ComponentModel.DataAnnotations.MaxLength(9)] public string? BrandPrimary { get; set; }
         [System.ComponentModel.DataAnnotations.MaxLength(9)] public string? BrandSecondary { get; set; }
         [System.ComponentModel.DataAnnotations.MaxLength(9)] public string? BrandAccent { get; set; }
+        // La página web de la empresa usa sus colores (si hay principal); si no, el índigo de Azuenda
+        public bool BrandOnWeb { get; set; }
 
         // Propietario principal (quien registró la empresa): ningún otro Owner lo desactiva ni le quita el rol.
         public Guid? OwnerUserId { get; set; }

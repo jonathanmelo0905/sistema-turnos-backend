@@ -102,6 +102,7 @@ namespace AgendaApp.Services
             if (dto.BrandPrimary != null) business.BrandPrimary = ColoresMarca.Normalizar(dto.BrandPrimary);
             if (dto.BrandSecondary != null) business.BrandSecondary = ColoresMarca.Normalizar(dto.BrandSecondary);
             if (dto.BrandAccent != null) business.BrandAccent = ColoresMarca.Normalizar(dto.BrandAccent);
+            if (dto.BrandOnWeb.HasValue) business.BrandOnWeb = dto.BrandOnWeb.Value;
             if (dto.ShowServiceNotice.HasValue)
             {
                 var titulo = Clean(dto.ServiceNoticeTitle);
@@ -162,6 +163,7 @@ namespace AgendaApp.Services
             BrandPrimary = business.BrandPrimary,
             BrandSecondary = business.BrandSecondary,
             BrandAccent = business.BrandAccent,
+            BrandOnWeb = business.BrandOnWeb,
             AskBirthday = business.AskBirthday,
             ShowServiceNotice = business.ShowServiceNotice,
             ServiceNoticeTitle = business.ServiceNoticeTitle,

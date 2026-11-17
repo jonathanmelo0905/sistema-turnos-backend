@@ -61,7 +61,8 @@ namespace AgendaApp.Services
                 return new PublicBusinessDto
                 {
                     BusinessId = b.BusinessId, Slug = b.Slug!, Name = b.Name, LogoUrl = b.LogoUrl,
-                    Unavailable = true, BookingPaused = true
+                    Unavailable = true, BookingPaused = true,
+                    Theme = PublicThemeDto.De(b.BrandOnWeb, b.BrandPrimary, b.BrandSecondary, b.BrandAccent)
                 };
             var pausada = b.EstaPausada(DateTime.UtcNow);
 
@@ -177,7 +178,8 @@ namespace AgendaApp.Services
                 AskBirthday = b.AskBirthday,
                 ServiceNotice = b.ShowServiceNotice && !string.IsNullOrWhiteSpace(b.ServiceNoticeTitle)
                     ? new PublicServiceNoticeDto { Title = b.ServiceNoticeTitle!, Text = b.ServiceNoticeText }
-                    : null
+                    : null,
+                Theme = PublicThemeDto.De(b.BrandOnWeb, b.BrandPrimary, b.BrandSecondary, b.BrandAccent)
             };
         }
 

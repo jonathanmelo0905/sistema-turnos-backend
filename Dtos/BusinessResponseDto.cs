@@ -33,6 +33,7 @@ namespace AgendaApp.Dtos
         public string? BrandPrimary { get; set; }
         public string? BrandSecondary { get; set; }
         public string? BrandAccent { get; set; }
+        public bool BrandOnWeb { get; set; }
         public bool AskBirthday { get; set; }
         public bool ShowServiceNotice { get; set; }
         public string? ServiceNoticeTitle { get; set; }

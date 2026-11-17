@@ -74,6 +74,8 @@ namespace AgendaApp.Dtos
         public string? BrandSecondary { get; set; }
         [RegularExpression("^(|#[0-9A-Fa-f]{6})$", ErrorMessage = "El color debe ser #RRGGBB.")]
         public string? BrandAccent { get; set; }
+        // Usar los colores en la página web (null = no cambia)
+        public bool? BrandOnWeb { get; set; }
     }
 
     public class BusinessVisibilityDto

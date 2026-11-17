@@ -46,6 +46,26 @@ namespace AgendaApp.Dtos
         // Formulario de reserva: pedir el cumpleaños (opcional para el cliente) y aviso al elegir servicio (null = sin aviso)
         public bool AskBirthday { get; set; }
         public PublicServiceNoticeDto? ServiceNotice { get; set; }
+
+        // Colores de la marca para la web (null = el índigo de Azuenda)
+        public PublicThemeDto? Theme { get; set; }
+    }
+
+    public class PublicThemeDto
+    {
+        public string Primary { get; set; } = null!;
+        public string Secondary { get; set; } = null!;
+        public string Accent { get; set; } = null!;
+        // Texto legible sobre el principal (blanco u oscuro)
+        public string OnPrimary { get; set; } = null!;
+
+        // Solo si la empresa lo pidió y tiene principal
+        public static PublicThemeDto? De(bool enWeb, string? principal, string? secundario, string? acento)
+        {
+            if (!enWeb || !AgendaApp.Services.ColoresMarca.EsValido(principal)) return null;
+            var t = AgendaApp.Services.ColoresMarca.Resolver(principal, secundario, acento);
+            return new PublicThemeDto { Primary = t.Principal, Secondary = t.Secundario, Accent = t.Acento, OnPrimary = t.TextoSobrePrincipal };
+        }
     }
 
     public class PublicServiceNoticeDto
@@ -362,6 +382,7 @@ namespace AgendaApp.Dtos
         public string Status { get; set; } = null!;
         public bool Confirmed { get; set; }
         public bool CanConfirm { get; set; }
+        public PublicThemeDto? Theme { get; set; }
     }
 
     public class PublicConfirmRequestDto

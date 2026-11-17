@@ -687,6 +687,9 @@ namespace AgendaApp.Migrations
                         .HasMaxLength(9)
                         .HasColumnType("varchar(9)");
 
+                    b.Property<bool>("BrandOnWeb")
+                        .HasColumnType("tinyint(1)");
+
                     b.Property<string>("BrandPrimary")
                         .HasMaxLength(9)
                         .HasColumnType("varchar(9)");

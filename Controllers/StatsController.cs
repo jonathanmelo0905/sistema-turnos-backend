@@ -30,6 +30,9 @@ namespace AgendaApp.Controllers
             if (userId.HasValue && !await _tenant.UserInBusinessAsync(userId.Value)) return NotFound();
             var hasta = to ?? DateTime.Today;
             var desde = from ?? hasta.AddDays(-29);
+            // Un día (desde = hasta) o un rango de hasta 366 días
+            if (desde.Date > hasta.Date) return BadRequest("La fecha inicial no puede ser posterior a la final.");
+            if ((hasta.Date - desde.Date).TotalDays + 1 > 366) return BadRequest("Elige un periodo de hasta 366 días.");
             var r = await _stats.GetAsync(_tenant.BusinessId, desde, hasta, userId);
             r.ScopedToUser = soloSuyos;
             return Ok(r);

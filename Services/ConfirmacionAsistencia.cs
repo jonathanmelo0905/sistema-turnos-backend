@@ -94,6 +94,7 @@ namespace AgendaApp.Services
             Slug = a.Business.Slug,
             LogoUrl = a.Business.LogoUrl,
             Address = a.Business.Address,
+            Theme = PublicThemeDto.De(a.Business.BrandOnWeb, a.Business.BrandPrimary, a.Business.BrandSecondary, a.Business.BrandAccent),
             AppointmentId = a.AppointmentId,
             Code = a.AppointmentId.ToString("N")[..8].ToUpperInvariant(),
             ClientFirstName = (a.Client.Name ?? "").Split(' ', StringSplitOptions.RemoveEmptyEntries).FirstOrDefault() ?? "",
