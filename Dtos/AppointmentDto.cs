@@ -82,6 +82,10 @@ namespace AgendaApp.Dtos
 
         [EmailAddress, MaxLength(150)]
         public string? Email { get; set; }
+
+        // Cumpleaños opcional (día y mes); solo se guarda al crear el cliente
+        public byte? BirthDay { get; set; }
+        public byte? BirthMonth { get; set; }
     }
 
     // Reserva desde el panel (mostrador). El fin se calcula con la duración del servicio.

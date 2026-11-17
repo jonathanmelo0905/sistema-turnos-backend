@@ -408,6 +408,8 @@ namespace AgendaApp.Context
             modelBuilder.Entity<Expense>().HasIndex(x => x.CashSessionId).HasDatabaseName("IX_Expenses_CashSession");
             modelBuilder.Entity<WorkerAdvance>().HasIndex(x => x.CashSessionId).HasDatabaseName("IX_WorkerAdvances_CashSession");
             modelBuilder.Entity<Business>().Property(b => b.RequireOpenCash).HasDefaultValue(true);
+            modelBuilder.Entity<Business>().Property(b => b.AskBirthday).HasDefaultValue(false);
+            modelBuilder.Entity<Business>().Property(b => b.ShowServiceNotice).HasDefaultValue(false);
 
             // Cierres rectificativos y ajustes posteriores (docs/FINANZAS.md, F5)
             ColN<PayClosure>(x => x.ReplacesClosureId); ColN<PayClosure>(x => x.ReplacedByClosureId); ColN<PayClosure>(x => x.ReplacedByUserId);

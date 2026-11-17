@@ -98,6 +98,16 @@ namespace AgendaApp.Services
             if (dto.AutoReminder2h.HasValue) business.AutoReminder2h = dto.AutoReminder2h.Value;
             if (dto.TeamEditsPublicProfile.HasValue) business.TeamEditsPublicProfile = dto.TeamEditsPublicProfile.Value;
             if (dto.ProtectClientContact.HasValue) business.ProtectClientContact = dto.ProtectClientContact.Value;
+            if (dto.AskBirthday.HasValue) business.AskBirthday = dto.AskBirthday.Value;
+            if (dto.ShowServiceNotice.HasValue)
+            {
+                var titulo = Clean(dto.ServiceNoticeTitle);
+                if (dto.ShowServiceNotice.Value && titulo == null)
+                    return ServiceResult<BusinessResponseDto>.BadRequest("Escribe el título del aviso de servicios o desactívalo.");
+                business.ShowServiceNotice = dto.ShowServiceNotice.Value;
+                business.ServiceNoticeTitle = titulo;
+                business.ServiceNoticeText = Clean(dto.ServiceNoticeText);
+            }
 
             if (!string.IsNullOrWhiteSpace(dto.Slug))
             {
@@ -146,6 +156,10 @@ namespace AgendaApp.Services
             AutoReminder2h = business.AutoReminder2h,
             TeamEditsPublicProfile = business.TeamEditsPublicProfile,
             ProtectClientContact = business.ProtectClientContact,
+            AskBirthday = business.AskBirthday,
+            ShowServiceNotice = business.ShowServiceNotice,
+            ServiceNoticeTitle = business.ServiceNoticeTitle,
+            ServiceNoticeText = business.ServiceNoticeText,
             PlanId = business.PlanId,
             CreatedAt = business.CreatedAt,
             Users = business.Users.Select(u => new UserResponseDto

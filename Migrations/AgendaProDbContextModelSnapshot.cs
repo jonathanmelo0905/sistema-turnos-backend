@@ -573,6 +573,11 @@ namespace AgendaApp.Migrations
                     b.Property<bool>("AllowOutOfHoursBooking")
                         .HasColumnType("tinyint(1)");
 
+                    b.Property<bool>("AskBirthday")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("tinyint(1)")
+                        .HasDefaultValue(false);
+
                     b.Property<bool>("AutoPaused")
                         .HasColumnType("tinyint(1)");
 
@@ -720,11 +725,24 @@ namespace AgendaApp.Migrations
                     b.Property<DateTime?>("ReviewedAt")
                         .HasColumnType("datetime(6)");
 
+                    b.Property<string>("ServiceNoticeText")
+                        .HasMaxLength(600)
+                        .HasColumnType("varchar(600)");
+
+                    b.Property<string>("ServiceNoticeTitle")
+                        .HasMaxLength(90)
+                        .HasColumnType("varchar(90)");
+
                     b.Property<DateTime?>("SetupEndsAt")
                         .HasColumnType("datetime(6)");
 
                     b.Property<bool>("ShowOnLanding")
                         .HasColumnType("tinyint(1)");
+
+                    b.Property<bool>("ShowServiceNotice")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("tinyint(1)")
+                        .HasDefaultValue(false);
 
                     b.Property<string>("Slug")
                         .HasMaxLength(80)
@@ -1248,6 +1266,12 @@ namespace AgendaApp.Migrations
                     b.Property<string>("AccessCodeHash")
                         .HasMaxLength(64)
                         .HasColumnType("varchar(64)");
+
+                    b.Property<byte?>("BirthDay")
+                        .HasColumnType("tinyint unsigned");
+
+                    b.Property<byte?>("BirthMonth")
+                        .HasColumnType("tinyint unsigned");
 
                     b.Property<bool>("Blocked")
                         .HasColumnType("tinyint(1)");

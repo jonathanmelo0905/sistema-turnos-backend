@@ -160,6 +160,15 @@ namespace AgendaApp.Context
         // de los clientes (quien atiende el turno deja de verlos). Ver ContactoCliente.
         public bool ProtectClientContact { get; set; } = false;
 
+        // Formulario de reserva web: pedir el cumpleaños (día y mes, opcional para el cliente)
+        public bool AskBirthday { get; set; } = false;
+        // Aviso al elegir servicio (p. ej. "precio base, puede tener adicionales"): título en negrita y explicación con "Ver más"
+        public bool ShowServiceNotice { get; set; } = false;
+        [MaxLength(90)]
+        public string? ServiceNoticeTitle { get; set; }
+        [MaxLength(600)]
+        public string? ServiceNoticeText { get; set; }
+
         // Contabilidad: NIT o documento que sale en los comprobantes y si las propinas se entregan en el cierre
         // (true: se suman al pago del trabajador; false: ya se le entregaron al momento y solo se informan)
         [MaxLength(40)]

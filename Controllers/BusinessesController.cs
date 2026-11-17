@@ -54,6 +54,7 @@ namespace AgendaApp.Controllers
             var result = await _businessService.UpdateBusinessAsync(businessId, dto);
             return result.ErrorType switch
             {
+                ServiceErrorType.BadRequest => BadRequest(result.Error),
                 ServiceErrorType.NotFound => NotFound(result.Error),
                 ServiceErrorType.Conflict => Conflict(result.Error),
                 _ => Ok(result.Data)

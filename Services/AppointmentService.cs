@@ -711,6 +711,8 @@ namespace AgendaApp.Services
             var email = string.IsNullOrWhiteSpace(dto.NewClient.Email) ? null : dto.NewClient.Email.Trim().ToLowerInvariant();
             if (phone != null && !Telefonos.Valido(phone))
                 return ServiceResult<Guid>.BadRequest("El celular debe tener entre 7 y 15 dígitos.");
+            if (!Cumpleanos.EsValido(dto.NewClient.BirthDay, dto.NewClient.BirthMonth))
+                return ServiceResult<Guid>.BadRequest(Cumpleanos.Invalido);
             var existing = await _context.Clients.FirstOrDefaultAsync(c => c.BusinessId == businessId &&
                 ((phone != null && c.Phone == phone) || (email != null && c.Email == email)));
             if (existing != null && !actualizarContacto)
@@ -735,6 +737,8 @@ namespace AgendaApp.Services
                 Name = dto.NewClient.Name.Trim(),
                 Phone = string.IsNullOrWhiteSpace(phone) ? null : phone,
                 Email = string.IsNullOrWhiteSpace(email) ? null : email,
+                BirthDay = dto.NewClient.BirthDay,
+                BirthMonth = dto.NewClient.BirthMonth,
                 CreatedAt = ahora
             };
             _context.Clients.Add(client);

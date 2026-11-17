@@ -30,6 +30,10 @@ namespace AgendaApp.Context
         // Última vez que aceptó términos y privacidad al reservar por la web
         public DateTime? TermsAcceptedAt { get; set; }
 
+        // Cumpleaños opcional (solo día y mes), si la empresa lo pide al reservar (Businesses.AskBirthday)
+        public byte? BirthDay { get; set; }
+        public byte? BirthMonth { get; set; }
+
         // Bloqueado por el negocio (p. ej. falta mucho): no puede reservar ni reprogramar por la web;
         // el personal sí puede agendarle desde el panel. Lo maneja la pestaña Clientes.
         public bool Blocked { get; set; }

@@ -168,7 +168,11 @@ namespace AgendaApp.Services
                 // Solo servicios que alguien presta
                 Services = pausada ? new() : services.Where(s => s.StaffIds.Count > 0).ToList(),
                 Staff = pausada ? new() : staff,
-                Valley = pausada ? null : valley
+                Valley = pausada ? null : valley,
+                AskBirthday = b.AskBirthday,
+                ServiceNotice = b.ShowServiceNotice && !string.IsNullOrWhiteSpace(b.ServiceNoticeTitle)
+                    ? new PublicServiceNoticeDto { Title = b.ServiceNoticeTitle!, Text = b.ServiceNoticeText }
+                    : null
             };
         }
 
@@ -186,6 +190,10 @@ namespace AgendaApp.Services
 
             if (!dto.AcceptTerms)
                 return ServiceResult<PublicBookResultDto>.BadRequest("Acepta los términos y la política de privacidad para reservar.");
+            // Cumpleaños: solo si la empresa lo pide; si no, se ignora lo que llegue
+            var pideCumple = b.AskBirthday && (dto.Client.BirthDay != null || dto.Client.BirthMonth != null);
+            if (pideCumple && !Cumpleanos.EsValido(dto.Client.BirthDay, dto.Client.BirthMonth))
+                return ServiceResult<PublicBookResultDto>.BadRequest(Cumpleanos.Invalido);
             // En la web se piden los dos (cuenta fácil): WhatsApp para avisos y correo para entrar sin contraseña
             var digits = Telefonos.Digitos(dto.Client.Phone);
             var correo = dto.Client.Email?.Trim().ToLowerInvariant() ?? "";
@@ -200,7 +208,7 @@ namespace AgendaApp.Services
             // para ese cliente sin código, pero sin abrir sesión (con solo saber un correo no se ven los turnos
             // de otra persona); entrar es opcional y se ofrece al final (CanSignIn). Con el código, sí se abre.
             // El WhatsApp puede repetirse entre personas (alguien que reserva para un familiar).
-            var nombre = dto.Client.Name.Trim();
+            var nombre = dto.Client.Name?.Trim() ?? "";
             var email = correo;
             var propio = await ClienteDeSesionAsync(b.BusinessId, accessToken);
             string? sesionNueva = null;          // token abierto aquí con el código (se entrega una sola vez)
@@ -253,6 +261,9 @@ namespace AgendaApp.Services
 
             if (propio?.Blocked == true)
                 return ServiceResult<PublicBookResultDto>.BadRequest(ClienteBloqueado);
+            // El correo es la llave: con un correo ya registrado (sin código) se conserva el nombre guardado
+            if (sinVerificar == null && nombre.Length < 2)
+                return ServiceResult<PublicBookResultDto>.BadRequest("Escribe tu nombre.");
 
             if (propio != null)
             {
@@ -326,12 +337,25 @@ namespace AgendaApp.Services
             // Correo registrado sin código y otro WhatsApp: se actualiza (decisión del usuario) y el correo de
             // confirmación, que llega al dueño del correo, lo avisa. El nombre guardado se conserva.
             string? aviso = null;
+            // Correo registrado sin código: lo que la persona cambie (WhatsApp, nombre, cumpleaños) se actualiza y el
+            // correo de confirmación, que llega al dueño del correo, lo avisa. Nombre vacío = se conserva el guardado.
+            var cambios = new List<string>();
             if (sinVerificar != null && client.Phone != tel)
             {
                 var habia = client.Phone != null;
                 client.Phone = tel;
-                if (habia) aviso = $"Actualizamos tu WhatsApp a {PistaCelular(tel)}. Si no fuiste tú, avísale a {b.Name}.";
+                if (habia) cambios.Add($"tu WhatsApp a {PistaCelular(tel)}");
             }
+            if (sinVerificar != null && nombre.Length >= 2 && !MismoNombre(client.Name, nombre))
+            {
+                client.Name = nombre;
+                cambios.Add("tu nombre");
+            }
+            if (sinVerificar != null && pideCumple && client.BirthMonth != null
+                && (client.BirthDay != dto.Client.BirthDay || client.BirthMonth != dto.Client.BirthMonth))
+                cambios.Add("tu cumpleaños");
+            if (cambios.Count > 0)
+                aviso = $"Actualizamos {UnirConY(cambios)}. Si no fuiste tú, avísale a {b.Name}.";
 
             // Contraseña opcional: solo en un cliente creado aquí o ya verificado (sesión o código) sin contraseña
             if (!string.IsNullOrEmpty(dto.Password) && (clienteNuevo || (propio != null && client.PasswordHash == null)))
@@ -343,6 +367,13 @@ namespace AgendaApp.Services
                 : clienteSinAcceso != null || sinVerificar != null ? null : NuevaSesion(client.ClientId));
             client.CreatedAt ??= DateTime.UtcNow;
             client.TermsAcceptedAt = DateTime.UtcNow;
+            // Cumpleaños: se pone si no tenía; si ya tenía, lo cambia quien entró (sesión o código) o quien reserva
+            // con su correo registrado (se avisa arriba). Un cliente reconocido solo por el WhatsApp no lo cambia.
+            if (pideCumple && (client.BirthMonth == null || clienteNuevo || propio != null || sinVerificar != null))
+            {
+                client.BirthDay = dto.Client.BirthDay;
+                client.BirthMonth = dto.Client.BirthMonth;
+            }
             await _context.SaveChangesAsync();
 
             _logger.LogInformation("Reserva web {Id} en {Slug} para cliente {ClientId}.", result.Data!.AppointmentId, slug, client.ClientId);
@@ -366,9 +397,11 @@ namespace AgendaApp.Services
             var correo = email.Trim().ToLowerInvariant();
             if (b == null || !NombreUsuario.CorreoValido(correo)) return new PublicContactHintResultDto();
             var c = await _context.Clients.Where(x => x.BusinessId == b.BusinessId && x.Email == correo && !x.Blocked)
-                .OrderBy(x => x.CreatedAt).Select(x => new { x.Phone }).FirstOrDefaultAsync();
+                .OrderBy(x => x.CreatedAt).Select(x => new { x.Phone, x.Name, x.BirthDay, x.BirthMonth }).FirstOrDefaultAsync();
             return c == null ? new PublicContactHintResultDto()
-                : new PublicContactHintResultDto { Known = true, PhoneHint = string.IsNullOrEmpty(c.Phone) ? null : PistaCelular(c.Phone) };
+                : new PublicContactHintResultDto { Known = true, PhoneHint = string.IsNullOrEmpty(c.Phone) ? null : PistaCelular(c.Phone),
+                    // Decisión del usuario: con el correo se rellenan nombre y cumpleaños (comodidad sobre privacidad)
+                    Name = c.Name, BirthDay = c.BirthDay, BirthMonth = c.BirthMonth, HasBirthday = c.BirthMonth != null };
         }
 
         // ••• ••• 4567
@@ -571,6 +604,10 @@ namespace AgendaApp.Services
         }
 
         // Compara nombres sin importar mayúsculas ni espacios de más
+        // "a", "a y b", "a, b y c"
+        private static string UnirConY(List<string> partes) =>
+            partes.Count == 1 ? partes[0] : string.Join(", ", partes.Take(partes.Count - 1)) + " y " + partes[^1];
+
         private static bool MismoNombre(string? a, string b) =>
             string.Equals(string.Join(' ', (a ?? "").Split(' ', StringSplitOptions.RemoveEmptyEntries)),
                 string.Join(' ', b.Split(' ', StringSplitOptions.RemoveEmptyEntries)), StringComparison.OrdinalIgnoreCase);

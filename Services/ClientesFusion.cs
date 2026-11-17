@@ -106,6 +106,7 @@ namespace AgendaApp.Services
                 queda.Phone ??= o.Phone;
                 queda.Email ??= o.Email;
                 queda.PasswordHash ??= o.PasswordHash;
+                if (queda.BirthMonth == null) { queda.BirthDay = o.BirthDay; queda.BirthMonth = o.BirthMonth; }
                 if (o.TermsAcceptedAt > (queda.TermsAcceptedAt ?? DateTime.MinValue)) queda.TermsAcceptedAt = o.TermsAcceptedAt;
                 if (!string.IsNullOrWhiteSpace(o.Notes) && (queda.Notes == null || !queda.Notes.Contains(o.Notes)))
                     queda.Notes = string.IsNullOrWhiteSpace(queda.Notes) ? o.Notes : queda.Notes + "\n" + o.Notes;

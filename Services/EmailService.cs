@@ -95,6 +95,15 @@ namespace AgendaApp.Services
                 if (string.IsNullOrWhiteSpace(replyTo)) replyTo = smtp["ReplyToPlataforma"];
             }
 
+            // Servidor de pruebas con datos copiados de producción: si Correo:RedirigirA tiene una dirección,
+            // todo correo va solo a ella (el destinatario real queda en el asunto) y nunca a los clientes reales
+            var redirigirA = _config["Correo:RedirigirA"];
+            if (!string.IsNullOrWhiteSpace(redirigirA))
+            {
+                subject = $"[Pruebas, era para {to}] {subject}";
+                to = redirigirA;
+            }
+
             var msg = new MimeMessage();
             msg.From.Add(new MailboxAddress(fromName ?? "Azuenda", from));
             msg.To.Add(MailboxAddress.Parse(to));

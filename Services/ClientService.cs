@@ -112,6 +112,8 @@ namespace AgendaApp.Services
                 return ServiceResult.BadRequest("El celular debe tener entre 7 y 15 dígitos.");
             if (!string.IsNullOrEmpty(correo) && !NombreUsuario.CorreoValido(correo))
                 return ServiceResult.BadRequest("El correo no es válido.");
+            if (!Cumpleanos.EsValido(client.BirthDay, client.BirthMonth))
+                return ServiceResult.BadRequest(Cumpleanos.Invalido);
             var email = string.IsNullOrEmpty(correo) ? null : correo;
 
             // Antes comparaba también los teléfonos vacíos (null == null) y chocaba con cualquier cliente sin celular
@@ -124,6 +126,8 @@ namespace AgendaApp.Services
             existingClient.Phone = telefono;
             existingClient.Email = email;
             existingClient.Notes = string.IsNullOrWhiteSpace(client.Notes) ? null : client.Notes.Trim();
+            existingClient.BirthDay = client.BirthDay;
+            existingClient.BirthMonth = client.BirthMonth;
 
             await _context.SaveChangesAsync();
 
@@ -315,6 +319,8 @@ namespace AgendaApp.Services
                 Resumen = resumen,
                 Notes = cliente.Notes,
                 TermsAcceptedAt = cliente.TermsAcceptedAt,
+                BirthDay = cliente.BirthDay,
+                BirthMonth = cliente.BirthMonth,
                 LastAccess = ultimoAcceso,
                 BlockedAt = cliente.BlockedAt,
                 BlockedReason = cliente.BlockedReason,

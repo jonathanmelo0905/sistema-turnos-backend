@@ -60,6 +60,13 @@ namespace AgendaApp.Dtos
         public bool? TeamEditsPublicProfile { get; set; }
         // Contacto protegido (null = no cambia)
         public bool? ProtectClientContact { get; set; }
+        // Formulario de reserva web (null = no cambia)
+        public bool? AskBirthday { get; set; }
+        public bool? ShowServiceNotice { get; set; }
+        [MaxLength(90)]
+        public string? ServiceNoticeTitle { get; set; }
+        [MaxLength(600)]
+        public string? ServiceNoticeText { get; set; }
     }
 
     public class BusinessVisibilityDto

@@ -16,8 +16,9 @@ WORKDIR /app
 COPY --from=build /app .
 # Carpeta de archivos subidos (fotos, logos, portadas). La imagen corre con el usuario
 # "app" (no root), así que debe ser su dueño; el volumen de Docker hereda ese permiso.
+# correos-dev: donde quedan los correos como .eml cuando no hay Smtp:Host (servidor devs con correos apagados)
 USER root
-RUN mkdir -p wwwroot/archivos && chown -R app:app wwwroot
+RUN mkdir -p wwwroot/archivos correos-dev && chown -R app:app wwwroot correos-dev
 USER app
 ENV ASPNETCORE_HTTP_PORTS=8080
 EXPOSE 8080

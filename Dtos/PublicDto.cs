@@ -40,6 +40,16 @@ namespace AgendaApp.Dtos
         public bool SetupMode { get; set; }
         // Prueba gratis terminada sin pago: la página no está disponible (solo nombre y logo)
         public bool Unavailable { get; set; }
+
+        // Formulario de reserva: pedir el cumpleaños (opcional para el cliente) y aviso al elegir servicio (null = sin aviso)
+        public bool AskBirthday { get; set; }
+        public PublicServiceNoticeDto? ServiceNotice { get; set; }
+    }
+
+    public class PublicServiceNoticeDto
+    {
+        public string Title { get; set; } = null!;
+        public string? Text { get; set; }
     }
 
     public class PublicCategoryDto
@@ -71,8 +81,9 @@ namespace AgendaApp.Dtos
     // ---- Reserva como invitado ----
     public class PublicClientDto
     {
-        [Required, MinLength(2), MaxLength(150)]
-        public string Name { get; set; } = null!;
+        // Obligatorio salvo con un correo ya registrado sin código: ahí se conserva el nombre guardado
+        [MaxLength(150)]
+        public string? Name { get; set; }
 
         // En la web los dos son obligatorios (cuenta fácil T2): WhatsApp para avisos, correo para entrar.
         // Opcionales aquí porque "Saved" (datos guardados) puede traer clientes viejos sin uno de los dos.
@@ -81,6 +92,10 @@ namespace AgendaApp.Dtos
 
         [EmailAddress, MaxLength(150)]
         public string? Email { get; set; }
+
+        // Cumpleaños opcional (solo si la empresa lo pide); van los dos o ninguno
+        public byte? BirthDay { get; set; }
+        public byte? BirthMonth { get; set; }
     }
 
     public class PublicBookDto
@@ -131,6 +146,11 @@ namespace AgendaApp.Dtos
     {
         public bool Known { get; set; }
         public string? PhoneHint { get; set; }   // "••• ••• 4567"
+        // Datos guardados para rellenar el formulario de Reservar (decisión del usuario: con el correo se rellenan)
+        public string? Name { get; set; }
+        public byte? BirthDay { get; set; }
+        public byte? BirthMonth { get; set; }
+        public bool HasBirthday { get; set; }
     }
 
     public class PublicAppointmentDto

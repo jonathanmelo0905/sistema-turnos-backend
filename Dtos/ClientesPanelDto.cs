@@ -81,6 +81,8 @@ namespace AgendaApp.Dtos
         public ClienteListaItemDto Resumen { get; set; } = new();
         public string? Notes { get; set; }
         public DateTime? TermsAcceptedAt { get; set; }
+        public byte? BirthDay { get; set; }
+        public byte? BirthMonth { get; set; }
         public DateTime? LastAccess { get; set; }
         public DateTime? BlockedAt { get; set; }
         public string? BlockedReason { get; set; }
