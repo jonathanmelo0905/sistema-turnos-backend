@@ -8,6 +8,7 @@ namespace AgendaApp.Services
     // Todo lo que ve y hace el cliente final sin iniciar sesión.
     public interface IPublicService
     {
+        Task<PromotionCheckResultDto?> PromoCheckAsync(string slug, PromotionCheckDto dto);
         Task<PublicBusinessDto?> GetBusinessAsync(string slug);
         Task<ServiceResult<PublicBookResultDto>> BookAsync(string slug, string? accessToken, PublicBookDto dto);
         Task<PublicContactHintResultDto> ContactHintAsync(string slug, string email);
@@ -36,10 +37,12 @@ namespace AgendaApp.Services
         private readonly ICorreoCitasService _correos;
 
         private readonly IEnlaceAccesoCliente _acceso;
+        private readonly AgendaApp.Services.Promociones.IPromocionesService _promos;
 
-        public PublicService(AgendaProDbContext context, IAppointmentService appointments, AvailabilityService availability, ILogger<PublicService> logger, INotificationService notify, IValleyService valley, ICorreoCitasService correos, IEnlaceAccesoCliente acceso)
+        public PublicService(AgendaProDbContext context, IAppointmentService appointments, AvailabilityService availability, ILogger<PublicService> logger, INotificationService notify, IValleyService valley, ICorreoCitasService correos, IEnlaceAccesoCliente acceso, AgendaApp.Services.Promociones.IPromocionesService promos)
         {
             _acceso = acceso;
+            _promos = promos;
             _context = context;
             _appointments = appointments;
             _availability = availability;
@@ -169,11 +172,29 @@ namespace AgendaApp.Services
                 Services = pausada ? new() : services.Where(s => s.StaffIds.Count > 0).ToList(),
                 Staff = pausada ? new() : staff,
                 Valley = pausada ? null : valley,
+                // Promociones automáticas vigentes para la web (P2)
+                Promotions = pausada ? new() : await _promos.PublicAsync(b.BusinessId),
                 AskBirthday = b.AskBirthday,
                 ServiceNotice = b.ShowServiceNotice && !string.IsNullOrWhiteSpace(b.ServiceNoticeTitle)
                     ? new PublicServiceNoticeDto { Title = b.ServiceNoticeTitle!, Text = b.ServiceNoticeText }
                     : null
             };
+        }
+
+        // Revisar un código promocional antes de reservar (P2). Con el correo, revisa también el límite por cliente
+        // y "solo clientes nuevos"; un código inexistente o inactivo responde siempre "Código no válido."
+        public async Task<PromotionCheckResultDto?> PromoCheckAsync(string slug, PromotionCheckDto dto)
+        {
+            var b = await FindBusinessAsync(slug);
+            if (b == null) return null;
+            if (b.PruebaVencida(FechaColombia.Hoy) || b.EstaPausada(DateTime.UtcNow))
+                return new PromotionCheckResultDto { Valid = false, Message = ReservasPausadas };
+            Guid? clientId = null;
+            var email = dto.Email?.Trim().ToLowerInvariant();
+            if (!string.IsNullOrEmpty(email))
+                clientId = await _context.Clients.Where(c => c.BusinessId == b.BusinessId && c.Email == email)
+                    .Select(c => (Guid?)c.ClientId).FirstOrDefaultAsync();
+            return await _promos.CheckAsync(b.BusinessId, AgendaApp.Context.PromotionChannels.Web, dto, clientId);
         }
 
         // Servicio de la empresa pausado: sin reservas ni cambios en línea (cancelar sí se puede)
@@ -318,7 +339,8 @@ namespace AgendaApp.Services
                 UserId = userId.Value,
                 ServiceId = dto.ServiceId,
                 Start = dto.Start,
-                Notes = dto.Notes
+                Notes = dto.Notes,
+                PromoCode = dto.PromoCode
             });
 
             if (!result.Success)
@@ -895,6 +917,11 @@ namespace AgendaApp.Services
                     Price = a.Price,
                     ListPrice = a.ListPrice,
                     ValleyDiscountPct = a.ValleyDiscountPct,
+                    // Promoción del turno (P3): nombre y descuento de su línea vigente
+                    PromotionName = _context.AppointmentDiscounts.Where(d => d.AppointmentId == a.AppointmentId && d.VoidedAt == null && d.Origin == DiscountOrigins.Promotion)
+                        .Select(d => _context.Promotions.Where(p => p.PromotionId == d.PromotionId).Select(p => p.Name).FirstOrDefault()).FirstOrDefault(),
+                    PromotionDiscount = _context.AppointmentDiscounts.Where(d => d.AppointmentId == a.AppointmentId && d.VoidedAt == null && d.Origin == DiscountOrigins.Promotion)
+                        .Select(d => (decimal?)d.Amount).FirstOrDefault(),
                     UserId = a.UserId,
                     StaffName = a.User.Name,
                     CancelReason = a.CancelReason,

@@ -98,6 +98,16 @@ namespace AgendaApp.Services
             await db.Appointments.Where(a => ids.Contains(a.ClientId)).ExecuteUpdateAsync(s => s.SetProperty(a => a.ClientId, queda.ClientId));
             await db.Reviews.Where(r => ids.Contains(r.ClientId)).ExecuteUpdateAsync(s => s.SetProperty(r => r.ClientId, queda.ClientId));
             await db.ClientSessions.Where(x => ids.Contains(x.ClientId)).ExecuteUpdateAsync(s => s.SetProperty(x => x.ClientId, queda.ClientId));
+            // Promociones (P2): los usos pasan al que queda; la lista de clientes de una promoción no se duplica
+            await db.PromotionRedemptions.Where(x => ids.Contains(x.ClientId)).ExecuteUpdateAsync(s => s.SetProperty(x => x.ClientId, queda.ClientId));
+            // P5: comprador y titular de las tarjetas de regalo
+            await db.GiftCards.Where(x => x.BuyerClientId != null && ids.Contains(x.BuyerClientId.Value)).ExecuteUpdateAsync(s => s.SetProperty(x => x.BuyerClientId, queda.ClientId));
+            await db.GiftCards.Where(x => x.HolderClientId != null && ids.Contains(x.HolderClientId.Value)).ExecuteUpdateAsync(s => s.SetProperty(x => x.HolderClientId, queda.ClientId));
+            var listas = await db.PromotionClients.Where(x => ids.Contains(x.ClientId)).Select(x => x.PromotionId).Distinct().ToListAsync();
+            var yaTiene = await db.PromotionClients.Where(x => x.ClientId == queda.ClientId).Select(x => x.PromotionId).ToListAsync();
+            await db.PromotionClients.Where(x => ids.Contains(x.ClientId)).ExecuteDeleteAsync();
+            foreach (var promo in listas.Except(yaTiene))
+                db.PromotionClients.Add(new PromotionClient { PromotionId = promo, ClientId = queda.ClientId });
 
             // Completar lo que le falte al que queda (del más antiguo al más nuevo)
             foreach (var o in otros)

@@ -51,7 +51,15 @@ namespace AgendaApp.Services
 
                 var (asunto, titulo, texto) = Textos(tipo, a);
                 var conConfirmar = tipo is TipoCorreoCita.Recordatorio or TipoCorreoCita.RecordatorioHoy;
-                var html = Plantilla(a, titulo, texto, detalle, mostrarBoton: tipo != TipoCorreoCita.Cancelacion, conConfirmar);
+                // Desglose del precio (P3): líneas de descuento vigentes del turno; en turnos viejos, Horas Valle
+                var descuentos = await _context.AppointmentDiscounts.AsNoTracking()
+                    .Where(d => d.AppointmentId == appointmentId && d.VoidedAt == null)
+                    .Select(d => new { d.Origin, d.Pct, d.Amount, Nombre = _context.Promotions.Where(p => p.PromotionId == d.PromotionId).Select(p => p.Name).FirstOrDefault() })
+                    .ToListAsync();
+                var lineas = descuentos.Select(d => ($"{(d.Origin == DiscountOrigins.Valley ? "Hora valle" : d.Nombre ?? "Promoción")}{(d.Pct.HasValue ? $" {d.Pct} %" : "")}", d.Amount)).ToList();
+                if (lineas.Count == 0 && a.ValleyDiscountPct is > 0 && a.ListPrice > a.Price)
+                    lineas.Add(($"Hora valle {a.ValleyDiscountPct} %", a.ListPrice!.Value - (a.Price ?? 0)));
+                var html = Plantilla(a, titulo, texto, detalle, mostrarBoton: tipo != TipoCorreoCita.Cancelacion, conConfirmar, lineas);
                 await _email.SendAsync(a.Client.Email, asunto, html, a.Business.Name, a.Business.Email);
                 _logger.LogInformation("Correo {Tipo} del turno {Id} encolado para {Email}.", tipo, appointmentId, a.Client.Email);
                 return true;
@@ -131,7 +139,8 @@ namespace AgendaApp.Services
             };
         }
 
-        private string Plantilla(Appointment a, string titulo, string texto, string? detalle, bool mostrarBoton, bool conConfirmar = false)
+        private string Plantilla(Appointment a, string titulo, string texto, string? detalle, bool mostrarBoton, bool conConfirmar = false,
+            List<(string Texto, decimal Monto)>? descuentos = null)
         {
             static string H(string? s) => WebUtility.HtmlEncode(s ?? "");
             var b = a.Business;
@@ -168,6 +177,13 @@ namespace AgendaApp.Services
             }
 
             var precio = a.Price.HasValue ? a.Price.Value.ToString("C0", Es) : null;
+            // Con descuentos: precio de lista, cada descuento y el precio final
+            var conDescuentos = descuentos is { Count: > 0 } && a.ListPrice.HasValue && precio != null;
+            var filasPrecio = conDescuentos
+                ? Fila("Precio de lista", a.ListPrice!.Value.ToString("C0", Es))
+                  + string.Concat(descuentos!.Select(d => Fila(d.Texto, "− " + d.Monto.ToString("C0", Es))))
+                  + Fila("Precio", precio)
+                : Fila("Precio", precio);
             var contacto = string.Join(" · ", new[] { b.Address, b.Phone, b.Email }.Where(x => !string.IsNullOrWhiteSpace(x)));
 
             return $"""
@@ -183,7 +199,7 @@ namespace AgendaApp.Services
                         {Fila("Con", a.User.Name)}
                         {Fila("Fecha", fecha)}
                         {Fila("Hora", hora)}
-                        {Fila("Precio", precio)}
+                        {filasPrecio}
                         {Fila("Dirección", b.Address)}
                         {Fila("Código", a.AppointmentId.ToString("N")[..8].ToUpperInvariant())}
                       </table>

@@ -162,14 +162,15 @@ namespace AgendaApp.Services
 
         private record TurnoMin(Guid AppointmentId, Guid ClientId, Guid UserId, Guid ServiceId, string Status, DateTime Start, decimal? Price, string Source, DateTime CreatedAt);
 
-        private async Task<(List<ClienteListaItemDto> Items, Dictionary<Guid, string> Staff)> ResumenesAsync(Guid businessId, Guid? soloCliente = null)
+        // soloStaff: solo los turnos con esa persona (un colaborador ve solo los clientes que atendió y su historial con él)
+        private async Task<(List<ClienteListaItemDto> Items, Dictionary<Guid, string> Staff)> ResumenesAsync(Guid businessId, Guid? soloCliente = null, Guid? soloStaff = null)
         {
             var clientes = await _context.Clients.AsNoTracking()
                 .Where(c => c.BusinessId == businessId && (soloCliente == null || c.ClientId == soloCliente))
                 .Select(c => new { c.ClientId, c.Name, c.Phone, c.Email, c.CreatedAt, Cuenta = c.Email != null || c.PasswordHash != null, c.Blocked })
                 .ToListAsync();
             var turnos = await _context.Appointments.AsNoTracking()
-                .Where(a => a.BusinessId == businessId && (soloCliente == null || a.ClientId == soloCliente))
+                .Where(a => a.BusinessId == businessId && (soloCliente == null || a.ClientId == soloCliente) && (soloStaff == null || a.UserId == soloStaff))
                 .Select(a => new TurnoMin(a.AppointmentId, a.ClientId, a.UserId, a.serviceId, a.Status, a.DateTimeStart, a.Price, a.Source, a.CreatedAt))
                 .ToListAsync();
             var staff = await _context.Users.AsNoTracking().Where(u => u.BusinessId == businessId)
@@ -228,9 +229,9 @@ namespace AgendaApp.Services
                 .Where(ch => System.Globalization.CharUnicodeInfo.GetUnicodeCategory(ch) != System.Globalization.UnicodeCategory.NonSpacingMark)
                 .ToArray()).ToLowerInvariant();
 
-        public async Task<ClientesListaDto> ListarAsync(Guid businessId, ClientesFiltroDto f)
+        public async Task<ClientesListaDto> ListarAsync(Guid businessId, ClientesFiltroDto f, Guid? soloStaff = null)
         {
-            var (todos, _) = await ResumenesAsync(businessId);
+            var (todos, _) = await ResumenesAsync(businessId, null, soloStaff);
 
             // Indicadores y conteos por segmento: sobre todos, no sobre el filtro
             var conVisita = todos.Count(c => c.Visits > 0);
@@ -282,13 +283,13 @@ namespace AgendaApp.Services
             return resultado;
         }
 
-        public async Task<ClienteDetalleDto?> DetalleAsync(Guid businessId, Guid clientId)
+        public async Task<ClienteDetalleDto?> DetalleAsync(Guid businessId, Guid clientId, Guid? soloStaff = null)
         {
             var cliente = await _context.Clients.AsNoTracking()
                 .FirstOrDefaultAsync(c => c.ClientId == clientId && c.BusinessId == businessId);
             if (cliente == null) return null;
 
-            var (items, staff) = await ResumenesAsync(businessId, clientId);
+            var (items, staff) = await ResumenesAsync(businessId, clientId, soloStaff);
             var resumen = items.FirstOrDefault() ?? new ClienteListaItemDto
             {
                 ClientId = cliente.ClientId, Name = cliente.Name, Phone = cliente.Phone, Email = cliente.Email,
@@ -298,12 +299,12 @@ namespace AgendaApp.Services
             var servicios = await _context.Services.AsNoTracking().Where(s => s.BusinessId == businessId)
                 .ToDictionaryAsync(s => s.ServiceId, s => s.Name);
             var turnos = await _context.Appointments.AsNoTracking()
-                .Where(a => a.BusinessId == businessId && a.ClientId == clientId)
+                .Where(a => a.BusinessId == businessId && a.ClientId == clientId && (soloStaff == null || a.UserId == soloStaff))
                 .OrderByDescending(a => a.DateTimeStart)
                 .Select(a => new { a.AppointmentId, a.DateTimeStart, a.serviceId, a.UserId, a.Status, a.Price, a.Source })
                 .Take(300).ToListAsync();
             var resenas = await _context.Reviews.AsNoTracking()
-                .Where(r => r.BusinessId == businessId && r.ClientId == clientId)
+                .Where(r => r.BusinessId == businessId && r.ClientId == clientId && (soloStaff == null || r.UserId == soloStaff))
                 .OrderByDescending(r => r.CreatedAt)
                 .Select(r => new { r.Rating, r.Comment, r.Reply, r.CreatedAt, r.UserId, r.ServiceId, r.Hidden })
                 .ToListAsync();

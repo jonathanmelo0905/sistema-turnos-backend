@@ -71,6 +71,34 @@ namespace AgendaApp.Controllers
             return Map(await _public.BookAsync(slug, token, dto));
         }
 
+        // P6: página pública del regalo (el QR del certificado lleva aquí). Sin datos del comprador.
+        [HttpGet("businesses/{slug}/gift/{code}")]
+        public async Task<ActionResult<AgendaApp.Dtos.RegaloPublicoDto>> Gift(string slug, string code,
+            [FromServices] AgendaApp.Services.Regalos.ITarjetasRegaloService regalos)
+        {
+            var r = await regalos.PublicoAsync(slug, code);
+            return r == null ? NotFound("No encontramos este regalo. Revisa el código.") : Ok(r);
+        }
+
+        [HttpGet("businesses/{slug}/gift/{code}/certificate.pdf")]
+        public async Task<ActionResult> GiftCertificate(string slug, string code,
+            [FromServices] AgendaApp.Services.Regalos.ITarjetasRegaloService regalos, [FromServices] AgendaApp.Services.Regalos.ICertificadoRegalo cert)
+        {
+            if (await regalos.PublicoPdfAsync(slug, code) is not var (b, id)) return NotFound("No encontramos este regalo. Revisa el código.");
+            var pdf = await cert.PdfAsync(b, new[] { id }, conComprador: false);
+            return pdf == null ? NotFound("No encontramos este regalo.") : File(pdf, "application/pdf", $"regalo-{AgendaApp.Services.Regalos.SaldosRegalo.Normalizar(code)}.pdf");
+        }
+
+        // Revisar un código promocional antes de reservar (P2)
+        [HttpPost("businesses/{slug}/promo/check")]
+        [EnableRateLimiting(RateLimitPolicies.PublicoEscritura)]
+        public async Task<ActionResult<PromotionCheckResultDto>> PromoCheck(string slug, [FromBody] PromotionCheckDto dto)
+        {
+            if (!ModelState.IsValid) return BadRequest(ModelState);
+            var r = await _public.PromoCheckAsync(slug, dto);
+            return r == null ? NotFound("No encontramos esta empresa.") : Ok(r);
+        }
+
         // Pista al salir del campo correo en Reservar (ya tiene reservas y los 4 últimos dígitos de su WhatsApp)
         [HttpPost("businesses/{slug}/contact-hint")]
         [EnableRateLimiting(RateLimitPolicies.PublicoEscritura)]

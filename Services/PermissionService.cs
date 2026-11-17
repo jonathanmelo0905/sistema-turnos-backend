@@ -77,6 +77,9 @@ namespace AgendaApp.Services
             var permission = await _context.Permissions.FirstOrDefaultAsync(p => p.Code == permissionCode);
             if (permission == null)
                 return ServiceResult.NotFound("El permiso especificado no existe.");
+            // A un colaborador solo se le dan los de sus turnos, Clientes y Estadísticas (que para él muestran solo lo suyo)
+            if (user.Role == Roles.Colaborador && !PermissionCodes.ParaColaborador.Contains(permission.Code))
+                return ServiceResult.BadRequest("Ese permiso es para un Encargado: para dárselo, cámbiale el rol a Encargado.");
 
             var exists = await _context.UserPermissions
                 .AnyAsync(up => up.UserId == userId && up.PermissionId == permission.PermissionId);

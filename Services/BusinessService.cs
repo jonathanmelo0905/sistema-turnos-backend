@@ -99,6 +99,9 @@ namespace AgendaApp.Services
             if (dto.TeamEditsPublicProfile.HasValue) business.TeamEditsPublicProfile = dto.TeamEditsPublicProfile.Value;
             if (dto.ProtectClientContact.HasValue) business.ProtectClientContact = dto.ProtectClientContact.Value;
             if (dto.AskBirthday.HasValue) business.AskBirthday = dto.AskBirthday.Value;
+            if (dto.BrandPrimary != null) business.BrandPrimary = ColoresMarca.Normalizar(dto.BrandPrimary);
+            if (dto.BrandSecondary != null) business.BrandSecondary = ColoresMarca.Normalizar(dto.BrandSecondary);
+            if (dto.BrandAccent != null) business.BrandAccent = ColoresMarca.Normalizar(dto.BrandAccent);
             if (dto.ShowServiceNotice.HasValue)
             {
                 var titulo = Clean(dto.ServiceNoticeTitle);
@@ -156,6 +159,9 @@ namespace AgendaApp.Services
             AutoReminder2h = business.AutoReminder2h,
             TeamEditsPublicProfile = business.TeamEditsPublicProfile,
             ProtectClientContact = business.ProtectClientContact,
+            BrandPrimary = business.BrandPrimary,
+            BrandSecondary = business.BrandSecondary,
+            BrandAccent = business.BrandAccent,
             AskBirthday = business.AskBirthday,
             ShowServiceNotice = business.ShowServiceNotice,
             ServiceNoticeTitle = business.ServiceNoticeTitle,

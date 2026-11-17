@@ -73,6 +73,7 @@ namespace AgendaApp.Controllers
             return result.ErrorType switch
             {
                 ServiceErrorType.NotFound => NotFound(result.Error),
+                ServiceErrorType.BadRequest => BadRequest(result.Error),
                 _ => Ok(new { message = "Permiso otorgado correctamente." })
             };
         }

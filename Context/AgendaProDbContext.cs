@@ -32,6 +32,15 @@ namespace AgendaApp.Context
         public DbSet<Extra> Extras { get; set; }
         public DbSet<ExtraCategory> ExtraCategories { get; set; }
         public DbSet<AppointmentExtra> AppointmentExtras { get; set; }
+        public DbSet<AppointmentDiscount> AppointmentDiscounts { get; set; }
+        public DbSet<Promotion> Promotions { get; set; }
+        public DbSet<PromotionService> PromotionServices { get; set; }
+        public DbSet<PromotionCategory> PromotionCategories { get; set; }
+        public DbSet<PromotionClient> PromotionClients { get; set; }
+        public DbSet<PromotionRedemption> PromotionRedemptions { get; set; }
+        public DbSet<GiftCard> GiftCards { get; set; }
+        public DbSet<GiftCardBatch> GiftCardBatches { get; set; }
+        public DbSet<GiftCardMovement> GiftCardMovements { get; set; }
         public DbSet<ExpenseCategory> ExpenseCategories { get; set; }
         public DbSet<Expense> Expenses { get; set; }
         public DbSet<CashDay> CashDays { get; set; }
@@ -353,6 +362,56 @@ namespace AgendaApp.Context
             ColN<AppointmentExtra>(x => x.ExtraId); ColN<AppointmentExtra>(x => x.AddedByUserId); ColN<AppointmentExtra>(x => x.VoidedByUserId);
             modelBuilder.Entity<AppointmentExtra>().HasOne(x => x.Appointment).WithMany(a => a.Extras).HasForeignKey(x => x.AppointmentId).OnDelete(DeleteBehavior.Cascade);
             modelBuilder.Entity<AppointmentExtra>().HasIndex(x => x.AppointmentId).HasDatabaseName("IX_AppointmentExtras_Appointment");
+
+            // Líneas de descuento del turno (promociones P1, REGLAS-CONTABLES §5.3)
+            Col<AppointmentDiscount>(x => x.AppointmentDiscountId); Col<AppointmentDiscount>(x => x.BusinessId); Col<AppointmentDiscount>(x => x.AppointmentId);
+            ColN<AppointmentDiscount>(x => x.PromotionId); ColN<AppointmentDiscount>(x => x.GiftCardId);
+            ColN<AppointmentDiscount>(x => x.CreatedByUserId); ColN<AppointmentDiscount>(x => x.VoidedByUserId);
+            modelBuilder.Entity<AppointmentDiscount>().HasOne(x => x.Appointment).WithMany(a => a.Discounts).HasForeignKey(x => x.AppointmentId).OnDelete(DeleteBehavior.Cascade);
+            modelBuilder.Entity<AppointmentDiscount>().HasIndex(x => x.AppointmentId).HasDatabaseName("IX_AppointmentDiscounts_Appointment");
+            modelBuilder.Entity<AppointmentDiscount>().HasIndex(x => new { x.BusinessId, x.Origin }).HasDatabaseName("IX_AppointmentDiscounts_Business_Origin");
+
+            // Promociones (P2)
+            Col<Promotion>(x => x.PromotionId); Col<Promotion>(x => x.BusinessId); ColN<Promotion>(x => x.CreatedByUserId);
+            modelBuilder.Entity<Promotion>().HasIndex(x => new { x.BusinessId, x.Code }).IsUnique().HasDatabaseName("IX_Promotions_Business_Code");
+            modelBuilder.Entity<Promotion>().Property(x => x.ChannelWeb).HasDefaultValue(true);
+            modelBuilder.Entity<Promotion>().Property(x => x.ChannelPanel).HasDefaultValue(true);
+            modelBuilder.Entity<Promotion>().Property(x => x.AllServices).HasDefaultValue(true);
+            modelBuilder.Entity<Promotion>().Property(x => x.Active).HasDefaultValue(true);
+            modelBuilder.Entity<PromotionService>().HasKey(x => new { x.PromotionId, x.ServiceId });
+            Col<PromotionService>(x => x.PromotionId); Col<PromotionService>(x => x.ServiceId);
+            modelBuilder.Entity<PromotionService>().HasOne(x => x.Promotion).WithMany(p => p.Services).HasForeignKey(x => x.PromotionId).OnDelete(DeleteBehavior.Cascade);
+            modelBuilder.Entity<PromotionCategory>().HasKey(x => new { x.PromotionId, x.CategoryId });
+            Col<PromotionCategory>(x => x.PromotionId); Col<PromotionCategory>(x => x.CategoryId);
+            modelBuilder.Entity<PromotionCategory>().HasOne(x => x.Promotion).WithMany(p => p.Categories).HasForeignKey(x => x.PromotionId).OnDelete(DeleteBehavior.Cascade);
+            modelBuilder.Entity<PromotionClient>().HasKey(x => new { x.PromotionId, x.ClientId });
+            Col<PromotionClient>(x => x.PromotionId); Col<PromotionClient>(x => x.ClientId);
+            modelBuilder.Entity<PromotionClient>().HasOne(x => x.Promotion).WithMany(p => p.Clients).HasForeignKey(x => x.PromotionId).OnDelete(DeleteBehavior.Cascade);
+            Col<PromotionRedemption>(x => x.RedemptionId); Col<PromotionRedemption>(x => x.BusinessId); Col<PromotionRedemption>(x => x.PromotionId);
+            Col<PromotionRedemption>(x => x.AppointmentId); Col<PromotionRedemption>(x => x.ClientId);
+            ColN<PromotionRedemption>(x => x.CreatedByUserId); ColN<PromotionRedemption>(x => x.ReleasedByUserId);
+            modelBuilder.Entity<PromotionRedemption>().HasOne(x => x.Promotion).WithMany().HasForeignKey(x => x.PromotionId).OnDelete(DeleteBehavior.Restrict);
+            modelBuilder.Entity<PromotionRedemption>().HasIndex(x => new { x.PromotionId, x.ClientId, x.Status }).HasDatabaseName("IX_PromotionRedemptions_Promotion_Client");
+            modelBuilder.Entity<PromotionRedemption>().HasIndex(x => x.AppointmentId).HasDatabaseName("IX_PromotionRedemptions_Appointment");
+
+            // Tarjetas de regalo (P5): saldo del cliente con su libro de movimientos
+            Col<GiftCard>(x => x.GiftCardId); Col<GiftCard>(x => x.BusinessId); ColN<GiftCard>(x => x.BatchId); ColN<GiftCard>(x => x.ServiceId);
+            ColN<GiftCard>(x => x.BuyerClientId); ColN<GiftCard>(x => x.HolderClientId); ColN<GiftCard>(x => x.CreatedByUserId);
+            modelBuilder.Entity<GiftCard>().HasIndex(x => x.Code).IsUnique().HasDatabaseName("IX_GiftCards_Code");
+            modelBuilder.Entity<GiftCard>().HasIndex(x => new { x.BusinessId, x.Status }).HasDatabaseName("IX_GiftCards_Business_Status");
+            modelBuilder.Entity<GiftCard>().HasIndex(x => x.BatchId).HasDatabaseName("IX_GiftCards_Batch");
+            modelBuilder.Entity<GiftCard>().Property(x => x.TermsVersion).HasDefaultValue(GiftCardTerms.Version);
+            Col<GiftCardBatch>(x => x.BatchId); Col<GiftCardBatch>(x => x.BusinessId); ColN<GiftCardBatch>(x => x.ServiceId); ColN<GiftCardBatch>(x => x.CreatedByUserId);
+            modelBuilder.Entity<GiftCardBatch>().HasIndex(x => new { x.BusinessId, x.Number }).IsUnique().HasDatabaseName("IX_GiftCardBatches_Business_Number");
+            Col<GiftCardMovement>(x => x.MovementId); Col<GiftCardMovement>(x => x.BusinessId); Col<GiftCardMovement>(x => x.GiftCardId);
+            ColN<GiftCardMovement>(x => x.PaymentId); ColN<GiftCardMovement>(x => x.DiscountId); ColN<GiftCardMovement>(x => x.AppointmentId);
+            ColN<GiftCardMovement>(x => x.ReversesMovementId); ColN<GiftCardMovement>(x => x.CashSessionId); ColN<GiftCardMovement>(x => x.ByUserId);
+            modelBuilder.Entity<GiftCardMovement>().HasOne(x => x.GiftCard).WithMany(g => g.Movements).HasForeignKey(x => x.GiftCardId).OnDelete(DeleteBehavior.Restrict);
+            modelBuilder.Entity<GiftCardMovement>().HasIndex(x => new { x.BusinessId, x.OccurredOn }).HasDatabaseName("IX_GiftCardMovements_Business_Date");
+            modelBuilder.Entity<GiftCardMovement>().HasIndex(x => x.PaymentId).HasDatabaseName("IX_GiftCardMovements_Payment");
+            modelBuilder.Entity<GiftCardMovement>().HasIndex(x => x.CashSessionId).HasDatabaseName("IX_GiftCardMovements_Session");
+            ColN<AppointmentPayment>(x => x.GiftCardId);
+            modelBuilder.Entity<Business>().Property(x => x.GiftCardValidityMonths).HasDefaultValue(GiftCardTerms.MesesMinimos);
 
             // Auditoría y anti-duplicados (docs/FINANZAS.md, F1)
             Col<AuditLog>(x => x.BusinessId); ColN<AuditLog>(x => x.UserId); ColN<AuditLog>(x => x.EntityId);

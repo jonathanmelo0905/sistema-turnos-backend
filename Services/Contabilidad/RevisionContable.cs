@@ -146,6 +146,57 @@ namespace AgendaApp.Services.Contabilidad
                     : new AgendaApp.Services.Auditoria.Auditoria.ResultadoCadena(0, true, null);
                 if (!cadena.Integra) hallazgos.Add($"Bitácora alterada: {cadena.Problema}");
 
+                // 9–12 (P5): tarjetas de regalo, promociones y líneas de descuento (solo con la base al día)
+                var tarjetas = conBitacora ? await db.GiftCards.AsNoTracking().Where(x => x.BusinessId == b)
+                    .Select(x => new { x.GiftCardId, x.Code, x.Balance, x.Origin, x.Status }).ToListAsync() : new();
+                var movsSaldo = conBitacora ? await db.GiftCardMovements.AsNoTracking().Where(x => x.BusinessId == b)
+                    .Select(x => new { x.GiftCardId, x.Kind, x.Amount, x.Money, x.PaymentId, x.ReversesMovementId, x.MovementId }).ToListAsync() : new();
+                if (conBitacora)
+                {
+                    // 9. El saldo de cada tarjeta es la suma de sus movimientos y nunca es negativo
+                    var sumas = movsSaldo.GroupBy(m => m.GiftCardId).ToDictionary(g => g.Key, g => g.Sum(m => m.Amount));
+                    foreach (var t in tarjetas)
+                    {
+                        var suma = sumas.GetValueOrDefault(t.GiftCardId);
+                        if (suma != t.Balance) hallazgos.Add($"Tarjeta {t.Code}: saldo guardado {t.Balance:N0} y sus movimientos suman {suma:N0}.");
+                        if (t.Balance < 0) hallazgos.Add($"Tarjeta {t.Code}: saldo negativo ({t.Balance:N0}).");
+                    }
+                    // 10. Cada cobro con "Saldo" tiene su uso (Redeem) y cada uso con cobro tiene el cobro, con el mismo monto;
+                    // un cobro anulado tiene su RedeemReversal
+                    var pagosSaldo = await db.AppointmentPayments.AsNoTracking().Where(p => p.BusinessId == b && p.Method == GiftCardTerms.MetodoSaldo)
+                        .Select(p => new { p.PaymentId, p.Amount, p.VoidedAt, p.GiftCardId }).ToListAsync();
+                    var usos = movsSaldo.Where(m => m.Kind == GiftMovementKinds.Redeem && m.PaymentId != null).ToDictionary(m => m.PaymentId!.Value);
+                    var reversos = movsSaldo.Where(m => m.Kind == GiftMovementKinds.RedeemReversal && m.PaymentId != null).Select(m => m.PaymentId!.Value).ToHashSet();
+                    foreach (var ps in pagosSaldo)
+                    {
+                        if (!usos.TryGetValue(ps.PaymentId, out var u)) hallazgos.Add($"Cobro con saldo {ps.PaymentId} ({ps.Amount:N0}) sin su uso en la tarjeta.");
+                        else if (-u.Amount != ps.Amount) hallazgos.Add($"Cobro con saldo {ps.PaymentId}: cobrado {ps.Amount:N0} y la tarjeta restó {-u.Amount:N0}.");
+                        if (ps.VoidedAt != null && !reversos.Contains(ps.PaymentId)) hallazgos.Add($"Cobro con saldo {ps.PaymentId} anulado sin devolver el saldo a la tarjeta.");
+                        if (ps.VoidedAt == null && reversos.Contains(ps.PaymentId)) hallazgos.Add($"Cobro con saldo {ps.PaymentId} vigente con el saldo ya devuelto.");
+                    }
+                    var idsSaldo = pagosSaldo.Select(p => p.PaymentId).ToHashSet();
+                    foreach (var u in usos.Keys.Where(k => !idsSaldo.Contains(k)))
+                        hallazgos.Add($"Uso de tarjeta enlazado a un cobro que no existe o no es con saldo ({u}).");
+
+                    // 11. El contador de usos de cada promoción coincide con sus usos vigentes
+                    var promos = await db.Promotions.AsNoTracking().Where(x => x.BusinessId == b)
+                        .Select(x => new { x.Name, x.UsesCount, Activos = db.PromotionRedemptions.Count(r => r.PromotionId == x.PromotionId && r.Status == RedemptionStatuses.Active) })
+                        .ToListAsync();
+                    foreach (var pr in promos.Where(x => x.UsesCount != x.Activos))
+                        hallazgos.Add($"Promoción \"{pr.Name}\": contador de usos {pr.UsesCount} y usos vigentes {pr.Activos}.");
+
+                    // 12. Precio de lista − descuentos vigentes = precio neto (turnos con líneas, sin cortesía ni Horas Valle sin línea)
+                    var conLineas = await db.Appointments.AsNoTracking()
+                        .Where(a => a.BusinessId == b && a.ListPrice != null && a.Price != null && a.ChargeStatus != ChargeStatuses.Courtesy
+                                    && a.Discounts.Any(d => d.VoidedAt == null))
+                        .Select(a => new { a.AppointmentId, a.DateTimeStart, a.ListPrice, a.Price, a.ValleyDiscountPct,
+                            Lineas = a.Discounts.Where(d => d.VoidedAt == null).Sum(d => d.Amount),
+                            ConValle = a.Discounts.Any(d => d.VoidedAt == null && d.Origin == DiscountOrigins.Valley) })
+                        .ToListAsync();
+                    foreach (var a in conLineas.Where(a => (a.ConValle || (a.ValleyDiscountPct ?? 0) == 0) && a.ListPrice - a.Lineas != a.Price))
+                        hallazgos.Add($"Turno {a.DateTimeStart:yyyy-MM-dd HH:mm} ({a.AppointmentId}): lista {a.ListPrice:N0} − descuentos {a.Lineas:N0} ≠ neto {a.Price:N0}.");
+                }
+
                 // 8. Datos que el cálculo en vivo toma de valores actuales
                 var completados = turnos.Where(t => t.Status == AppointmentStatus.Completed).ToList();
                 // T13: sin precio congelado = "precio histórico no disponible" (cuenta como 0; nunca el precio del catálogo)
@@ -167,6 +218,8 @@ namespace AgendaApp.Services.Contabilidad
                 foreach (var x in sesiones.Where(x => x.Status == CashSessionStatus.Closed && (x.Difference ?? 0) != 0
                                                       && (x.CloseNote?.Trim().Length ?? 0) < CajaService.MinNotaDiferencia).OrderBy(x => x.Number))
                     R($"   · Observación: CAJ-{x.Number:0000} cerró con diferencia {x.Difference:N0} y la nota \"{x.CloseNote}\" no la explica.");
+                if (tarjetas.Count > 0)
+                    R($"   Tarjetas de regalo: {tarjetas.Count} · saldo de clientes por redimir {tarjetas.Where(t => t.Origin == GiftCardOrigins.Sold).Sum(t => t.Balance):N0}");
                 R(conBitacora ? $"   Bitácora: {cadena.Filas} registro(s), {(cadena.Integra ? "íntegra" : "ALTERADA")}" : "   Bitácora: aún no existe en esta base");
                 R($"   Cierres: {vigentes.Count} vigentes ({string.Join(", ", vigentes.Select(c => $"{c.Code} {c.From:yyyy-MM-dd}→{c.To:yyyy-MM-dd}"))}), {cierres.Count - vigentes.Count} anulados");
                 if (hallazgos.Count == 0) R("   Sin hallazgos.");
@@ -188,6 +241,9 @@ namespace AgendaApp.Services.Contabilidad
                     huella.AppendLine($"  ajustes {docsAjuste.Count} vigentes {docsAjuste.Count(x => x.VoidedAt == null)} ingreso {docsAjuste.Where(x => x.VoidedAt == null && x.Kind == AdjustmentKinds.Income).Sum(x => x.Amount):F0} gasto {docsAjuste.Where(x => x.VoidedAt == null && x.Kind == AdjustmentKinds.Expense).Sum(x => x.Amount):F0}");
                     huella.AppendLine($"  ajustes-posteriores {posteriores.Count} vigentes {posteriores.Count(x => x.VoidedAt == null)} monto {posteriores.Where(x => x.VoidedAt == null).Sum(x => x.Type == "Bono" ? x.Amount : -x.Amount):F0}");
                 }
+                // P5: solo si hay tarjetas (así la huella de los datos anteriores no cambia)
+                if (tarjetas.Count > 0)
+                    huella.AppendLine($"  tarjetas {tarjetas.Count} movimientos {movsSaldo.Count} saldo-clientes {tarjetas.Where(t => t.Origin == GiftCardOrigins.Sold).Sum(t => t.Balance):F0} vendido {movsSaldo.Where(m => m.Kind == GiftMovementKinds.Sale).Sum(m => m.Money):F0}");
                 foreach (var c in cierres)
                     huella.AppendLine($"  {c.Code} {(c.VoidedAt == null ? "vigente" : "anulado")} {Hash(c)}");
             }

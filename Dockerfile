@@ -18,6 +18,9 @@ COPY --from=build /app .
 # "app" (no root), así que debe ser su dueño; el volumen de Docker hereda ese permiso.
 # correos-dev: donde quedan los correos como .eml cuando no hay Smtp:Host (servidor devs con correos apagados)
 USER root
+# QuestPDF (certificados de regalo en PDF, P6): su librería nativa en Linux usa fontconfig. Las fuentes (Lato) vienen
+# dentro del paquete de QuestPDF, así que no hace falta instalar otras.
+RUN apt-get update && apt-get install -y --no-install-recommends libfontconfig1 && rm -rf /var/lib/apt/lists/*
 RUN mkdir -p wwwroot/archivos correos-dev && chown -R app:app wwwroot correos-dev
 USER app
 ENV ASPNETCORE_HTTP_PORTS=8080

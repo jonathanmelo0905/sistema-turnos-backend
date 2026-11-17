@@ -23,7 +23,9 @@ namespace AgendaApp.Controllers
             _tenant = tenant;
         }
 
-        private Task<bool> VeTodo() => _tenant.HasPermissionAsync(PermissionCodes.StatsView);
+        // Ver y ocultar las reseñas de todos: estadísticas y gestionar el equipo. Con solo estadísticas, cada quien las suyas
+        private async Task<bool> VeTodo() =>
+            await _tenant.HasPermissionAsync(PermissionCodes.StatsView) && await _tenant.HasPermissionAsync(PermissionCodes.CollaboratorsManage);
 
         // GET /api/reviews?from=&to=&userId=&rating=
         [HttpGet]

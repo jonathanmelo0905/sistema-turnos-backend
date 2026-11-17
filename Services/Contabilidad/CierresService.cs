@@ -60,8 +60,10 @@ namespace AgendaApp.Services.Contabilidad
             Workers = c.Workers.OrderBy(w => w.Seq).Select(w => new { w.Seq, w.UserId, w.WorkerName, w.Production, w.Total }).ToList()
         };
 
+        // Asumido (P4): descuentos vigentes del turno que asume el negocio (la comisión va sobre el precio de lista)
         private record Fila(Guid AppointmentId, Guid UserId, DateTime Fecha, string Cliente, Guid ServiceId, string Servicio,
-            decimal Precio, decimal Propina, decimal Pagado, decimal PropinaEntregada = 0, string? EstadoCobro = null, decimal? PrecioLista = null)
+            decimal Precio, decimal Propina, decimal Pagado, decimal PropinaEntregada = 0, string? EstadoCobro = null, decimal? PrecioLista = null,
+            decimal Asumido = 0)
         {
             // Adicionales vigentes del turno (se cargan aparte)
             public List<FilaAdicional> Adicionales { get; init; } = new();
@@ -86,7 +88,8 @@ namespace AgendaApp.Services.Contabilidad
                     a.Payments.Where(p => p.VoidedAt == null).Sum(p => (decimal?)p.Tip) ?? 0,
                     a.Payments.Where(p => p.VoidedAt == null).Sum(p => (decimal?)p.Amount) ?? 0,
                     a.Payments.Where(p => p.VoidedAt == null && p.TipStatus == TipStatuses.Delivered).Sum(p => (decimal?)p.Tip) ?? 0,
-                    a.ChargeStatus, a.ListPrice))
+                    a.ChargeStatus, a.ListPrice,
+                    a.Discounts.Where(d => d.VoidedAt == null && d.BusinessAbsorbs).Sum(d => (decimal?)d.Amount) ?? 0))
                 .ToListAsync();
 
             var adicionales = await _context.AppointmentExtras.AsNoTracking()
@@ -181,6 +184,8 @@ namespace AgendaApp.Services.Contabilidad
                     p.PaymentId, p.AppointmentId, p.Appointment.UserId, Fecha = p.Appointment.DateTimeStart, Cliente = p.Appointment.Client.Name ?? "Cliente",
                     ServiceId = p.Appointment.serviceId, Servicio = p.Appointment.Service.Name, p.Appointment.ListPrice,
                     Precio = p.Appointment.Price ?? 0, p.Amount, p.Tip, p.TipStatus,
+                    // P4: descuento que asume el negocio (se reparte en la proporción de cada pago)
+                    Asumido = p.Appointment.Discounts.Where(d => d.VoidedAt == null && d.BusinessAbsorbs).Sum(d => (decimal?)d.Amount) ?? 0,
                     Ajustes = _context.FinancialAdjustments.Where(a => a.SourceId == p.PaymentId && a.VoidedAt == null).Sum(a => (decimal?)a.Amount) ?? 0
                 })
                 .ToListAsync();
@@ -204,7 +209,8 @@ namespace AgendaApp.Services.Contabilidad
                 var partesExtras = susExtras.Select(x => (x, Monto: Dinero.Redondear(x.Total * fr))).ToList();
                 var montoServicio = total > 0 ? Math.Max(0, Math.Min(basePago, total) - partesExtras.Sum(x => x.Monto)) : 0;
                 r.Add((p.UserId, new CalculoPago.Linea(p.AppointmentId, p.Fecha, p.Cliente, p.ServiceId, p.Servicio, montoServicio, p.Tip,
-                    PropinaEntregada: entregada, Base: CommissionBases.Collected, Fraccion: fr, PagoId: p.PaymentId, PrecioLista: p.ListPrice)));
+                    PropinaEntregada: entregada, Base: CommissionBases.Collected, Fraccion: fr, PagoId: p.PaymentId, PrecioLista: p.ListPrice,
+                    Asumido: Dinero.Redondear(p.Asumido * fr))));
                 foreach (var (x, monto) in partesExtras)
                     r.Add((p.UserId, new CalculoPago.Linea(p.AppointmentId, p.Fecha, p.Cliente, p.ServiceId,
                         (x.Quantity > 1 ? $"+ {x.Quantity} × " : "+ ") + x.Name, monto, 0, x.CommissionMode, x.CommissionPct,
@@ -273,7 +279,9 @@ namespace AgendaApp.Services.Contabilidad
                 var (ingreso, retiro) = fechasForzadas ?? (perfil?.StartDate, perfil?.EndDate);
                 var lineas = filas.Where(f => f.UserId == u.UserId && BaseDe(bases, u.UserId, f.Fecha) == CommissionBases.Attended)
                     .SelectMany(f => new[] { new CalculoPago.Linea(f.AppointmentId, f.Fecha, f.Cliente, f.ServiceId, f.Servicio, f.Precio, f.Propina,
-                            PropinaEntregada: f.PropinaEntregada, Base: CommissionBases.Attended, PrecioLista: f.PrecioLista) }
+                            PropinaEntregada: f.PropinaEntregada, Base: CommissionBases.Attended, PrecioLista: f.PrecioLista,
+                            // La cortesía comisiona en cero (§5.1), aunque tuviera un descuento asumido
+                            Asumido: f.EstadoCobro == ChargeStatuses.Courtesy ? 0 : f.Asumido) }
                         .Concat(f.Adicionales.Select(x => new CalculoPago.Linea(f.AppointmentId, f.Fecha, f.Cliente, f.ServiceId,
                             (x.Cantidad > 1 ? $"+ {x.Cantidad} × " : "+ ") + x.Nombre, x.Total, 0, x.Modo, x.Pct, Base: CommissionBases.Attended))))
                     .Concat(cobradas.Where(c => c.UserId == u.UserId).Select(c => c.Linea))
@@ -314,6 +322,8 @@ namespace AgendaApp.Services.Contabilidad
                     Bonuses = r.Bonos,
                     Deductions = r.Descuentos,
                     Recoveries = r.Recuperaciones,
+                    AbsorbedDiscounts = r.Asumidos,
+                    AbsorbedCommission = r.ComisionAsumida,
                     Advances = r.Anticipos,
                     AdvancesCarried = r.AnticiposQuePasan,
                     Cost = r.Costo,
@@ -327,7 +337,8 @@ namespace AgendaApp.Services.Contabilidad
                     {
                         AppointmentId = l.AppointmentId, Date = l.Fecha, ClientName = l.Cliente, ServiceName = l.Servicio,
                         Price = l.Precio, Commission = l.Comision, RateText = l.Tasa, Tip = l.Propina,
-                        Base = l.Origen?.Base ?? CommissionBases.Attended, PaymentId = l.Origen?.PagoId, ListPrice = l.Origen?.PrecioLista
+                        Base = l.Origen?.Base ?? CommissionBases.Attended, PaymentId = l.Origen?.PagoId, ListPrice = l.Origen?.PrecioLista,
+                        AbsorbedDiscount = l.Origen is { EsAdicional: false, Asumido: > 0 } o ? o.Asumido : null
                     }).ToList()
                 });
             }
@@ -382,12 +393,25 @@ namespace AgendaApp.Services.Contabilidad
             var ajIngreso = docsAjuste.Where(a => a.Kind == AdjustmentKinds.Income).Sum(a => a.Amount);
             var ajGasto = docsAjuste.Where(a => a.Kind == AdjustmentKinds.Expense).Sum(a => a.Amount);
 
+            // P5: tarjetas de regalo vendidas (las promocionales no son saldo: no entran)
+            var regalos = await _context.GiftCardMovements.AsNoTracking()
+                .Where(m => m.BusinessId == businessId && m.GiftCard.Origin == GiftCardOrigins.Sold && m.OccurredOn <= to)
+                .Select(m => new { m.Kind, m.Amount, m.Money, m.OccurredOn, m.Decision }).ToListAsync();
+            var enRango = regalos.Where(m => m.OccurredOn >= from).ToList();
+            var ventaSaldo = enRango.Where(m => m.Kind == GiftMovementKinds.Sale).Sum(m => m.Money)
+                             - enRango.Where(m => m.Kind == GiftMovementKinds.SaleVoid).Sum(m => m.Money);
+            var devolSaldo = enRango.Where(m => m.Kind == GiftMovementKinds.Refund).Sum(m => m.Money);
+            var vencidoIngreso = -enRango.Where(m => m.Kind == GiftMovementKinds.ExpireDecision && m.Decision == GiftDecisions.Breakage).Sum(m => m.Amount);
+            var saldoClientes = regalos.Sum(m => m.Amount);
+            var usoSaldo = cobros.Where(c => c.Method == GiftCardTerms.MetodoSaldo).Sum(c => c.Amount);
+
             var recaudo = cobros.Sum(c => c.Amount);
             var gastosTotal = gastos.Sum(g => g.Amount);
             var costo = equipo.Sum(e => e.Cost);
             // T12: los cobros al trabajador (compras, daños) entran al resultado como recuperación
             var recuperaciones = equipo.Sum(e => e.Recoveries);
-            var utilidad = recaudo + ajIngreso - gastosTotal - ajGasto - costo + recuperaciones;
+            // P5: el saldo vencido que el dueño decidió reconocer es ingreso (StoredValueBreakage)
+            var utilidad = recaudo + vencidoIngreso + ajIngreso - gastosTotal - ajGasto - costo + recuperaciones;
             var produccion = filas.Sum(f => f.Total);
 
             var totales = new TotalesCierreDto
@@ -413,9 +437,17 @@ namespace AgendaApp.Services.Contabilidad
                 WithoutCashCount = cobros.Count(c => c.SinCaja),
                 WithoutCashAmount = cobros.Where(c => c.SinCaja).Sum(c => c.Amount + c.Tip),
                 Recoveries = recuperaciones,
+                // P4: parte del costo del equipo que sale de descuentos que asumió el negocio (promociones)
+                AbsorbedCommission = equipo.Sum(e => e.AbsorbedCommission),
+                AbsorbedDiscounts = equipo.Sum(e => e.AbsorbedDiscounts),
                 AdjustmentsIncome = ajIngreso,
                 AdjustmentsExpense = ajGasto,
-                Adjustments = docsAjuste.Count
+                Adjustments = docsAjuste.Count,
+                StoredValueSold = ventaSaldo,
+                StoredValueRedeemed = usoSaldo,
+                StoredValueRefunded = devolSaldo,
+                StoredValueBreakage = vencidoIngreso,
+                CustomerBalanceAtEnd = saldoClientes
             };
 
             var desglose = new DesgloseCierreDto
@@ -462,7 +494,7 @@ namespace AgendaApp.Services.Contabilidad
             {
                 tot.Payroll = cierre.Payroll;
                 // T15: la misma fórmula del periodo (con ajustes y recuperaciones); antes los omitía y el resumen no cuadraba
-                tot.Profit = tot.Collected + tot.AdjustmentsIncome - tot.Expenses - tot.AdjustmentsExpense - tot.Payroll + tot.Recoveries;
+                tot.Profit = tot.Collected + tot.StoredValueBreakage + tot.AdjustmentsIncome - tot.Expenses - tot.AdjustmentsExpense - tot.Payroll + tot.Recoveries;
                 tot.Margin = tot.Collected > 0 ? Math.Round(tot.Profit * 100 / tot.Collected, 1) : 0;
             }
 

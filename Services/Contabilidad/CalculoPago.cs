@@ -18,11 +18,15 @@ namespace AgendaApp.Services.Contabilidad
         // T11 (base de la comisión): Base = "Attended" (por la fecha del servicio) o "Collected" (por cada pago: Precio es la
         // parte pagada y Fraccion la proporción del servicio que cubre ese pago; un fijo por servicio se paga en esa proporción).
         // Fecha es siempre la del servicio (define el porcentaje); PagoId y PrecioLista quedan en el comprobante.
+        // P4 (REGLAS §8.2): Asumido = descuento que el negocio asume en esta línea (promoción con BusinessAbsorbs; con base
+        // "cobrado", en la proporción del pago). La comisión y la producción del trabajador van sobre Precio + Asumido.
         public record Linea(Guid AppointmentId, DateTime Fecha, string Cliente, Guid ServiceId, string Servicio, decimal Precio, decimal Propina,
             string? ExtraModo = null, decimal? ExtraPct = null, decimal PropinaEntregada = 0,
-            string? Base = null, decimal Fraccion = 1, Guid? PagoId = null, decimal? PrecioLista = null)
+            string? Base = null, decimal Fraccion = 1, Guid? PagoId = null, decimal? PrecioLista = null, decimal Asumido = 0)
         {
             public bool EsAdicional => ExtraModo != null;
+            // Precio sobre el que comisiona: lo cobrado (o atendido) más el descuento que asume el negocio (solo el servicio)
+            public decimal PrecioComision => Precio + (EsAdicional ? 0 : Asumido);
             // Suma a la producción del trabajador (tope, tramos y % de comisión)
             public bool Comisionable => ExtraModo is null or ExtraCommission.Service;
         }
@@ -57,6 +61,8 @@ namespace AgendaApp.Services.Contabilidad
             public decimal Bonos { get; init; }
             public decimal Descuentos { get; init; }                // reducen la remuneración (y el costo)
             public decimal Recuperaciones { get; init; }            // T12: cobros al trabajador (no reducen el costo)
+            public decimal Asumidos { get; init; }                  // P4: descuentos que asumió el negocio (suman a la producción)
+            public decimal ComisionAsumida { get; init; }           // P4: la parte de la variable que sale de esos descuentos
             public decimal Anticipos { get; init; }                 // aplicados en esta liquidación
             public decimal AnticiposQuePasan { get; init; }         // T12: lo que no alcanzó y pasa a la siguiente
             public List<Ajuste> Ajustes { get; init; } = new();
@@ -95,7 +101,7 @@ namespace AgendaApp.Services.Contabilidad
             bool propinasEnCierre, IReadOnlyList<Ajuste>? ajustes = null, IReadOnlyList<Anticipo>? anticipos = null, decimal? topeDescuentos = null)
         {
             var factor = Factor(desde, hasta);
-            var produccion = lineas.Where(l => l.Comisionable).Sum(l => l.Precio);
+            var produccion = lineas.Where(l => l.Comisionable).Sum(l => l.PrecioComision);
             var servicios = lineas.Where(l => !l.EsAdicional).ToList();
             // Adicionales con % propio o sin comisión: se calculan aparte, en cualquier esquema
             var aparte = lineas.Where(l => l.EsAdicional && !l.Comisionable).ToList();
@@ -181,6 +187,11 @@ namespace AgendaApp.Services.Contabilidad
             calculadas = calculadas.OrderBy(c => c.Fecha).ThenBy(c => c.AppointmentId).ToList();
 
             variable = R(variable);
+            // P4: cuánto de la variable sale de los descuentos asumidos (la misma cuenta sin ellos, para el comprobante)
+            var asumidos = R(lineas.Where(l => !l.EsAdicional).Sum(l => l.Asumido));
+            var comisionAsumida = asumidos > 0
+                ? variable - Calcular(e, desde, hasta, lineas.Select(l => l with { Asumido = 0 }).ToList(), propinasEnCierre).Variable
+                : 0;
             var listaAjustes = (ajustes ?? Array.Empty<Ajuste>()).ToList();
             var bonos = R(listaAjustes.Where(a => a.Tipo == "Bono").Sum(a => a.Monto));
             var (descuentos, recuperaciones) = Descuentos(listaAjustes);
@@ -209,6 +220,8 @@ namespace AgendaApp.Services.Contabilidad
                 Bonos = bonos,
                 Descuentos = descuentos,
                 Recuperaciones = recuperaciones,
+                Asumidos = asumidos,
+                ComisionAsumida = comisionAsumida,
                 Anticipos = totalAnticipos,
                 AnticiposQuePasan = pasan,
                 Ajustes = listaAjustes,
@@ -235,10 +248,10 @@ namespace AgendaApp.Services.Contabilidad
             var fr = l.Fraccion;
             string Fijo(decimal f) => fr == 1 ? Pesos(f) : $"{Pesos(f)} × {(fr * 100).ToString("0.#", Co)} %";
             if (t?.Fijo is decimal fijo) return (R(fijo * fr), Fijo(fijo));
-            if (t?.Pct is decimal pct) return (R(l.Precio * pct / 100m), Pct(pct));
+            if (t?.Pct is decimal pct) return (R(l.PrecioComision * pct / 100m), Pct(pct));
             return e.Tipo == PaySchemes.FixedPerService
                 ? (R(e.FijoPorServicio * fr), Fijo(e.FijoPorServicio))
-                : (R(l.Precio * e.ComisionPct / 100m), Pct(e.ComisionPct));
+                : (R(l.PrecioComision * e.ComisionPct / 100m), Pct(e.ComisionPct));
         }
 
         // Texto corto del esquema para listas y comprobantes
@@ -371,6 +384,8 @@ namespace AgendaApp.Services.Contabilidad
                 Bonos = bonos,
                 Descuentos = descuentos,
                 Recuperaciones = recuperaciones,
+                Asumidos = calculos.Sum(c => c.R.Asumidos),
+                ComisionAsumida = calculos.Sum(c => c.R.ComisionAsumida),
                 Anticipos = totalAnticipos,
                 AnticiposQuePasan = pasan,
                 Ajustes = listaAjustes,
@@ -415,7 +430,8 @@ namespace AgendaApp.Services.Contabilidad
             Factor = r.Factor, Servicios = r.Servicios, Produccion = r.Produccion, Base = r.Base, BaseTexto = baseTexto,
             Variable = r.Variable, VariableTexto = r.VariableTexto, Tramos = r.Tramos, Propinas = r.Propinas,
             PropinasEntregadas = r.PropinasEntregadas, PropinasIncluidas = r.PropinasIncluidas, Bonos = r.Bonos, Descuentos = r.Descuentos,
-            Recuperaciones = r.Recuperaciones, Anticipos = r.Anticipos, AnticiposQuePasan = r.AnticiposQuePasan,
+            Recuperaciones = r.Recuperaciones, Asumidos = r.Asumidos, ComisionAsumida = r.ComisionAsumida,
+            Anticipos = r.Anticipos, AnticiposQuePasan = r.AnticiposQuePasan,
             Ajustes = r.Ajustes, ListaAnticipos = r.ListaAnticipos, Lineas = r.Lineas, Total = r.Total
         };
 

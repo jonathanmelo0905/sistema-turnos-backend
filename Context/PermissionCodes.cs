@@ -26,6 +26,34 @@ namespace AgendaApp.Context
         // Caja (F3): abrir, relevar, cerrar y registrar movimientos de efectivo, sin el resto de la contabilidad
         public const string CashOperate = "cash.operate";
 
+        // Promociones (P2): crear y administrar promociones y códigos promocionales
+        public const string PromotionsManage = "promotions.manage";
+
+        // Tarjetas de regalo (P5): crear, entregar y anular del inventario. Vender exige además cash.operate o
+        // accounting.manage; devolver, anular una venta y decidir un vencimiento, accounting.manage.
+        public const string GiftCardsManage = "giftcards.manage";
+
+        // Permisos que recibe por defecto quien queda como Encargado (el dueño puede quitarle alguno en Equipo › Permisos).
+        // Todo menos gestionar la contabilidad, que el dueño da aparte (decisión del usuario, 2026-11-17). Lo exclusivo del
+        // dueño (Permisos, anular cierres, contingencia de caja) no es un permiso: sigue siendo solo del Owner.
+        public static IReadOnlyCollection<string> PorDefectoEncargado => Catalog.Keys.Where(k => k != AccountingManage).ToList();
+
+        // Permisos de gestión que se quitan al pasar de Encargado a Colaborador (se conservan los de sus turnos,
+        // clientes y estadísticas, que para un colaborador solo muestran lo suyo)
+        public static readonly IReadOnlyCollection<string> GestionEncargado = new[]
+        {
+            CollaboratorsManage, BusinessEdit, ServicesManage, AccountingView, CashOperate, FlexibilityApprove,
+            ValleyManage, PromotionsManage, GiftCardsManage
+        };
+
+        // Lo único que se le puede dar a un Colaborador: acciones sobre sus turnos, y Clientes y Estadísticas (para él solo
+        // muestran lo suyo). El resto (empresa, equipo, contabilidad, promociones…) es de Encargado: se cambia el rol.
+        public static readonly IReadOnlyCollection<string> ParaColaborador = new[]
+        {
+            AppointmentsCancel, AppointmentsNoShow, AppointmentsReschedule, AppointmentsTransfer, AppointmentsChangeService,
+            AppointmentsBook, ClientsContactsView, StatsView
+        };
+
         public static readonly IReadOnlyDictionary<string, string> Catalog = new Dictionary<string, string>
         {
             [BusinessEdit] = "Editar datos de la empresa",
@@ -44,7 +72,9 @@ namespace AgendaApp.Context
             [AppointmentsChangeService] = "Cambiar el servicio de sus turnos",
             [AppointmentsBook] = "Agendar turnos en su agenda desde el panel",
             [AccountingManage] = "Gestionar contabilidad (gastos, caja, pagos al equipo y cierres)",
-            [CashOperate] = "Operar la caja (abrir, relevar, cerrar y movimientos de efectivo)"
+            [CashOperate] = "Operar la caja (abrir, relevar, cerrar y movimientos de efectivo)",
+            [PromotionsManage] = "Gestionar promociones y códigos promocionales",
+            [GiftCardsManage] = "Gestionar tarjetas de regalo (crear, entregar y anular)"
         };
     }
 }

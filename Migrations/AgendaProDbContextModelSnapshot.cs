@@ -111,6 +111,9 @@ namespace AgendaApp.Migrations
                     b.Property<DateTime?>("ReminderSentAt")
                         .HasColumnType("datetime(6)");
 
+                    b.Property<DateTime?>("ScheduledEnd")
+                        .HasColumnType("datetime(6)");
+
                     b.Property<string>("Source")
                         .IsRequired()
                         .HasMaxLength(20)
@@ -152,6 +155,86 @@ namespace AgendaApp.Migrations
                         .HasDatabaseName("IX_Appointments_UserId_DateTimeStart");
 
                     b.ToTable("Appointments");
+                });
+
+            modelBuilder.Entity("AgendaApp.Context.AppointmentDiscount", b =>
+                {
+                    b.Property<Guid>("AppointmentDiscountId")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("char(36)")
+                        .UseCollation("utf8mb4_0900_ai_ci");
+
+                    MySqlPropertyBuilderExtensions.HasCharSet(b.Property<Guid>("AppointmentDiscountId"), "utf8mb4");
+
+                    b.Property<decimal>("Amount")
+                        .HasColumnType("decimal(10,2)");
+
+                    b.Property<Guid>("AppointmentId")
+                        .HasColumnType("char(36)")
+                        .UseCollation("utf8mb4_0900_ai_ci");
+
+                    MySqlPropertyBuilderExtensions.HasCharSet(b.Property<Guid>("AppointmentId"), "utf8mb4");
+
+                    b.Property<bool>("BusinessAbsorbs")
+                        .HasColumnType("tinyint(1)");
+
+                    b.Property<Guid>("BusinessId")
+                        .HasColumnType("char(36)")
+                        .UseCollation("utf8mb4_0900_ai_ci");
+
+                    MySqlPropertyBuilderExtensions.HasCharSet(b.Property<Guid>("BusinessId"), "utf8mb4");
+
+                    b.Property<DateTime>("CreatedAt")
+                        .HasColumnType("datetime(6)");
+
+                    b.Property<Guid?>("CreatedByUserId")
+                        .HasColumnType("char(36)")
+                        .UseCollation("utf8mb4_0900_ai_ci");
+
+                    MySqlPropertyBuilderExtensions.HasCharSet(b.Property<Guid?>("CreatedByUserId"), "utf8mb4");
+
+                    b.Property<Guid?>("GiftCardId")
+                        .HasColumnType("char(36)")
+                        .UseCollation("utf8mb4_0900_ai_ci");
+
+                    MySqlPropertyBuilderExtensions.HasCharSet(b.Property<Guid?>("GiftCardId"), "utf8mb4");
+
+                    b.Property<string>("Origin")
+                        .IsRequired()
+                        .HasMaxLength(12)
+                        .HasColumnType("varchar(12)");
+
+                    b.Property<int?>("Pct")
+                        .HasColumnType("int");
+
+                    b.Property<Guid?>("PromotionId")
+                        .HasColumnType("char(36)")
+                        .UseCollation("utf8mb4_0900_ai_ci");
+
+                    MySqlPropertyBuilderExtensions.HasCharSet(b.Property<Guid?>("PromotionId"), "utf8mb4");
+
+                    b.Property<string>("VoidReason")
+                        .HasMaxLength(120)
+                        .HasColumnType("varchar(120)");
+
+                    b.Property<DateTime?>("VoidedAt")
+                        .HasColumnType("datetime(6)");
+
+                    b.Property<Guid?>("VoidedByUserId")
+                        .HasColumnType("char(36)")
+                        .UseCollation("utf8mb4_0900_ai_ci");
+
+                    MySqlPropertyBuilderExtensions.HasCharSet(b.Property<Guid?>("VoidedByUserId"), "utf8mb4");
+
+                    b.HasKey("AppointmentDiscountId");
+
+                    b.HasIndex("AppointmentId")
+                        .HasDatabaseName("IX_AppointmentDiscounts_Appointment");
+
+                    b.HasIndex("BusinessId", "Origin")
+                        .HasDatabaseName("IX_AppointmentDiscounts_Business_Origin");
+
+                    b.ToTable("AppointmentDiscounts");
                 });
 
             modelBuilder.Entity("AgendaApp.Context.AppointmentExtra", b =>
@@ -332,6 +415,12 @@ namespace AgendaApp.Migrations
 
                     b.Property<DateTime>("CreatedAt")
                         .HasColumnType("datetime(6)");
+
+                    b.Property<Guid?>("GiftCardId")
+                        .HasColumnType("char(36)")
+                        .UseCollation("utf8mb4_0900_ai_ci");
+
+                    MySqlPropertyBuilderExtensions.HasCharSet(b.Property<Guid?>("GiftCardId"), "utf8mb4");
 
                     b.Property<string>("Method")
                         .IsRequired()
@@ -594,6 +683,18 @@ namespace AgendaApp.Migrations
                         .HasColumnType("varchar(10)")
                         .HasDefaultValue("Monthly");
 
+                    b.Property<string>("BrandAccent")
+                        .HasMaxLength(9)
+                        .HasColumnType("varchar(9)");
+
+                    b.Property<string>("BrandPrimary")
+                        .HasMaxLength(9)
+                        .HasColumnType("varchar(9)");
+
+                    b.Property<string>("BrandSecondary")
+                        .HasMaxLength(9)
+                        .HasColumnType("varchar(9)");
+
                     b.Property<int>("BufferMinutes")
                         .HasColumnType("int");
 
@@ -655,6 +756,11 @@ namespace AgendaApp.Migrations
                     b.Property<string>("Facebook")
                         .HasMaxLength(200)
                         .HasColumnType("varchar(200)");
+
+                    b.Property<int>("GiftCardValidityMonths")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("int")
+                        .HasDefaultValue(12);
 
                     b.Property<string>("Instagram")
                         .HasMaxLength(200)
@@ -1822,6 +1928,312 @@ namespace AgendaApp.Migrations
                     b.ToTable("FinancialAdjustments");
                 });
 
+            modelBuilder.Entity("AgendaApp.Context.GiftCard", b =>
+                {
+                    b.Property<Guid>("GiftCardId")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("char(36)")
+                        .UseCollation("utf8mb4_0900_ai_ci");
+
+                    MySqlPropertyBuilderExtensions.HasCharSet(b.Property<Guid>("GiftCardId"), "utf8mb4");
+
+                    b.Property<string>("AccentColor")
+                        .HasMaxLength(9)
+                        .HasColumnType("varchar(9)");
+
+                    b.Property<decimal>("Balance")
+                        .HasColumnType("decimal(12,2)");
+
+                    b.Property<Guid?>("BatchId")
+                        .HasColumnType("char(36)")
+                        .UseCollation("utf8mb4_0900_ai_ci");
+
+                    MySqlPropertyBuilderExtensions.HasCharSet(b.Property<Guid?>("BatchId"), "utf8mb4");
+
+                    b.Property<Guid>("BusinessId")
+                        .HasColumnType("char(36)")
+                        .UseCollation("utf8mb4_0900_ai_ci");
+
+                    MySqlPropertyBuilderExtensions.HasCharSet(b.Property<Guid>("BusinessId"), "utf8mb4");
+
+                    b.Property<Guid?>("BuyerClientId")
+                        .HasColumnType("char(36)")
+                        .UseCollation("utf8mb4_0900_ai_ci");
+
+                    MySqlPropertyBuilderExtensions.HasCharSet(b.Property<Guid?>("BuyerClientId"), "utf8mb4");
+
+                    b.Property<string>("BuyerContact")
+                        .HasMaxLength(120)
+                        .HasColumnType("varchar(120)");
+
+                    b.Property<string>("BuyerName")
+                        .HasMaxLength(120)
+                        .HasColumnType("varchar(120)");
+
+                    b.Property<string>("Code")
+                        .IsRequired()
+                        .HasMaxLength(14)
+                        .HasColumnType("varchar(14)");
+
+                    b.Property<DateTime>("CreatedAt")
+                        .HasColumnType("datetime(6)");
+
+                    b.Property<Guid?>("CreatedByUserId")
+                        .HasColumnType("char(36)")
+                        .UseCollation("utf8mb4_0900_ai_ci");
+
+                    MySqlPropertyBuilderExtensions.HasCharSet(b.Property<Guid?>("CreatedByUserId"), "utf8mb4");
+
+                    b.Property<string>("Design")
+                        .HasMaxLength(20)
+                        .HasColumnType("varchar(20)");
+
+                    b.Property<DateTime?>("ExpiresOn")
+                        .HasColumnType("date");
+
+                    b.Property<decimal>("FaceValue")
+                        .HasColumnType("decimal(12,2)");
+
+                    b.Property<Guid?>("HolderClientId")
+                        .HasColumnType("char(36)")
+                        .UseCollation("utf8mb4_0900_ai_ci");
+
+                    MySqlPropertyBuilderExtensions.HasCharSet(b.Property<Guid?>("HolderClientId"), "utf8mb4");
+
+                    b.Property<string>("Kind")
+                        .IsRequired()
+                        .HasMaxLength(10)
+                        .HasColumnType("varchar(10)");
+
+                    b.Property<string>("Message")
+                        .HasMaxLength(300)
+                        .HasColumnType("varchar(300)");
+
+                    b.Property<string>("Origin")
+                        .IsRequired()
+                        .HasMaxLength(12)
+                        .HasColumnType("varchar(12)");
+
+                    b.Property<string>("RecipientName")
+                        .HasMaxLength(120)
+                        .HasColumnType("varchar(120)");
+
+                    b.Property<Guid?>("ServiceId")
+                        .HasColumnType("char(36)")
+                        .UseCollation("utf8mb4_0900_ai_ci");
+
+                    MySqlPropertyBuilderExtensions.HasCharSet(b.Property<Guid?>("ServiceId"), "utf8mb4");
+
+                    b.Property<string>("ServiceName")
+                        .HasMaxLength(120)
+                        .HasColumnType("varchar(120)");
+
+                    b.Property<DateTime?>("SoldOn")
+                        .HasColumnType("date");
+
+                    b.Property<string>("Status")
+                        .IsRequired()
+                        .HasMaxLength(16)
+                        .HasColumnType("varchar(16)");
+
+                    b.Property<string>("TermsVersion")
+                        .IsRequired()
+                        .ValueGeneratedOnAdd()
+                        .HasMaxLength(10)
+                        .HasColumnType("varchar(10)")
+                        .HasDefaultValue("1");
+
+                    b.HasKey("GiftCardId");
+
+                    b.HasIndex("BatchId")
+                        .HasDatabaseName("IX_GiftCards_Batch");
+
+                    b.HasIndex("Code")
+                        .IsUnique()
+                        .HasDatabaseName("IX_GiftCards_Code");
+
+                    b.HasIndex("BusinessId", "Status")
+                        .HasDatabaseName("IX_GiftCards_Business_Status");
+
+                    b.ToTable("GiftCards");
+                });
+
+            modelBuilder.Entity("AgendaApp.Context.GiftCardBatch", b =>
+                {
+                    b.Property<Guid>("BatchId")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("char(36)")
+                        .UseCollation("utf8mb4_0900_ai_ci");
+
+                    MySqlPropertyBuilderExtensions.HasCharSet(b.Property<Guid>("BatchId"), "utf8mb4");
+
+                    b.Property<Guid>("BusinessId")
+                        .HasColumnType("char(36)")
+                        .UseCollation("utf8mb4_0900_ai_ci");
+
+                    MySqlPropertyBuilderExtensions.HasCharSet(b.Property<Guid>("BusinessId"), "utf8mb4");
+
+                    b.Property<DateTime>("CreatedAt")
+                        .HasColumnType("datetime(6)");
+
+                    b.Property<Guid?>("CreatedByUserId")
+                        .HasColumnType("char(36)")
+                        .UseCollation("utf8mb4_0900_ai_ci");
+
+                    MySqlPropertyBuilderExtensions.HasCharSet(b.Property<Guid?>("CreatedByUserId"), "utf8mb4");
+
+                    b.Property<string>("Design")
+                        .HasMaxLength(20)
+                        .HasColumnType("varchar(20)");
+
+                    b.Property<decimal>("FaceValue")
+                        .HasColumnType("decimal(12,2)");
+
+                    b.Property<string>("Kind")
+                        .IsRequired()
+                        .HasMaxLength(10)
+                        .HasColumnType("varchar(10)");
+
+                    b.Property<string>("Name")
+                        .IsRequired()
+                        .HasMaxLength(80)
+                        .HasColumnType("varchar(80)");
+
+                    b.Property<int>("Number")
+                        .HasColumnType("int");
+
+                    b.Property<string>("Origin")
+                        .IsRequired()
+                        .HasMaxLength(12)
+                        .HasColumnType("varchar(12)");
+
+                    b.Property<int>("Quantity")
+                        .HasColumnType("int");
+
+                    b.Property<Guid?>("ServiceId")
+                        .HasColumnType("char(36)")
+                        .UseCollation("utf8mb4_0900_ai_ci");
+
+                    MySqlPropertyBuilderExtensions.HasCharSet(b.Property<Guid?>("ServiceId"), "utf8mb4");
+
+                    b.HasKey("BatchId");
+
+                    b.HasIndex("BusinessId", "Number")
+                        .IsUnique()
+                        .HasDatabaseName("IX_GiftCardBatches_Business_Number");
+
+                    b.ToTable("GiftCardBatches");
+                });
+
+            modelBuilder.Entity("AgendaApp.Context.GiftCardMovement", b =>
+                {
+                    b.Property<Guid>("MovementId")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("char(36)")
+                        .UseCollation("utf8mb4_0900_ai_ci");
+
+                    MySqlPropertyBuilderExtensions.HasCharSet(b.Property<Guid>("MovementId"), "utf8mb4");
+
+                    b.Property<decimal>("Amount")
+                        .HasColumnType("decimal(12,2)");
+
+                    b.Property<Guid?>("AppointmentId")
+                        .HasColumnType("char(36)")
+                        .UseCollation("utf8mb4_0900_ai_ci");
+
+                    MySqlPropertyBuilderExtensions.HasCharSet(b.Property<Guid?>("AppointmentId"), "utf8mb4");
+
+                    b.Property<decimal>("BalanceAfter")
+                        .HasColumnType("decimal(12,2)");
+
+                    b.Property<Guid>("BusinessId")
+                        .HasColumnType("char(36)")
+                        .UseCollation("utf8mb4_0900_ai_ci");
+
+                    MySqlPropertyBuilderExtensions.HasCharSet(b.Property<Guid>("BusinessId"), "utf8mb4");
+
+                    b.Property<Guid?>("ByUserId")
+                        .HasColumnType("char(36)")
+                        .UseCollation("utf8mb4_0900_ai_ci");
+
+                    MySqlPropertyBuilderExtensions.HasCharSet(b.Property<Guid?>("ByUserId"), "utf8mb4");
+
+                    b.Property<Guid?>("CashSessionId")
+                        .HasColumnType("char(36)")
+                        .UseCollation("utf8mb4_0900_ai_ci");
+
+                    MySqlPropertyBuilderExtensions.HasCharSet(b.Property<Guid?>("CashSessionId"), "utf8mb4");
+
+                    b.Property<DateTime>("CreatedAt")
+                        .HasColumnType("datetime(6)");
+
+                    b.Property<string>("Decision")
+                        .HasMaxLength(12)
+                        .HasColumnType("varchar(12)");
+
+                    b.Property<Guid?>("DiscountId")
+                        .HasColumnType("char(36)")
+                        .UseCollation("utf8mb4_0900_ai_ci");
+
+                    MySqlPropertyBuilderExtensions.HasCharSet(b.Property<Guid?>("DiscountId"), "utf8mb4");
+
+                    b.Property<Guid>("GiftCardId")
+                        .HasColumnType("char(36)")
+                        .UseCollation("utf8mb4_0900_ai_ci");
+
+                    MySqlPropertyBuilderExtensions.HasCharSet(b.Property<Guid>("GiftCardId"), "utf8mb4");
+
+                    b.Property<string>("Kind")
+                        .IsRequired()
+                        .HasMaxLength(16)
+                        .HasColumnType("varchar(16)");
+
+                    b.Property<string>("Method")
+                        .HasMaxLength(20)
+                        .HasColumnType("varchar(20)");
+
+                    b.Property<decimal>("Money")
+                        .HasColumnType("decimal(12,2)");
+
+                    b.Property<DateTime>("OccurredOn")
+                        .HasColumnType("date");
+
+                    b.Property<Guid?>("PaymentId")
+                        .HasColumnType("char(36)")
+                        .UseCollation("utf8mb4_0900_ai_ci");
+
+                    MySqlPropertyBuilderExtensions.HasCharSet(b.Property<Guid?>("PaymentId"), "utf8mb4");
+
+                    b.Property<string>("Reason")
+                        .HasMaxLength(300)
+                        .HasColumnType("varchar(300)");
+
+                    b.Property<string>("Reference")
+                        .HasMaxLength(80)
+                        .HasColumnType("varchar(80)");
+
+                    b.Property<Guid?>("ReversesMovementId")
+                        .HasColumnType("char(36)")
+                        .UseCollation("utf8mb4_0900_ai_ci");
+
+                    MySqlPropertyBuilderExtensions.HasCharSet(b.Property<Guid?>("ReversesMovementId"), "utf8mb4");
+
+                    b.HasKey("MovementId");
+
+                    b.HasIndex("CashSessionId")
+                        .HasDatabaseName("IX_GiftCardMovements_Session");
+
+                    b.HasIndex("GiftCardId");
+
+                    b.HasIndex("PaymentId")
+                        .HasDatabaseName("IX_GiftCardMovements_Payment");
+
+                    b.HasIndex("BusinessId", "OccurredOn")
+                        .HasDatabaseName("IX_GiftCardMovements_Business_Date");
+
+                    b.ToTable("GiftCardMovements");
+                });
+
             modelBuilder.Entity("AgendaApp.Context.IdempotencyKey", b =>
                 {
                     b.Property<long>("Id")
@@ -2404,6 +2816,18 @@ namespace AgendaApp.Migrations
                             PermissionId = 16,
                             Code = "cash.operate",
                             Description = "Operar la caja (abrir, relevar, cerrar y movimientos de efectivo)"
+                        },
+                        new
+                        {
+                            PermissionId = 17,
+                            Code = "promotions.manage",
+                            Description = "Gestionar promociones y códigos promocionales"
+                        },
+                        new
+                        {
+                            PermissionId = 18,
+                            Code = "giftcards.manage",
+                            Description = "Gestionar tarjetas de regalo (crear, entregar y anular)"
                         });
                 });
 
@@ -2464,6 +2888,258 @@ namespace AgendaApp.Migrations
                     b.HasKey("PlanId");
 
                     b.ToTable("Plans");
+                });
+
+            modelBuilder.Entity("AgendaApp.Context.Promotion", b =>
+                {
+                    b.Property<Guid>("PromotionId")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("char(36)")
+                        .UseCollation("utf8mb4_0900_ai_ci");
+
+                    MySqlPropertyBuilderExtensions.HasCharSet(b.Property<Guid>("PromotionId"), "utf8mb4");
+
+                    b.Property<bool>("Active")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("tinyint(1)")
+                        .HasDefaultValue(true);
+
+                    b.Property<bool>("AllServices")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("tinyint(1)")
+                        .HasDefaultValue(true);
+
+                    b.Property<bool>("BusinessAbsorbs")
+                        .HasColumnType("tinyint(1)");
+
+                    b.Property<Guid>("BusinessId")
+                        .HasColumnType("char(36)")
+                        .UseCollation("utf8mb4_0900_ai_ci");
+
+                    MySqlPropertyBuilderExtensions.HasCharSet(b.Property<Guid>("BusinessId"), "utf8mb4");
+
+                    b.Property<bool>("ChannelPanel")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("tinyint(1)")
+                        .HasDefaultValue(true);
+
+                    b.Property<bool>("ChannelWeb")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("tinyint(1)")
+                        .HasDefaultValue(true);
+
+                    b.Property<string>("Code")
+                        .HasMaxLength(30)
+                        .HasColumnType("varchar(30)");
+
+                    b.Property<bool>("CombinesWithValley")
+                        .HasColumnType("tinyint(1)");
+
+                    b.Property<DateTime>("CreatedAt")
+                        .HasColumnType("datetime(6)");
+
+                    b.Property<Guid?>("CreatedByUserId")
+                        .HasColumnType("char(36)")
+                        .UseCollation("utf8mb4_0900_ai_ci");
+
+                    MySqlPropertyBuilderExtensions.HasCharSet(b.Property<Guid?>("CreatedByUserId"), "utf8mb4");
+
+                    b.Property<string>("Description")
+                        .HasMaxLength(300)
+                        .HasColumnType("varchar(300)");
+
+                    b.Property<string>("DiscountType")
+                        .IsRequired()
+                        .HasMaxLength(10)
+                        .HasColumnType("varchar(10)");
+
+                    b.Property<DateTime?>("EndsOn")
+                        .HasColumnType("date");
+
+                    b.Property<string>("Kind")
+                        .IsRequired()
+                        .HasMaxLength(10)
+                        .HasColumnType("varchar(10)");
+
+                    b.Property<decimal?>("MaxDiscount")
+                        .HasColumnType("decimal(10,2)");
+
+                    b.Property<int?>("MaxUses")
+                        .HasColumnType("int");
+
+                    b.Property<int?>("MaxUsesPerClient")
+                        .HasColumnType("int");
+
+                    b.Property<decimal?>("MinPrice")
+                        .HasColumnType("decimal(10,2)");
+
+                    b.Property<string>("Name")
+                        .IsRequired()
+                        .HasMaxLength(80)
+                        .HasColumnType("varchar(80)");
+
+                    b.Property<bool>("NewClientsOnly")
+                        .HasColumnType("tinyint(1)");
+
+                    b.Property<DateTime>("StartsOn")
+                        .HasColumnType("date");
+
+                    b.Property<string>("Terms")
+                        .HasMaxLength(500)
+                        .HasColumnType("varchar(500)");
+
+                    b.Property<DateTime?>("UpdatedAt")
+                        .HasColumnType("datetime(6)");
+
+                    b.Property<int>("UsesCount")
+                        .HasColumnType("int");
+
+                    b.Property<decimal>("Value")
+                        .HasColumnType("decimal(10,2)");
+
+                    b.HasKey("PromotionId");
+
+                    b.HasIndex("BusinessId", "Code")
+                        .IsUnique()
+                        .HasDatabaseName("IX_Promotions_Business_Code");
+
+                    b.ToTable("Promotions");
+                });
+
+            modelBuilder.Entity("AgendaApp.Context.PromotionCategory", b =>
+                {
+                    b.Property<Guid>("PromotionId")
+                        .HasColumnType("char(36)")
+                        .UseCollation("utf8mb4_0900_ai_ci");
+
+                    MySqlPropertyBuilderExtensions.HasCharSet(b.Property<Guid>("PromotionId"), "utf8mb4");
+
+                    b.Property<Guid>("CategoryId")
+                        .HasColumnType("char(36)")
+                        .UseCollation("utf8mb4_0900_ai_ci");
+
+                    MySqlPropertyBuilderExtensions.HasCharSet(b.Property<Guid>("CategoryId"), "utf8mb4");
+
+                    b.HasKey("PromotionId", "CategoryId");
+
+                    b.ToTable("PromotionCategories");
+                });
+
+            modelBuilder.Entity("AgendaApp.Context.PromotionClient", b =>
+                {
+                    b.Property<Guid>("PromotionId")
+                        .HasColumnType("char(36)")
+                        .UseCollation("utf8mb4_0900_ai_ci");
+
+                    MySqlPropertyBuilderExtensions.HasCharSet(b.Property<Guid>("PromotionId"), "utf8mb4");
+
+                    b.Property<Guid>("ClientId")
+                        .HasColumnType("char(36)")
+                        .UseCollation("utf8mb4_0900_ai_ci");
+
+                    MySqlPropertyBuilderExtensions.HasCharSet(b.Property<Guid>("ClientId"), "utf8mb4");
+
+                    b.HasKey("PromotionId", "ClientId");
+
+                    b.ToTable("PromotionClients");
+                });
+
+            modelBuilder.Entity("AgendaApp.Context.PromotionRedemption", b =>
+                {
+                    b.Property<Guid>("RedemptionId")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("char(36)")
+                        .UseCollation("utf8mb4_0900_ai_ci");
+
+                    MySqlPropertyBuilderExtensions.HasCharSet(b.Property<Guid>("RedemptionId"), "utf8mb4");
+
+                    b.Property<decimal>("Amount")
+                        .HasColumnType("decimal(10,2)");
+
+                    b.Property<Guid>("AppointmentId")
+                        .HasColumnType("char(36)")
+                        .UseCollation("utf8mb4_0900_ai_ci");
+
+                    MySqlPropertyBuilderExtensions.HasCharSet(b.Property<Guid>("AppointmentId"), "utf8mb4");
+
+                    b.Property<Guid>("BusinessId")
+                        .HasColumnType("char(36)")
+                        .UseCollation("utf8mb4_0900_ai_ci");
+
+                    MySqlPropertyBuilderExtensions.HasCharSet(b.Property<Guid>("BusinessId"), "utf8mb4");
+
+                    b.Property<string>("Channel")
+                        .IsRequired()
+                        .HasMaxLength(10)
+                        .HasColumnType("varchar(10)");
+
+                    b.Property<Guid>("ClientId")
+                        .HasColumnType("char(36)")
+                        .UseCollation("utf8mb4_0900_ai_ci");
+
+                    MySqlPropertyBuilderExtensions.HasCharSet(b.Property<Guid>("ClientId"), "utf8mb4");
+
+                    b.Property<DateTime>("CreatedAt")
+                        .HasColumnType("datetime(6)");
+
+                    b.Property<Guid?>("CreatedByUserId")
+                        .HasColumnType("char(36)")
+                        .UseCollation("utf8mb4_0900_ai_ci");
+
+                    MySqlPropertyBuilderExtensions.HasCharSet(b.Property<Guid?>("CreatedByUserId"), "utf8mb4");
+
+                    b.Property<Guid>("PromotionId")
+                        .HasColumnType("char(36)")
+                        .UseCollation("utf8mb4_0900_ai_ci");
+
+                    MySqlPropertyBuilderExtensions.HasCharSet(b.Property<Guid>("PromotionId"), "utf8mb4");
+
+                    b.Property<DateTime?>("ReleasedAt")
+                        .HasColumnType("datetime(6)");
+
+                    b.Property<Guid?>("ReleasedByUserId")
+                        .HasColumnType("char(36)")
+                        .UseCollation("utf8mb4_0900_ai_ci");
+
+                    MySqlPropertyBuilderExtensions.HasCharSet(b.Property<Guid?>("ReleasedByUserId"), "utf8mb4");
+
+                    b.Property<string>("ReleasedReason")
+                        .HasMaxLength(120)
+                        .HasColumnType("varchar(120)");
+
+                    b.Property<string>("Status")
+                        .IsRequired()
+                        .HasMaxLength(10)
+                        .HasColumnType("varchar(10)");
+
+                    b.HasKey("RedemptionId");
+
+                    b.HasIndex("AppointmentId")
+                        .HasDatabaseName("IX_PromotionRedemptions_Appointment");
+
+                    b.HasIndex("PromotionId", "ClientId", "Status")
+                        .HasDatabaseName("IX_PromotionRedemptions_Promotion_Client");
+
+                    b.ToTable("PromotionRedemptions");
+                });
+
+            modelBuilder.Entity("AgendaApp.Context.PromotionService", b =>
+                {
+                    b.Property<Guid>("PromotionId")
+                        .HasColumnType("char(36)")
+                        .UseCollation("utf8mb4_0900_ai_ci");
+
+                    MySqlPropertyBuilderExtensions.HasCharSet(b.Property<Guid>("PromotionId"), "utf8mb4");
+
+                    b.Property<Guid>("ServiceId")
+                        .HasColumnType("char(36)")
+                        .UseCollation("utf8mb4_0900_ai_ci");
+
+                    MySqlPropertyBuilderExtensions.HasCharSet(b.Property<Guid>("ServiceId"), "utf8mb4");
+
+                    b.HasKey("PromotionId", "ServiceId");
+
+                    b.ToTable("PromotionServices");
                 });
 
             modelBuilder.Entity("AgendaApp.Context.RefreshToken", b =>
@@ -3654,6 +4330,17 @@ namespace AgendaApp.Migrations
                     b.Navigation("User");
                 });
 
+            modelBuilder.Entity("AgendaApp.Context.AppointmentDiscount", b =>
+                {
+                    b.HasOne("AgendaApp.Context.Appointment", "Appointment")
+                        .WithMany("Discounts")
+                        .HasForeignKey("AppointmentId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+
+                    b.Navigation("Appointment");
+                });
+
             modelBuilder.Entity("AgendaApp.Context.AppointmentExtra", b =>
                 {
                     b.HasOne("AgendaApp.Context.Appointment", "Appointment")
@@ -3809,6 +4496,17 @@ namespace AgendaApp.Migrations
                     b.Navigation("Extra");
                 });
 
+            modelBuilder.Entity("AgendaApp.Context.GiftCardMovement", b =>
+                {
+                    b.HasOne("AgendaApp.Context.GiftCard", "GiftCard")
+                        .WithMany("Movements")
+                        .HasForeignKey("GiftCardId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.Navigation("GiftCard");
+                });
+
             modelBuilder.Entity("AgendaApp.Context.PasswordResetToken", b =>
                 {
                     b.HasOne("AgendaApp.Context.User", "User")
@@ -3840,6 +4538,50 @@ namespace AgendaApp.Migrations
                         .IsRequired();
 
                     b.Navigation("Closure");
+                });
+
+            modelBuilder.Entity("AgendaApp.Context.PromotionCategory", b =>
+                {
+                    b.HasOne("AgendaApp.Context.Promotion", "Promotion")
+                        .WithMany("Categories")
+                        .HasForeignKey("PromotionId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+
+                    b.Navigation("Promotion");
+                });
+
+            modelBuilder.Entity("AgendaApp.Context.PromotionClient", b =>
+                {
+                    b.HasOne("AgendaApp.Context.Promotion", "Promotion")
+                        .WithMany("Clients")
+                        .HasForeignKey("PromotionId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+
+                    b.Navigation("Promotion");
+                });
+
+            modelBuilder.Entity("AgendaApp.Context.PromotionRedemption", b =>
+                {
+                    b.HasOne("AgendaApp.Context.Promotion", "Promotion")
+                        .WithMany()
+                        .HasForeignKey("PromotionId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.Navigation("Promotion");
+                });
+
+            modelBuilder.Entity("AgendaApp.Context.PromotionService", b =>
+                {
+                    b.HasOne("AgendaApp.Context.Promotion", "Promotion")
+                        .WithMany("Services")
+                        .HasForeignKey("PromotionId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+
+                    b.Navigation("Promotion");
                 });
 
             modelBuilder.Entity("AgendaApp.Context.RefreshToken", b =>
@@ -4026,6 +4768,8 @@ namespace AgendaApp.Migrations
 
             modelBuilder.Entity("AgendaApp.Context.Appointment", b =>
                 {
+                    b.Navigation("Discounts");
+
                     b.Navigation("Extras");
 
                     b.Navigation("History");
@@ -4061,6 +4805,11 @@ namespace AgendaApp.Migrations
                     b.Navigation("Categories");
                 });
 
+            modelBuilder.Entity("AgendaApp.Context.GiftCard", b =>
+                {
+                    b.Navigation("Movements");
+                });
+
             modelBuilder.Entity("AgendaApp.Context.PayClosure", b =>
                 {
                     b.Navigation("Workers");
@@ -4079,6 +4828,15 @@ namespace AgendaApp.Migrations
             modelBuilder.Entity("AgendaApp.Context.Plan", b =>
                 {
                     b.Navigation("Businesses");
+                });
+
+            modelBuilder.Entity("AgendaApp.Context.Promotion", b =>
+                {
+                    b.Navigation("Categories");
+
+                    b.Navigation("Clients");
+
+                    b.Navigation("Services");
                 });
 
             modelBuilder.Entity("AgendaApp.Context.Service", b =>

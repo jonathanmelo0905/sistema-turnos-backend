@@ -30,6 +30,13 @@ namespace AgendaApp.Services.Almacen
             return Task.CompletedTask;
         }
 
+        public async Task<byte[]?> LeerAsync(string url, CancellationToken ct = default)
+        {
+            if (!url.StartsWith(Prefijo)) return null;
+            var origen = RutaFisica(url[Prefijo.Length..]);
+            return File.Exists(origen) ? await File.ReadAllBytesAsync(origen, ct) : null;
+        }
+
         // Evita que una ruta con ".." salga de la carpeta raíz.
         private string RutaFisica(string ruta)
         {

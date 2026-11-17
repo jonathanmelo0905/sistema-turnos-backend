@@ -67,6 +67,13 @@ namespace AgendaApp.Dtos
         public string? ServiceNoticeTitle { get; set; }
         [MaxLength(600)]
         public string? ServiceNoticeText { get; set; }
+        // Colores de la marca #RRGGBB (null = no cambia; vacío = se quita). Sin principal, los otros dos no se usan
+        [RegularExpression("^(|#[0-9A-Fa-f]{6})$", ErrorMessage = "El color debe ser #RRGGBB.")]
+        public string? BrandPrimary { get; set; }
+        [RegularExpression("^(|#[0-9A-Fa-f]{6})$", ErrorMessage = "El color debe ser #RRGGBB.")]
+        public string? BrandSecondary { get; set; }
+        [RegularExpression("^(|#[0-9A-Fa-f]{6})$", ErrorMessage = "El color debe ser #RRGGBB.")]
+        public string? BrandAccent { get; set; }
     }
 
     public class BusinessVisibilityDto

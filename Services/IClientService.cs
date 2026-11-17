@@ -9,8 +9,9 @@ namespace AgendaApp.Services
         Task<ServiceResult<ClientsDto>> CreateClientAsync(CreateClientDto dto);
         Task<ServiceResult<bool>> UpdateClientAsync(Guid clientId, UpdateClientDto dto);
         Task<ServiceResult<bool>> DeleteClientAsync(Guid clientId, Guid businessId);
-        Task<ClientesListaDto> ListarAsync(Guid businessId, ClientesFiltroDto filtro);
-        Task<ClienteDetalleDto?> DetalleAsync(Guid businessId, Guid clientId);
+        // soloStaff: un colaborador sin collaborators.manage ve solo los clientes que atendió (y su historial con él)
+        Task<ClientesListaDto> ListarAsync(Guid businessId, ClientesFiltroDto filtro, Guid? soloStaff = null);
+        Task<ClienteDetalleDto?> DetalleAsync(Guid businessId, Guid clientId, Guid? soloStaff = null);
         Task<ServiceResult<bool>> BloquearAsync(Guid businessId, Guid clientId, bool bloquear, string? motivo);
     }
 }

@@ -85,6 +85,14 @@ namespace AgendaApp.Context
         public const string Handover = "Handover";
         public const string Replace = "Replace";
         public const string View = "View";             // T14: alguien vio el documento o la cuenta completos
+        // P5: movimientos de una tarjeta de regalo
+        public const string Sell = "Sell";
+        public const string Deliver = "Deliver";
+        public const string Redeem = "Redeem";
+        public const string RedeemReversal = "RedeemReversal";
+        public const string Refund = "Refund";
+        public const string Expire = "Expire";
+        public const string Decide = "Decide";
     }
 
     public static class AuditEntities
@@ -107,6 +115,8 @@ namespace AgendaApp.Context
         public const string Payout = "Payout";
         public const string ClosureAdjustment = "ClosureAdjustment";
         public const string PersonalData = "PersonalData";
+        public const string Promotion = "Promotion";   // P2: crear, editar o activar una promoción (cambia precios futuros)
+        public const string GiftCard = "GiftCard";     // P5: crear, vender, usar, devolver, vencer o anular una tarjeta de regalo
         public const string Export = "Export";         // T16: exportación para el contador (con el hash del manifiesto)
     }
 

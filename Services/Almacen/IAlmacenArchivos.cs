@@ -10,5 +10,8 @@ namespace AgendaApp.Services.Almacen
 
         // Borra el archivo de una URL devuelta por GuardarAsync; ignora si no existe.
         Task BorrarAsync(string url, CancellationToken ct = default);
+
+        // Lee el archivo de una URL devuelta por GuardarAsync (null si no existe). P6: logo del certificado.
+        Task<byte[]?> LeerAsync(string url, CancellationToken ct = default);
     }
 }

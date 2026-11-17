@@ -11,7 +11,7 @@ namespace AgendaApp.Services.Contabilidad
 {
     // Finanzas 2 T16 (REGLAS-CONTABLES §11, decisión 15; OpenIA §8): exportación para el contador. Un ZIP con:
     //   - LEEME.md (ficha de la exportación), GUIA_CONTADOR.md (guía v1, recurso incrustado),
-    //   - 12 CSV con una fila por hecho y su identificador de origen (los anulados van marcados, no se omiten),
+    //   - 15 CSV con una fila por hecho y su identificador de origen (los anulados van marcados, no se omiten),
     //   - diccionario_datos.csv (sale de las mismas definiciones de columnas que escriben los CSV: no se desfasa),
     //   - manifiesto.csv con filas, bytes y SHA-256 de cada archivo.
     // Formato: UTF-8 con BOM, ";" de separador, fechas ISO, horas en UTC con "Z", montos en pesos enteros sin símbolos ni
@@ -24,7 +24,7 @@ namespace AgendaApp.Services.Contabilidad
 
     public class ExportacionContable : IExportacionContable
     {
-        public const string VersionEsquema = "1.3";
+        public const string VersionEsquema = "1.4";
         public const int MaxDias = 366;
         private static readonly CultureInfo Inv = CultureInfo.InvariantCulture;
 
@@ -92,8 +92,12 @@ namespace AgendaApp.Services.Contabilidad
                 ("Producción (servicios atendidos)", t.Production, "Precio neto + adicionales vigentes de los servicios finalizados, por fecha del servicio", "servicios_produccion.csv: suma de total"),
                 ("Servicios cobrados", t.ServicesCollected, "Importe vigente de los cobros, por fecha del pago (sin propinas)", "cobros.csv: suma de importe con estado vigente"),
                 ("Propinas", t.Tips, "Propinas vigentes de los cobros, por fecha del pago (son del equipo, no ingreso)", "cobros.csv: suma de propina con estado vigente"),
-                ("Dinero recibido", t.MoneyReceived, "Servicios cobrados + propinas (aún no hay venta de saldos)", "cobros.csv: importe + propina vigentes"),
-                ("Saldo de clientes por redimir", t.CustomerBalance, "Aún no existe el submódulo de saldos (tarjetas de regalo, paquetes)", "—"),
+                ("Dinero recibido", t.MoneyReceived, "Servicios cobrados − cobrado con saldo de tarjetas + venta neta de tarjetas de regalo − devoluciones de saldo + propinas", "cobros.csv (importe + propina vigentes, sin medio Saldo) + movimientos_saldo.csv (dinero de Sale − SaleVoid − Refund)"),
+                ("Venta de tarjetas de regalo (saldo emitido)", t.StoredValueSold, "Ventas menos ventas anuladas, por fecha de la venta. Es un pasivo, no un ingreso", "movimientos_saldo.csv: dinero de tipo Sale − SaleVoid"),
+                ("Servicios cobrados con saldo", t.StoredValueRedeemed, "Parte de los servicios cobrados pagada con tarjeta de regalo (medio Saldo): no es dinero nuevo", "cobros.csv: medio Saldo vigente"),
+                ("Devoluciones de saldo", t.StoredValueRefunded, "Saldo no usado devuelto en dinero, por fecha", "movimientos_saldo.csv: dinero de tipo Refund"),
+                ("Ingreso por saldo vencido", t.StoredValueBreakage, "Saldo vencido que el dueño decidió reconocer como ingreso (nunca automático)", "movimientos_saldo.csv: ExpireDecision con decisión Breakage"),
+                ("Saldo de clientes por redimir", t.CustomerBalance, "Saldo de las tarjetas de regalo vendidas al final del periodo (pasivo). Las promocionales no cuentan", "movimientos_saldo.csv: suma de monto de las tarjetas vendidas hasta el fin del periodo"),
                 ("Ajustes de ingresos de periodos anteriores", t.AdjustmentsIncome, "Documentos de ajuste de ingreso vigentes, por su fecha", "ajustes_y_rectificaciones.csv: tipo Ajuste de ingreso vigente"),
                 ("Gastos", t.Expenses, "Gastos vigentes, por fecha del gasto", "gastos.csv: suma de valor con estado vigente"),
                 ("Ajustes de gastos de periodos anteriores", t.AdjustmentsExpense, "Documentos de ajuste de gasto vigentes, por su fecha", "ajustes_y_rectificaciones.csv: tipo Ajuste de gasto vigente"),
@@ -101,7 +105,7 @@ namespace AgendaApp.Services.Contabilidad
                     r.PayrollFromClosures ? "El del cierre que cubre exactamente el periodo" : "Estimado con los esquemas de pago vigentes de cada fecha (no hay un cierre que cubra exactamente el periodo)",
                     r.PayrollFromClosures ? "liquidaciones_personal.csv: costo de las del cierre vigente" : "costo_equipo_periodo.csv: suma de costo"),
                 ("Cobros al trabajador (recuperaciones)", t.Recoveries, "Compras y daños descontados al trabajador", "—"),
-                ("Resultado operativo (base caja)", t.OperatingResult, "Servicios cobrados + ajustes de ingreso − gastos − ajustes de gasto − costo del equipo + recuperaciones. Antes de impuestos, seguridad social, depreciación y costo de ventas", "—"),
+                ("Resultado operativo (base caja)", t.OperatingResult, "Servicios cobrados + ingreso por saldo vencido + ajustes de ingreso − gastos − ajustes de gasto − costo del equipo + recuperaciones. Antes de impuestos, seguridad social, depreciación y costo de ventas", "—"),
                 ("Margen operativo %", t.OperatingMargin, "Resultado operativo ÷ servicios cobrados × 100", "—"),
                 ("Por cobrar a clientes", t.UnpaidAmount, "Saldo de los servicios del periodo sin cortesías ni 'no pagó'", "servicios_produccion.csv: total − cobrado"),
                 ("Total de cartera pendiente", t.ReceivablesTotal, "Por cobrar a clientes + marcados como no pagó: los dos siguen siendo cuentas por cobrar", "servicios_produccion.csv: total − cobrado, sin cortesías"),
@@ -153,7 +157,8 @@ namespace AgendaApp.Services.Contabilidad
                 {
                     p.PaymentId, p.AppointmentId, Servicio = p.Appointment.DateTimeStart, PersonaServicio = p.Appointment.UserId, p.PaidOn, p.CreatedAt,
                     p.Method, p.Amount, p.Tip, p.TipStatus, p.Reference, p.CashSessionId, p.CountedInSessionId, p.WithoutCash,
-                    p.RegularizationNote, p.RecordedByUserId, p.VoidedAt, p.VoidReason
+                    p.RegularizationNote, p.RecordedByUserId, p.VoidedAt, p.VoidReason,
+                    Tarjeta = _db.GiftCards.Where(g => g.GiftCardId == p.GiftCardId).Select(g => g.Code).FirstOrDefault()
                 }).ToListAsync();
             archivos.Add(Tabla("cobros.csv", "Cobros de servicios por fecha del pago, vigentes y anulados.", cobros,
                 new("cobro_id", "Identificador del cobro", x => x.PaymentId),
@@ -174,7 +179,75 @@ namespace AgendaApp.Services.Contabilidad
                 new("registrado_por", "Quien registró el cobro", x => Nombre(x.RecordedByUserId)),
                 new("estado", "vigente o anulado", x => Estado(x.VoidedAt)),
                 new("anulado_utc", "Cuándo se anuló", x => Utc(x.VoidedAt)),
-                new("motivo_anulacion", "Motivo de la anulación", x => x.VoidReason)));
+                new("motivo_anulacion", "Motivo de la anulación", x => x.VoidReason),
+                new("tarjeta_regalo", "Con medio Saldo: código de la tarjeta de regalo usada (tarjetas_regalo.csv)", x => x.Tarjeta)));
+
+            // 3b. Tarjetas de regalo (P5): todas las de la empresa con su saldo actual, y su libro de movimientos del periodo
+            var tarjetas = await _db.GiftCards.AsNoTracking().Where(g => g.BusinessId == businessId).OrderBy(g => g.CreatedAt)
+                .Select(g => new { g.GiftCardId, g.Code, g.Kind, g.Origin, g.ServiceName, g.FaceValue, g.Balance, g.Status, g.SoldOn, g.ExpiresOn,
+                    g.BuyerClientId, g.HolderClientId, g.CreatedAt, g.TermsVersion }).ToListAsync();
+            archivos.Add(Tabla("tarjetas_regalo.csv", "Tarjetas de regalo con su estado y saldo actuales. Las vendidas son saldo de clientes (pasivo); las promocionales no.", tarjetas,
+                new("tarjeta_id", "Identificador de la tarjeta", x => x.GiftCardId),
+                new("codigo", "Código impreso (XXXX-XXXX-XXXX)", x => x.Code),
+                new("tipo", "Value (monto) o Service (un servicio por su valor congelado)", x => x.Kind),
+                new("origen", "Sold (vendida: pasivo) o Promotional (regalo sin venta: descuento al usarse)", x => x.Origin),
+                new("servicio", "Servicio que cubre (tipo Service)", x => x.ServiceName),
+                new("valor", "Valor al venderla o entregarla", x => x.FaceValue),
+                new("saldo_actual", "Saldo hoy (suma de sus movimientos)", x => x.Balance),
+                new("estado", "Available, Active, PartiallyUsed, Used, Expired (pendiente de decisión), Breakage, Refunded, Voided o Cancelled", x => x.Status),
+                new("fecha_venta", "Día de la venta o entrega", x => x.SoldOn is DateTime d ? Fecha(d) : null),
+                new("vence", "Último día de uso", x => x.ExpiresOn is DateTime d ? Fecha(d) : null),
+                new("comprador_id", "Cliente que la compró (si se registró)", x => x.BuyerClientId),
+                new("titular_id", "Nominativa: único cliente que la puede usar (vacío = al portador)", x => x.HolderClientId),
+                new("creada_utc", "Cuándo se creó (UTC)", x => Utc(x.CreatedAt)),
+                new("version_terminos", "Versión de los términos aceptados", x => x.TermsVersion)));
+
+            var movsSaldo = await _db.GiftCardMovements.AsNoTracking().Where(m => m.BusinessId == businessId && m.OccurredOn >= from && m.OccurredOn <= to)
+                .OrderBy(m => m.CreatedAt)
+                .Select(m => new { m.MovementId, m.GiftCardId, Codigo = m.GiftCard.Code, Origen = m.GiftCard.Origin, m.Kind, m.Amount, m.BalanceAfter, m.Money,
+                    m.Method, m.Reference, m.CashSessionId, m.PaymentId, m.AppointmentId, m.Decision, m.ReversesMovementId, m.OccurredOn, m.CreatedAt, m.ByUserId, m.Reason })
+                .ToListAsync();
+            archivos.Add(Tabla("movimientos_saldo.csv", "Libro del saldo de las tarjetas de regalo (solo inserción), por fecha del hecho. Las correcciones son filas nuevas.", movsSaldo,
+                new("movimiento_id", "Identificador del movimiento", x => x.MovementId),
+                new("tarjeta_id", "Tarjeta (tarjetas_regalo.csv)", x => x.GiftCardId),
+                new("codigo", "Código de la tarjeta", x => x.Codigo),
+                new("origen", "Sold o Promotional (solo las Sold son saldo de clientes)", x => x.Origen),
+                new("tipo", "Issue, Sale, Deliver, Redeem, RedeemReversal, Refund, SaleVoid, Expire, ExpireDecision o Cancel", x => x.Kind),
+                new("monto", "Cambio del saldo (+ suma, − resta)", x => x.Amount),
+                new("saldo_resultante", "Saldo que quedó", x => x.BalanceAfter),
+                new("dinero", "Dinero que entró (Sale) o salió (Refund, SaleVoid)", x => x.Money),
+                new("medio", "Medio del dinero", x => x.Method),
+                new("referencia", "Referencia", x => x.Reference),
+                new("sesion_caja", "Caja del efectivo (CAJ-0000)", x => Caja(x.CashSessionId)),
+                new("cobro_id", "Uso: el cobro con medio Saldo (cobros.csv)", x => x.PaymentId),
+                new("cita_id", "Uso: el servicio", x => x.AppointmentId),
+                new("decision", "Vencimiento: Breakage (ingreso) o Reactivate", x => x.Decision),
+                new("revierte", "Movimiento que este revierte", x => x.ReversesMovementId),
+                new("fecha", "Fecha del hecho (Colombia): decide el periodo", x => Fecha(x.OccurredOn)),
+                new("registrado_utc", "Cuándo se registró (UTC)", x => Utc(x.CreatedAt)),
+                new("registrado_por", "Quién", x => Nombre(x.ByUserId)),
+                new("motivo", "Motivo", x => x.Reason)));
+
+            // 3c. Descuentos de los servicios del periodo (una línea por descuento, REGLAS §5.3)
+            var descuentos = await _db.AppointmentDiscounts.AsNoTracking()
+                .Where(d => d.BusinessId == businessId && d.Appointment.DateTimeStart >= from && d.Appointment.DateTimeStart < hasta)
+                .OrderBy(d => d.CreatedAt)
+                .Select(d => new { d.AppointmentDiscountId, d.AppointmentId, Servicio = d.Appointment.DateTimeStart, d.Origin, d.Pct, d.Amount, d.BusinessAbsorbs,
+                    Promo = _db.Promotions.Where(x => x.PromotionId == d.PromotionId).Select(x => x.Name).FirstOrDefault(),
+                    Tarjeta = _db.GiftCards.Where(x => x.GiftCardId == d.GiftCardId).Select(x => x.Code).FirstOrDefault(),
+                    d.CreatedAt, d.VoidedAt, d.VoidReason }).ToListAsync();
+            archivos.Add(Tabla("descuentos_turnos.csv", "Descuentos de los servicios del periodo (por fecha del servicio): precio de lista − descuentos vigentes = precio neto.", descuentos,
+                new("descuento_id", "Identificador de la línea", x => x.AppointmentDiscountId),
+                new("cita_id", "Servicio (servicios_produccion.cita_id)", x => x.AppointmentId),
+                new("fecha_servicio", "Fecha del servicio (Colombia)", x => Fecha(x.Servicio)),
+                new("origen", "Valley (Horas Valle), Promotion, GiftPromo (regalo promocional) o Manual", x => x.Origin),
+                new("porcentaje", "% aplicado, si es por porcentaje", x => x.Pct),
+                new("monto", "Descuento en pesos", x => x.Amount),
+                new("asume_negocio", "El negocio asume el descuento: la comisión va sobre el precio de lista", x => SiNo(x.BusinessAbsorbs)),
+                new("promocion", "Promoción aplicada", x => x.Promo),
+                new("tarjeta_regalo", "Tarjeta promocional usada", x => x.Tarjeta),
+                new("estado", "vigente o anulado (al recotizar el turno)", x => Estado(x.VoidedAt)),
+                new("motivo_anulacion", "Por qué se anuló", x => x.VoidReason)));
 
             // 4. Propinas (una fila por cobro con propina)
             var lineasPropina = await _db.PayClosureLines.AsNoTracking()
@@ -614,7 +687,8 @@ namespace AgendaApp.Services.Contabilidad
             sb.AppendLine();
             sb.AppendLine("| Archivo | Para sumar, filtre |");
             sb.AppendLine("|---|---|");
-            sb.AppendLine("| `cobros.csv`, `propinas.csv`, `gastos.csv`, `anticipos.csv`, `pagos_personal.csv`, `movimientos_caja.csv` | `estado = vigente` |");
+            sb.AppendLine("| `cobros.csv`, `propinas.csv`, `gastos.csv`, `anticipos.csv`, `pagos_personal.csv`, `movimientos_caja.csv`, `descuentos_turnos.csv` | `estado = vigente` |");
+            sb.AppendLine("| `movimientos_saldo.csv` | sin filtro: es un libro; una corrección es otra fila (RedeemReversal, SaleVoid). El saldo de clientes suma solo `origen = Sold` |");
             sb.AppendLine("| `liquidaciones_personal.csv` | `estado_cierre = vigente` (no sume las de cierres anulados ni reemplazados) |");
             sb.AppendLine("| `ajustes_y_rectificaciones.csv` | `estado = vigente` para los ajustes; las anulaciones y rectificativos son eventos |");
             sb.AppendLine("| `sesiones_caja.csv` | `estado = Cerrada` (una caja abierta todavía no tiene arqueo) |");

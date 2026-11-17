@@ -173,6 +173,29 @@ namespace AgendaApp.Controllers
         }
 
         // POST /api/appointments/{id}/change-service { serviceId, applyValley, overlap, notify, note }
+        // POST /api/appointments/{id}/promotion { code } — aplicar un código a un turno sin cobros (P2)
+        [HttpPost("{id:guid}/promotion")]
+        public async Task<ActionResult<AppointmentDto>> ApplyPromotion(Guid id, [FromBody] AppointmentPromotionDto dto)
+        {
+            if (!ModelState.IsValid) return BadRequest(ModelState);
+            var actual = await _appointments.GetDetailAsync(_tenant.BusinessId, id);
+            if (actual == null) return NotFound();
+            if (await SinPermisoSobre(actual.UserId) is { } prohibido) return prohibido;
+            if (await SinPermisoPropio(PermissionCodes.AppointmentsChangeService) is { } sinCambio) return sinCambio;
+            return Map(await _appointments.ApplyPromotionAsync(_tenant.BusinessId, id, _tenant.UserId, dto.Code));
+        }
+
+        // POST /api/appointments/{id}/promotion/remove — quitar la promoción (libera el uso y recotiza Horas Valle)
+        [HttpPost("{id:guid}/promotion/remove")]
+        public async Task<ActionResult<AppointmentDto>> RemovePromotion(Guid id)
+        {
+            var actual = await _appointments.GetDetailAsync(_tenant.BusinessId, id);
+            if (actual == null) return NotFound();
+            if (await SinPermisoSobre(actual.UserId) is { } prohibido) return prohibido;
+            if (await SinPermisoPropio(PermissionCodes.AppointmentsChangeService) is { } sinCambio) return sinCambio;
+            return Map(await _appointments.RemovePromotionAsync(_tenant.BusinessId, id, _tenant.UserId));
+        }
+
         [HttpPost("{id:guid}/change-service")]
         public async Task<ActionResult<AppointmentDto>> ChangeService(Guid id, [FromBody] AppointmentChangeServiceDto dto)
         {

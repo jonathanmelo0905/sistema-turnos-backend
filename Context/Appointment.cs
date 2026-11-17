@@ -62,6 +62,9 @@ namespace AgendaApp.Context
         public Guid? CreatedByUserId { get; set; }
         public DateTime? StartedAt { get; set; }
         public DateTime? CompletedAt { get; set; }
+        // Fin agendado cuando el turno terminó antes y se liberó el resto de la agenda (DateTimeEnd quedó en el fin real).
+        // null = no se acortó
+        public DateTime? ScheduledEnd { get; set; }
         public DateTime? UpdatedAt { get; set; }
 
         // Hay que avisarle al cliente (cambio, cesión, cancelación o ausencia del colaborador)
@@ -91,6 +94,9 @@ namespace AgendaApp.Context
 
         // Adicionales vendidos en el turno (se anulan, no se borran)
         public ICollection<AppointmentExtra> Extras { get; set; } = new List<AppointmentExtra>();
+
+        // Líneas de descuento (Horas Valle, promociones...); se anulan, no se borran (REGLAS §5.3)
+        public ICollection<AppointmentDiscount> Discounts { get; set; } = new List<AppointmentDiscount>();
 
         // 🔗 Relaciones
         [ForeignKey("BusinessId")]

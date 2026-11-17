@@ -84,6 +84,7 @@ namespace AgendaApp.Services
             };
 
             _context.Users.Add(user);
+            await PermisosDeRolAsync(user, null);
             await _context.SaveChangesAsync();
 
             _logger.LogInformation("Usuario {UserId} creado para el negocio {BusinessId} con rol {Role}.", user.UserId, user.BusinessId, user.Role);
@@ -138,8 +139,10 @@ namespace AgendaApp.Services
             user.Username = username;
             user.Email = email;
             user.Phone = string.IsNullOrWhiteSpace(dto.Phone) ? null : dto.Phone.Trim();
+            var rolAnterior = user.Role;
             user.Role = dto.Role;
             user.Active = dto.Active;
+            await PermisosDeRolAsync(user, rolAnterior);
             if (dto.ShowOnWeb.HasValue) user.ShowOnWeb = dto.ShowOnWeb.Value;
 
             var passwordChanged = !string.IsNullOrEmpty(dto.NewPassword);
@@ -158,6 +161,29 @@ namespace AgendaApp.Services
 
             _logger.LogInformation("Usuario {UserId} actualizado. RoleChanged={RoleChanged} Active={Active}.", id, roleChanged, dto.Active);
             return ServiceResult.Ok();
+        }
+
+        // Permisos que trae el rol: al quedar como Encargado se le agregan los que le falten de PorDefectoEncargado (el dueño
+        // puede quitarle alguno después); al pasar de Encargado a Colaborador se le quitan los de gestión. Quien los otorga en
+        // el registro es el propietario principal (o la misma persona si la empresa aún no tiene). No guarda: lo hace quien llama.
+        private async Task PermisosDeRolAsync(User user, string? rolAnterior)
+        {
+            if (rolAnterior == user.Role) return;
+            if (user.Role == Roles.Encargado)
+            {
+                var codigos = PermissionCodes.PorDefectoEncargado.ToList();
+                var ids = await _context.Permissions.Where(p => codigos.Contains(p.Code)).Select(p => p.PermissionId).ToListAsync();
+                var tiene = await _context.UserPermissions.Where(up => up.UserId == user.UserId).Select(up => up.PermissionId).ToListAsync();
+                var otorga = await _context.Businesses.Where(b => b.BusinessId == user.BusinessId).Select(b => b.OwnerUserId).FirstOrDefaultAsync() ?? user.UserId;
+                foreach (var id in ids.Except(tiene))
+                    _context.UserPermissions.Add(new UserPermission { UserId = user.UserId, PermissionId = id, GrantedAt = DateTime.UtcNow, GrantedByUserId = otorga });
+            }
+            else if (rolAnterior == Roles.Encargado && user.Role == Roles.Colaborador)
+            {
+                var codigos = PermissionCodes.GestionEncargado.ToList();
+                _context.UserPermissions.RemoveRange(_context.UserPermissions
+                    .Where(up => up.UserId == user.UserId && codigos.Contains(up.Permission.Code)));
+            }
         }
 
         // Borrado lógico: conserva el historial de turnos del colaborador.

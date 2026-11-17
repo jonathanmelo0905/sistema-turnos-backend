@@ -191,6 +191,15 @@ namespace AgendaApp.Context
         public Guid? CashContingencyByUserId { get; set; }
         [System.ComponentModel.DataAnnotations.MaxLength(300)] public string? CashContingencyReason { get; set; }
 
+        // P5: vigencia de las tarjetas de regalo vendidas, en meses desde la venta (mínimo 12, SIC; solo se sube)
+        public int GiftCardValidityMonths { get; set; } = 12;
+
+        // Colores de la marca (#RRGGBB), hasta 3 (Services/ColoresMarca.cs). Hoy: certificado y página del regalo; a futuro,
+        // la web de la empresa. Solo el principal hace falta: los otros se calculan. null = el índigo de Azuenda
+        [System.ComponentModel.DataAnnotations.MaxLength(9)] public string? BrandPrimary { get; set; }
+        [System.ComponentModel.DataAnnotations.MaxLength(9)] public string? BrandSecondary { get; set; }
+        [System.ComponentModel.DataAnnotations.MaxLength(9)] public string? BrandAccent { get; set; }
+
         // Propietario principal (quien registró la empresa): ningún otro Owner lo desactiva ni le quita el rol.
         public Guid? OwnerUserId { get; set; }
 

@@ -17,6 +17,8 @@ namespace AgendaApp.Services
         // los siguientes; al aplicar, si se pisa, Overlap = "Overlap" (solapar) o "Shift" (correr)
         Task<ServiceResult<ChangeServicePreviewDto>> PreviewChangeServiceAsync(Guid businessId, Guid id, Guid serviceId);
         Task<ServiceResult<AppointmentDto>> ChangeServiceAsync(Guid businessId, Guid id, Guid byUserId, AppointmentChangeServiceDto dto);
+        Task<ServiceResult<AppointmentDto>> ApplyPromotionAsync(Guid businessId, Guid id, Guid byUserId, string code);
+        Task<ServiceResult<AppointmentDto>> RemovePromotionAsync(Guid businessId, Guid id, Guid byUserId);
 
         Task<ServiceResult<AppointmentDto>> ChangeStatusAsync(Guid businessId, Guid id, Guid byUserId, AppointmentStatusDto dto);
 

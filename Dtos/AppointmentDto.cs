@@ -29,6 +29,8 @@ namespace AgendaApp.Dtos
         public DateTime CreatedAt { get; set; }
         public DateTime? StartedAt { get; set; }
         public DateTime? CompletedAt { get; set; }
+        // Fin agendado si terminó antes y se liberó el resto (DateTimeEnd es el fin real)
+        public DateTime? ScheduledEnd { get; set; }
         public bool NeedsContact { get; set; }
         public string? ContactReason { get; set; }
         public DateTime? ContactedAt { get; set; }
@@ -60,6 +62,20 @@ namespace AgendaApp.Dtos
     {
         public List<AppointmentHistoryDto> History { get; set; } = new();
         public int ClientVisits { get; set; }
+        // Líneas de descuento vigentes (REGLAS §5.3). Vacía en turnos anteriores a la tabla: ahí el descuento
+        // de Horas Valle sale de ListPrice − Price.
+        public List<AppointmentDiscountDto> Discounts { get; set; } = new();
+    }
+
+    public class AppointmentDiscountDto
+    {
+        public string Origin { get; set; } = null!;
+        public Guid? PromotionId { get; set; }
+        public int? Pct { get; set; }
+        public decimal Amount { get; set; }
+        public bool BusinessAbsorbs { get; set; }
+        public string? PromotionName { get; set; }
+        public string? PromotionCode { get; set; }
     }
 
     public class AppointmentHistoryDto
@@ -105,6 +121,10 @@ namespace AgendaApp.Dtos
 
         [MaxLength(300)]
         public string? Notes { get; set; }
+
+        // Código promocional (P2); las promociones automáticas del panel se aplican solas
+        [MaxLength(30)]
+        public string? PromoCode { get; set; }
     }
 
     public class AppointmentRescheduleDto
@@ -171,6 +191,12 @@ namespace AgendaApp.Dtos
         public decimal? OldPrice { get; set; }
         public int? ValleyPct { get; set; }
         public decimal? ValleyPrice { get; set; }
+        // Promoción del turno (P2): nombre, si sigue con el nuevo servicio y el precio con ella (sin y con Horas Valle)
+        public string? PromotionName { get; set; }
+        public bool PromotionKept { get; set; }
+        public decimal? PromotionPrice { get; set; }
+        public decimal? PromotionValleyPrice { get; set; }
+        public bool PromotionLosesToValley { get; set; }
         public bool EndsOutOfSchedule { get; set; }
         // Turnos con los que se pisa el nuevo horario
         public List<ChangeServiceTurnoDto> Conflicts { get; set; } = new();
@@ -206,5 +232,8 @@ namespace AgendaApp.Dtos
 
         [MaxLength(250)]
         public string? Note { get; set; }
+
+        // Al finalizar o marcar "No asistió" antes de la hora de fin: liberar el resto del horario en la agenda
+        public bool? FreeRest { get; set; }
     }
 }

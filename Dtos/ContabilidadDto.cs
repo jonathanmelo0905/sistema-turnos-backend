@@ -52,6 +52,8 @@ namespace AgendaApp.Dtos
         [MaxLength(80)] public string? Reference { get; set; }
         // T6: la propina se entregó a la persona en el momento (solo efectivo). Sin dato: lo que diga el negocio (TipsPaidInClosure).
         public bool? TipDelivered { get; set; }
+        // P5: con Method = "Saldo", el código de la tarjeta de regalo que se usa
+        [MaxLength(20)] public string? GiftCode { get; set; }
     }
 
     public class CobroCrearDto
@@ -431,6 +433,9 @@ namespace AgendaApp.Dtos
         public string Base { get; set; } = "Attended";
         public Guid? PaymentId { get; set; }
         public decimal? ListPrice { get; set; }
+        // P4: descuento que asume el negocio en esta línea (la comisión va sobre Price + este valor). Solo en vivo:
+        // en un cierre ya guardado la línea no lo trae, pero la liquidación sí (AbsorbedDiscounts y AbsorbedCommission).
+        public decimal? AbsorbedDiscount { get; set; }
     }
 
     public class TramoLiquidacionDto
@@ -459,6 +464,9 @@ namespace AgendaApp.Dtos
         public string CommissionBase { get; set; } = "Collected";
         // T12: cobros al trabajador (recuperaciones) y anticipos que no alcanzaron y pasan a la siguiente liquidación
         public decimal Recoveries { get; set; }
+        // P4: descuentos que asumió el negocio (suman a la producción) y la parte de la comisión que sale de ellos
+        public decimal AbsorbedDiscounts { get; set; }
+        public decimal AbsorbedCommission { get; set; }
         public decimal AdvancesCarried { get; set; }
         public bool Configured { get; set; }
         public decimal Factor { get; set; }
@@ -535,6 +543,17 @@ namespace AgendaApp.Dtos
         public int Adjustments { get; set; }
         // T12: cobros al trabajador (compras, daños): entran al resultado como recuperación
         public decimal Recoveries { get; set; }
+        // P4: descuentos de promociones que asumió el negocio y la comisión que generaron (ya están en Payroll)
+        public decimal AbsorbedDiscounts { get; set; }
+        public decimal AbsorbedCommission { get; set; }
+        // P5 (REGLAS §12.2): tarjetas de regalo vendidas. Venta neta (ventas − ventas anuladas, por fecha de la venta),
+        // usos con medio "Saldo" (ya están dentro de los servicios cobrados), devoluciones del saldo, ingreso por saldo
+        // vencido (decisión del dueño) y el saldo de clientes por redimir al final del rango
+        public decimal StoredValueSold { get; set; }
+        public decimal StoredValueRedeemed { get; set; }
+        public decimal StoredValueRefunded { get; set; }
+        public decimal StoredValueBreakage { get; set; }
+        public decimal CustomerBalanceAtEnd { get; set; }
 
         // T15 (REGLAS-CONTABLES §3, decisión 2): las cifras con un solo nombre cada una. Los campos viejos se mantienen
         // (Collected, Profit, Margin) para no romper a quien los lea; estos son los nombres que usan la pantalla y los reportes.
@@ -542,9 +561,10 @@ namespace AgendaApp.Dtos
         public decimal ServicesCollected => Collected;
         // Dinero recibido: lo que entró a caja o banco. Hoy no hay venta de saldos (tarjetas de regalo, paquetes):
         // son los servicios cobrados más las propinas
-        public decimal MoneyReceived => Collected + Tips;
+        // P5: menos lo cobrado con saldo (no es dinero nuevo), más la venta neta de saldos, menos sus devoluciones
+        public decimal MoneyReceived => Collected - StoredValueRedeemed + StoredValueSold - StoredValueRefunded + Tips;
         // Saldo de clientes por redimir: 0 mientras no exista el submódulo de saldos (decisión 14)
-        public decimal CustomerBalance => 0;
+        public decimal CustomerBalance => CustomerBalanceAtEnd;
         // Resultado operativo (base caja): servicios cobrados + ajustes de ingreso − gastos − ajustes de gasto − costo del
         // equipo + recuperaciones. Antes de impuestos, seguridad social, depreciación y costo de ventas
         public decimal OperatingResult => Profit;

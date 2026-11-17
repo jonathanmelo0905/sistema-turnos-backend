@@ -33,6 +33,8 @@ namespace AgendaApp.Dtos
 
         // Horas Valle activas (null si la empresa no las usa o no hay datos suficientes)
         public PublicValleyDto? Valley { get; set; }
+        // Promociones automáticas vigentes (P2)
+        public List<PublicPromotionDto> Promotions { get; set; } = new();
 
         // Reservas en línea en pausa (servicio de la empresa pausado): la página se ve, pero sin servicios ni equipo
         public bool BookingPaused { get; set; }
@@ -133,6 +135,10 @@ namespace AgendaApp.Dtos
         // reserva, o con sesión o código; nunca sobre una cuenta ajena sin verificar)
         [MinLength(8), MaxLength(100)]
         public string? Password { get; set; }
+
+        // Código promocional (P2); si no aplica, la reserva responde 400 con el motivo
+        [MaxLength(30)]
+        public string? PromoCode { get; set; }
     }
 
     // Pista al salir del campo correo en Reservar: si ya tiene reservas y los 4 últimos dígitos de su WhatsApp
@@ -165,6 +171,9 @@ namespace AgendaApp.Dtos
         public decimal? Price { get; set; }
         public decimal? ListPrice { get; set; }
         public int? ValleyDiscountPct { get; set; }
+        // Promoción aplicada (P3): nombre y descuento en pesos
+        public string? PromotionName { get; set; }
+        public decimal? PromotionDiscount { get; set; }
         public Guid UserId { get; set; }
         public string StaffName { get; set; } = null!;
         public bool CanCancel { get; set; }

@@ -24,10 +24,15 @@ namespace AgendaApp.Controllers
         [HttpGet]
         public async Task<ActionResult<StatsDto>> Get([FromQuery] DateTime? from, [FromQuery] DateTime? to, [FromQuery] Guid? userId)
         {
+            // Quien no gestiona el equipo ve solo sus propios números, pida lo que pida
+            var soloSuyos = !await _tenant.HasPermissionAsync(AgendaApp.Context.PermissionCodes.CollaboratorsManage);
+            if (soloSuyos) userId = _tenant.UserId;
             if (userId.HasValue && !await _tenant.UserInBusinessAsync(userId.Value)) return NotFound();
             var hasta = to ?? DateTime.Today;
             var desde = from ?? hasta.AddDays(-29);
-            return Ok(await _stats.GetAsync(_tenant.BusinessId, desde, hasta, userId));
+            var r = await _stats.GetAsync(_tenant.BusinessId, desde, hasta, userId);
+            r.ScopedToUser = soloSuyos;
+            return Ok(r);
         }
     }
 }

@@ -56,6 +56,9 @@ namespace AgendaApp.Context
         public Guid? AssignedByUserId { get; set; }
         [MaxLength(300)] public string? AssignNote { get; set; }
 
+        // P5: cobro con medio "Saldo" = uso de esta tarjeta de regalo (no mueve la caja; su Redeem está en GiftCardMovements)
+        public Guid? GiftCardId { get; set; }
+
         [ForeignKey("AppointmentId")] public Appointment Appointment { get; set; } = null!;
     }
 

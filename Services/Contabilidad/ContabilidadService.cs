@@ -54,10 +54,12 @@ namespace AgendaApp.Services.Contabilidad
         private readonly IAuditoria _audit;
         private readonly ICajaService _caja;
         private readonly IBloqueoContable _bloqueo;
+        private readonly AgendaApp.Services.Regalos.ISaldosRegalo _saldos;
 
         public ContabilidadService(AgendaProDbContext context, IPeriodosCerrados periodos, ICierresService cierres, IAuditoria audit, ICajaService caja,
-            IBloqueoContable bloqueo)
+            IBloqueoContable bloqueo, AgendaApp.Services.Regalos.ISaldosRegalo saldos)
         {
+            _saldos = saldos;
             _bloqueo = bloqueo;
             _context = context;
             _periodos = periodos;
@@ -160,6 +162,8 @@ namespace AgendaApp.Services.Contabilidad
                 HistoryId = Guid.NewGuid(), AppointmentId = appointmentId, Action = accion, ByUserId = by, At = DateTime.UtcNow,
                 Note = nota.Length <= 300 ? nota : nota[..300]
             });
+
+        private static bool EsSaldo(CobroItemDto i) => string.Equals(i.Method?.Trim(), GiftCardTerms.MetodoSaldo, StringComparison.OrdinalIgnoreCase);
 
         private static string? Metodo(string? m) =>
             PaymentMethods.Todos.FirstOrDefault(x => string.Equals(x, m?.Trim(), StringComparison.OrdinalIgnoreCase));
@@ -303,6 +307,14 @@ namespace AgendaApp.Services.Contabilidad
             if (dto.Items.Count == 0) return ServiceResult<CobrosTurnoDto>.BadRequest("Agrega al menos un medio de pago.");
             foreach (var i in dto.Items)
             {
+                // P5: "Saldo" = usar una tarjeta de regalo (no se elige a mano: llega con su código)
+                if (EsSaldo(i))
+                {
+                    if (string.IsNullOrWhiteSpace(i.GiftCode)) return ServiceResult<CobrosTurnoDto>.BadRequest("Escribe el código de la tarjeta de regalo.");
+                    if (i.Tip > 0) return ServiceResult<CobrosTurnoDto>.BadRequest("La propina no se paga con el saldo de una tarjeta de regalo: regístrala con otro medio.");
+                    if (i.Amount <= 0) return ServiceResult<CobrosTurnoDto>.BadRequest("Escribe cuánto se usa de la tarjeta de regalo.");
+                    continue;
+                }
                 if (Metodo(i.Method) == null) return ServiceResult<CobrosTurnoDto>.BadRequest("Medio de pago no válido.");
                 if (i.Amount < 0 || i.Tip < 0 || i.Amount + i.Tip <= 0) return ServiceResult<CobrosTurnoDto>.BadRequest("Cada medio de pago debe tener un monto mayor a cero.");
                 // P-46: solo la propina en efectivo se entrega en el momento; la de tarjeta o transferencia queda en custodia
@@ -323,6 +335,8 @@ namespace AgendaApp.Services.Contabilidad
                 return ServiceResult<CobrosTurnoDto>.BadRequest("Escribe por qué el pago se registra tarde.");
             if (!regulariza && dto.CountedInSessionId != null)
                 return ServiceResult<CobrosTurnoDto>.BadRequest("Solo un pago de otro día puede estar contado en una caja anterior.");
+            if (regulariza && dto.Items.Any(EsSaldo))
+                return ServiceResult<CobrosTurnoDto>.BadRequest("El saldo de una tarjeta de regalo se usa el día del cobro: no se regulariza.");
 
             // 🔒 Protocolo de bloqueo (REGLAS-CONTABLES §10.1): empresa → periodo → caja → turno.
             // Un cobro a la vez por turno (dos no pasan juntos el tope) y nunca dentro de una caja o un periodo que se cierra.
@@ -362,7 +376,8 @@ namespace AgendaApp.Services.Contabilidad
             // enlazado a su caja (no suma a la de hoy); el efectivo sin contar entra hoy; los otros medios, fuera del arqueo.
             Guid? Sesion(string metodo) => !regulariza ? caja?.CashSessionId
                 : metodo == Efectivo && contada == null ? caja?.CashSessionId : null;
-            var necesitaCaja = dto.Items.Any(i => !regulariza || (Metodo(i.Method) == Efectivo && contada == null));
+            // El uso de una tarjeta de regalo ("Saldo") no mueve la caja: no la exige
+            var necesitaCaja = dto.Items.Where(i => !EsSaldo(i)).Any(i => !regulariza || (Metodo(i.Method) == Efectivo && contada == null));
 
             // Caja (F3): todo cobro entra en la caja abierta; si se exige caja y no hay, no se cobra.
             if (necesitaCaja && caja == null && await _caja.RequiereCajaAsync(businessId))
@@ -371,10 +386,39 @@ namespace AgendaApp.Services.Contabilidad
                 return ServiceResult<CobrosTurnoDto>.Conflict("La caja de hoy ya se cuadró: un cobro en efectivo ya no entra en ese cuadre. Regístralo con otro medio o pídele a quien gestiona la contabilidad que lo resuelva.");
 
             if (a.Price == null) return ServiceResult<CobrosTurnoDto>.Conflict(PrecioHistorico.NoDisponible);
-            var precio = a.Price.Value + await ExtrasAsync(appointmentId);
+            var extrasTurno = await ExtrasAsync(appointmentId);
             var pagado = await _context.AppointmentPayments.Where(p => p.AppointmentId == appointmentId && p.VoidedAt == null)
                 .SumAsync(p => (decimal?)p.Amount) ?? 0;
-            var nuevo = dto.Items.Sum(i => i.Amount);
+
+            // P5 (REGLAS §12.2): tarjetas de regalo del cobro. Cada una se bloquea (FOR UPDATE, después de la empresa y el turno)
+            // y se valida con su saldo actual: dos usos simultáneos se serializan y el segundo ve el saldo nuevo.
+            var tarjetas = new Dictionary<CobroItemDto, GiftCard>();
+            foreach (var i in dto.Items.Where(EsSaldo))
+            {
+                var tarjeta = await _saldos.BloquearPorCodigoAsync(businessId, i.GiftCode!);
+                if (tarjeta == null) return ServiceResult<CobrosTurnoDto>.BadRequest("Código de tarjeta de regalo no válido.");
+                if (tarjetas.Values.Any(t => t.GiftCardId == tarjeta.GiftCardId))
+                    return ServiceResult<CobrosTurnoDto>.BadRequest("Esa tarjeta ya va en este cobro: suma los montos en una sola línea.");
+                if (await _saldos.NoUsableAsync(tarjeta, a, hoy) is { } noUsable) return ServiceResult<CobrosTurnoDto>.Conflict(noUsable);
+                if (Dinero.Redondear(i.Amount) > tarjeta.Balance)
+                    return ServiceResult<CobrosTurnoDto>.Conflict($"La tarjeta {tarjeta.Code} tiene {CalculoPago.Pesos(tarjeta.Balance)}: no alcanza para {CalculoPago.Pesos(i.Amount)}.");
+                tarjetas[i] = tarjeta;
+            }
+            bool EsPromocional(CobroItemDto i) => tarjetas.TryGetValue(i, out var t) && t.Origin == GiftCardOrigins.Promotional;
+
+            // Regalo promocional: no es saldo ni pago; es un descuento (GiftPromo) que baja el precio neto del servicio.
+            // Cambia la producción del servicio, así que su periodo debe estar abierto.
+            var promocional = dto.Items.Where(EsPromocional).Sum(i => Dinero.Redondear(i.Amount));
+            if (promocional > 0)
+            {
+                if (await _bloqueo.PeriodoAsync(businessId, (a.DateTimeStart, "Ese turno")) is { } periodoServicio)
+                    return ServiceResult<CobrosTurnoDto>.Conflict(periodoServicio);
+                var cabe = Math.Min(a.Price.Value, a.Price.Value + extrasTurno - pagado);
+                if (promocional > cabe)
+                    return ServiceResult<CobrosTurnoDto>.BadRequest($"El regalo promocional solo cubre el servicio y lo que falta por cobrar ({CalculoPago.Pesos(Math.Max(0, cabe))}).");
+            }
+            var precio = a.Price.Value - promocional + extrasTurno;
+            var nuevo = dto.Items.Where(i => !EsPromocional(i)).Sum(i => i.Amount);
             if (pagado + nuevo > precio)
                 return ServiceResult<CobrosTurnoDto>.BadRequest(
                     $"El cobro supera el total del turno ({CalculoPago.Pesos(precio)}; ya cobrado {CalculoPago.Pesos(pagado)}). Si el cliente dejó más, regístralo como propina.");
@@ -401,18 +445,42 @@ namespace AgendaApp.Services.Contabilidad
                     return ServiceResult<CobrosTurnoDto>.BadRequest($"Pago parcial con {CalculoPago.Pesos(entregada)} de propina entregada ({tope}): escribe el motivo de la aprobación.");
             }
 
-            foreach (var i in dto.Items)
+            foreach (var i in dto.Items.Where(EsPromocional))
             {
+                var t = tarjetas[i];
+                var monto = Dinero.Redondear(i.Amount);
+                var antesT = AgendaApp.Services.Regalos.SaldosRegalo.Foto(t);
+                var linea = new AppointmentDiscount
+                {
+                    AppointmentDiscountId = Guid.NewGuid(), BusinessId = businessId, AppointmentId = appointmentId,
+                    Origin = DiscountOrigins.GiftPromo, GiftCardId = t.GiftCardId, Amount = monto, CreatedByUserId = callerId
+                };
+                _context.AppointmentDiscounts.Add(linea);
+                var precioAntes = a.Price!.Value;
+                a.Price = precioAntes - monto;
+                _saldos.Mover(t, GiftMovementKinds.Redeem, -monto, callerId, hoy, m => { m.DiscountId = linea.AppointmentDiscountId; m.AppointmentId = appointmentId; });
+                t.Status = AgendaApp.Services.Regalos.SaldosRegalo.EstadoPorSaldo(t);
+                _audit.Registrar(businessId, callerId, AuditEntities.GiftCard, t.GiftCardId, AuditActions.Redeem, monto, antesT,
+                    new { Card = AgendaApp.Services.Regalos.SaldosRegalo.Foto(t), AppointmentId = appointmentId, Discount = monto, PriceBefore = precioAntes, PriceAfter = a.Price });
+                Historial(appointmentId, "GiftPromoApplied", callerId,
+                    $"Regalo promocional {t.Code}: descuento de {CalculoPago.Pesos(monto)} (precio {CalculoPago.Pesos(precioAntes)} → {CalculoPago.Pesos(a.Price.Value)})");
+            }
+            foreach (var i in dto.Items.Where(i => !EsPromocional(i)))
+            {
+                var tarjeta = tarjetas.GetValueOrDefault(i);
+                var metodo = tarjeta != null ? GiftCardTerms.MetodoSaldo : Metodo(i.Method)!;
                 var pago = new AppointmentPayment
                 {
                     PaymentId = Guid.NewGuid(), BusinessId = businessId, AppointmentId = appointmentId,
-                    Amount = Dinero.Redondear(i.Amount), Tip = Dinero.Redondear(i.Tip), Method = Metodo(i.Method)!,
-                    Reference = Limpio(i.Reference), PaidOn = ocurrio, RecordedByUserId = callerId, CreatedAt = DateTime.UtcNow,
-                    CashSessionId = Sesion(Metodo(i.Method)!),
+                    Amount = Dinero.Redondear(i.Amount), Tip = Dinero.Redondear(i.Tip), Method = metodo,
+                    Reference = tarjeta?.Code ?? Limpio(i.Reference), PaidOn = ocurrio, RecordedByUserId = callerId, CreatedAt = DateTime.UtcNow,
+                    // El saldo no entra a ninguna caja (no es efectivo ni otro medio que se concilie)
+                    CashSessionId = tarjeta != null ? null : Sesion(metodo),
+                    GiftCardId = tarjeta?.GiftCardId,
                     RegularizationNote = regulariza ? notaReg : null, RegularizationApprovedByUserId = regulariza ? callerId : null,
                     CountedInSessionId = regulariza && Metodo(i.Method) == Efectivo ? contada?.CashSessionId : null,
                     // T8: sin caja abierta (modo contingencia): queda marcado para pasarlo a una caja después
-                    WithoutCash = !regulariza && caja == null,
+                    WithoutCash = !regulariza && caja == null && tarjeta == null,
                     TipStatus = i.Tip <= 0 ? null : Entregada(i) ? TipStatuses.Delivered : TipStatuses.Held
                 };
                 if (pago.TipStatus == TipStatuses.Delivered && alerta)
@@ -422,8 +490,17 @@ namespace AgendaApp.Services.Contabilidad
                 }
                 _context.AppointmentPayments.Add(pago);
                 _audit.Registrar(businessId, callerId, AuditEntities.Payment, pago.PaymentId, AuditActions.Create, pago.Amount + pago.Tip, null, Foto(pago));
+                if (tarjeta != null)
+                {
+                    // StoredValueRedeemed: el saldo (pasivo) se convierte en servicio cobrado; no mueve la caja
+                    var antesT = AgendaApp.Services.Regalos.SaldosRegalo.Foto(tarjeta);
+                    _saldos.Mover(tarjeta, GiftMovementKinds.Redeem, -pago.Amount, callerId, hoy, m => { m.PaymentId = pago.PaymentId; m.AppointmentId = appointmentId; });
+                    tarjeta.Status = AgendaApp.Services.Regalos.SaldosRegalo.EstadoPorSaldo(tarjeta);
+                    _audit.Registrar(businessId, callerId, AuditEntities.GiftCard, tarjeta.GiftCardId, AuditActions.Redeem, pago.Amount, antesT,
+                        new { Card = AgendaApp.Services.Regalos.SaldosRegalo.Foto(tarjeta), pago.PaymentId, AppointmentId = appointmentId });
+                }
                 Historial(appointmentId, "PaymentAdded", callerId,
-                    $"Cobro {CalculoPago.Pesos(pago.Amount)} en {pago.Method}" + (pago.Tip > 0
+                    (tarjeta != null ? $"Cobro {CalculoPago.Pesos(pago.Amount)} con la tarjeta de regalo {tarjeta.Code}" : $"Cobro {CalculoPago.Pesos(pago.Amount)} en {pago.Method}") + (pago.Tip > 0
                         ? $" + propina {CalculoPago.Pesos(pago.Tip)} ({(pago.TipStatus == TipStatuses.Delivered ? "entregada en el momento" : "en custodia")})" : "")
                     + (regulariza ? $" · pagado el {ocurrio:dd/MM/yyyy}" + (pago.CountedInSessionId != null ? $", contado en {contada!.Code}" : "") : ""));
             }
@@ -571,6 +648,9 @@ namespace AgendaApp.Services.Contabilidad
             p.VoidReason = motivo.Trim();
             p.VoidedByUserId = callerId;
             _audit.Registrar(businessId, callerId, AuditEntities.Payment, p.PaymentId, AuditActions.Void, p.Amount + p.Tip, Foto(p), null, p.VoidReason);
+            // P5: anular el uso de una tarjeta devuelve su saldo en la misma transacción
+            if (await _saldos.AnularUsoAsync(businessId, p, callerId, p.VoidReason) is { } noSeAnula)
+                return ServiceResult<CobrosTurnoDto>.Conflict(noSeAnula);
             Historial(p.AppointmentId, "PaymentVoided", callerId, $"Cobro {CalculoPago.Pesos(p.Amount)} en {p.Method} anulado: {p.VoidReason}");
             await AgendaApp.Middleware.PuntoDePrueba.EsperarAsync();
             await _context.SaveChangesAsync();

@@ -108,6 +108,13 @@ builder.Services.AddScoped<AgendaApp.Services.Contabilidad.IExportacionContable,
 builder.Services.AddScoped<AgendaApp.Services.Contabilidad.IContabilidadService, AgendaApp.Services.Contabilidad.ContabilidadService>();
 builder.Services.AddScoped<AgendaApp.Services.Contabilidad.IAdicionalesService, AgendaApp.Services.Contabilidad.AdicionalesService>();
 builder.Services.AddScoped<IValleyService, ValleyService>();
+builder.Services.AddScoped<AgendaApp.Services.Promociones.IPromocionesService, AgendaApp.Services.Promociones.PromocionesService>();
+builder.Services.AddScoped<AgendaApp.Services.Regalos.ISaldosRegalo, AgendaApp.Services.Regalos.SaldosRegalo>();
+builder.Services.AddScoped<AgendaApp.Services.Regalos.ITarjetasRegaloService, AgendaApp.Services.Regalos.TarjetasRegaloService>();
+builder.Services.AddScoped<AgendaApp.Services.Regalos.ICertificadoRegalo, AgendaApp.Services.Regalos.CertificadoRegalo>();
+// P6: certificados de regalo en PDF. Licencia Community de QuestPDF (gratis para ingresos anuales menores a US$1M)
+QuestPDF.Settings.License = QuestPDF.Infrastructure.LicenseType.Community;
+builder.Services.AddHostedService<AgendaApp.Services.Regalos.TarjetasRegaloJob>();
 builder.Services.AddScoped<IEmailService, EmailService>();
 builder.Services.AddScoped<IEnvioCorreo, EnvioSmtp>();
 builder.Services.AddSingleton<SenalCorreos>();
@@ -284,6 +291,21 @@ if (args.Contains("seed-sin-cobro") && app.Environment.IsDevelopment())
     var n = int.TryParse(args.ElementAtOrDefault(Array.IndexOf(args, "seed-sin-cobro") + 1), out var cuantos) ? cuantos : 12;
     await DemoHistorySeeder.SinCobroAsync(scope.ServiceProvider.GetRequiredService<AgendaProDbContext>(),
         scope.ServiceProvider.GetRequiredService<ILoggerFactory>().CreateLogger("Seed"), n);
+    return;
+}
+
+// Solo desarrollo: "dotnet run -- seed-en-curso [minutosAtras] [duracion] [Confirmed]" crea un turno de hoy ya en atención en la
+// Barbería Demo e imprime "TURNO=<id>" (prueba scripts/mejoras/fin-anticipado.mjs)
+if (args.Contains("seed-en-curso") && app.Environment.IsDevelopment())
+{
+    using var scope = app.Services.CreateScope();
+    var i = Array.IndexOf(args, "seed-en-curso");
+    var atras = int.TryParse(args.ElementAtOrDefault(i + 1), out var at) ? at : 10;
+    var duracion = int.TryParse(args.ElementAtOrDefault(i + 2), out var du) ? du : 60;
+    var estado = args.ElementAtOrDefault(i + 3) == AppointmentStatus.Confirmed ? AppointmentStatus.Confirmed : AppointmentStatus.InProgress;
+    var id = await DemoHistorySeeder.EnCursoAsync(scope.ServiceProvider.GetRequiredService<AgendaProDbContext>(),
+        scope.ServiceProvider.GetRequiredService<ILoggerFactory>().CreateLogger("Seed"), atras, duracion, estado);
+    Console.WriteLine(id is Guid g ? $"TURNO={g}" : "TURNO=");
     return;
 }
 

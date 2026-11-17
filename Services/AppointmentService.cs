@@ -1,3 +1,4 @@
+using AgendaApp.Services.Promociones;
 using AgendaApp.Context;
 using AgendaApp.Dtos;
 using AgendaApp.Services.Contabilidad;
@@ -21,10 +22,12 @@ namespace AgendaApp.Services
         // Protocolo de bloqueo contable (REGLAS-CONTABLES §10.1): todo lo que cambia la producción de un periodo
         // (reservar, completar, cancelar, reprogramar, cambiar servicio, aprobar) toma el mismo candado de empresa que los cierres
         private readonly IBloqueoContable _bloqueo;
+        private readonly IPromocionesService _promos;
 
-        public AppointmentService(AgendaProDbContext context, AvailabilityService availabilityService, ILogger<AppointmentService> logger, INotificationService notify, IValleyService valley, ICorreoCitasService correos, IPeriodosCerrados periodos, IBloqueoContable bloqueo)
+        public AppointmentService(AgendaProDbContext context, AvailabilityService availabilityService, ILogger<AppointmentService> logger, INotificationService notify, IValleyService valley, ICorreoCitasService correos, IPeriodosCerrados periodos, IBloqueoContable bloqueo, IPromocionesService promos)
         {
             _bloqueo = bloqueo;
+            _promos = promos;
             _periodos = periodos;
             _context = context;
             _availabilityService = availabilityService;
@@ -76,7 +79,18 @@ namespace AgendaApp.Services
             var visits = await _context.Appointments.CountAsync(x =>
                 x.ClientId == a.ClientId && x.Status == AppointmentStatus.Completed);
 
-            var detail = new AppointmentDetailDto { History = history, ClientVisits = visits };
+            var discounts = await _context.AppointmentDiscounts.AsNoTracking()
+                .Where(d => d.AppointmentId == id && d.VoidedAt == null)
+                .OrderBy(d => d.CreatedAt)
+                .Select(d => new AppointmentDiscountDto
+                {
+                    Origin = d.Origin, PromotionId = d.PromotionId, Pct = d.Pct, Amount = d.Amount, BusinessAbsorbs = d.BusinessAbsorbs,
+                    PromotionName = _context.Promotions.Where(p => p.PromotionId == d.PromotionId).Select(p => p.Name).FirstOrDefault(),
+                    PromotionCode = _context.Promotions.Where(p => p.PromotionId == d.PromotionId).Select(p => p.Code).FirstOrDefault()
+                })
+                .ToListAsync();
+
+            var detail = new AppointmentDetailDto { History = history, ClientVisits = visits, Discounts = discounts };
             foreach (var p in typeof(AppointmentDto).GetProperties()) p.SetValue(detail, p.GetValue(a));
             return detail;
         }
@@ -134,8 +148,6 @@ namespace AgendaApp.Services
             // con SELECT ... FOR UPDATE, para que dos reservas simultáneas no tomen el mismo hueco.
             // Horas Valle: el descuento lo calcula siempre el servidor (no se confía en el del cliente)
             var valle = outOfHours ? null : await _valley.QuoteAsync(businessId, start, service.DurationMin);
-            var descuento = valle?.Pct > 0 ? valle.Pct : (int?)null;
-            var precio = descuento.HasValue ? Dinero.Redondear(service.Price * (100 - descuento.Value) / 100m) : service.Price;
 
             await using var tx = await _context.Database.BeginTransactionAsync();
             await using (var b = await _bloqueo.EntrarAsync(businessId, (dto.Start, "Esa fecha")))
@@ -147,6 +159,17 @@ namespace AgendaApp.Services
                 return ServiceResult<AppointmentDto>.Conflict(conflict);
             }
 
+            // Promociones (P2): con código o automáticas del canal, ya con el bloqueo de la empresa tomado
+            var canal = source == "Web" ? PromotionChannels.Web : PromotionChannels.Panel;
+            var promo = await _promos.ResolverAsync(new PromocionesService.Contexto(businessId, clientId, service.ServiceId,
+                service.CategoryId, service.Price, canal, start, dto.PromoCode));
+            if (promo.Error != null)
+            {
+                await tx.RollbackAsync();
+                return ServiceResult<AppointmentDto>.BadRequest(promo.Error);
+            }
+            var precio = MotorDescuentos.Calcular(service.Price, valle?.Pct, promo.Candidatas);
+
             var appointment = new Appointment
             {
                 AppointmentId = Guid.NewGuid(),
@@ -156,9 +179,6 @@ namespace AgendaApp.Services
                 serviceId = dto.ServiceId,
                 DateTimeStart = start,
                 DateTimeEnd = end,
-                Price = precio,
-                ListPrice = service.Price,
-                ValleyDiscountPct = descuento,
                 Notes =string.IsNullOrWhiteSpace(dto.Notes) ? null : dto.Notes.Trim(),
                 Source = source,
                 CreatedByUserId = byUserId,
@@ -167,8 +187,22 @@ namespace AgendaApp.Services
                 CreatedAt = ahora
             };
             _context.Appointments.Add(appointment);
+            DescuentosTurno.AplicarNuevo(_context, appointment, precio, byUserId);
             AddHistory(appointment.AppointmentId, "Created", null, appointment.Status, byUserId,
                 outOfHours ? "Fuera del horario del colaborador: requiere aprobación." : null);
+            if (precio.PromocionAplicada is Guid promoId)
+            {
+                // Cupo atómico: si otra reserva tomó el último, esta no entra con la promoción
+                if (!await _promos.TomarCupoAsync(promoId))
+                {
+                    await tx.RollbackAsync();
+                    return ServiceResult<AppointmentDto>.BadRequest("La promoción se acaba de agotar. Reserva sin el código o elige otra.");
+                }
+                var monto = MontoPromocion(precio);
+                _promos.RegistrarUso(businessId, promoId, appointment.AppointmentId, clientId, monto, canal, byUserId);
+                AddHistory(appointment.AppointmentId, "PromotionApplied", appointment.Status, appointment.Status, byUserId,
+                    $"{await NombrePromocionAsync(promoId)} · descuento {monto.ToString("C0", EsCo)}");
+            }
 
             var clienteNombre = await _context.Clients.Where(c => c.ClientId == clientId).Select(c => c.Name).FirstOrDefaultAsync();
             var cuando = $"{start:dddd d 'de' MMMM, h:mm tt}";
@@ -180,6 +214,7 @@ namespace AgendaApp.Services
                 await _notify.NotifyAsync(businessId, (await _notify.WithPermissionAsync(businessId, PermissionCodes.FlexibilityApprove)).Append(dto.UserId),
                     NotificationTypes.OutOfHours, "Turno fuera de horario por aprobar", $"{clienteNombre} · {service.Name} · {cuando}", enlace, appointment.AppointmentId, byUserId);
 
+            await AgendaApp.Middleware.PuntoDePrueba.EsperarAsync();
             await _context.SaveChangesAsync();
             await tx.CommitAsync();
 
@@ -268,9 +303,12 @@ namespace AgendaApp.Services
                 var pct = business.ValleyOnReschedule && !outOfHours
                     ? (await _valley.QuoteAsync(businessId, start, (int)duration.TotalMinutes))?.Pct
                     : null;
-                a.ValleyDiscountPct = pct is > 0 ? pct : null;
-                a.Price = a.ValleyDiscountPct.HasValue ? Dinero.Redondear(lista.Value * (100 - a.ValleyDiscountPct.Value) / 100m) : lista;
-                a.ListPrice = lista;
+                // La promoción del turno se conserva al reprogramar (decisión 3); solo se pierde si Horas Valle da más
+                var promoTurno = await _promos.DelTurnoAsync(id);
+                var calculo = MotorDescuentos.Calcular(lista.Value, pct,
+                    promoTurno == null ? null : new[] { _promos.AlMotor(promoTurno, conPrecioMinimo: false) });
+                await DescuentosTurno.RecalcularAsync(_context, a, calculo, byUserId, "Reprogramado", DiscountOrigins.Valley, DiscountOrigins.Promotion);
+                await PromocionTrasRecalcularAsync(a, promoTurno, calculo, byUserId, "Al reprogramar, Horas Valle dio un descuento mayor");
             }
             // Un turno movido vuelve a quedar por confirmar con el cliente
             a.Status = outOfHours ? AppointmentStatus.PendingOutOfHours : AppointmentStatus.Pending;
@@ -404,7 +442,27 @@ namespace AgendaApp.Services
                 if (pct is > 0)
                 {
                     vista.ValleyPct = pct;
-                    vista.ValleyPrice = Dinero.Redondear(service.Price * (100 - pct.Value) / 100m);
+                    vista.ValleyPrice = MotorDescuentos.Calcular(service.Price, pct).Neto;
+                }
+            }
+
+            // Promoción del turno: si sigue con el nuevo servicio y el precio con ella (sin y con Horas Valle)
+            var promoTurno = await _promos.DelTurnoAsync(a.AppointmentId);
+            if (promoTurno != null)
+            {
+                vista.PromotionName = promoTurno.Name;
+                var sigue = PromocionesService.EnAlcance(promoTurno, service.ServiceId, service.CategoryId);
+                var sin = sigue ? MotorDescuentos.Calcular(service.Price, null, new[] { _promos.AlMotor(promoTurno) }) : null;
+                vista.PromotionKept = sin?.PromocionAplicada != null;
+                if (vista.PromotionKept)
+                {
+                    vista.PromotionPrice = sin!.Neto;
+                    if (vista.ValleyPct.HasValue)
+                    {
+                        var con = MotorDescuentos.Calcular(service.Price, vista.ValleyPct, new[] { _promos.AlMotor(promoTurno) });
+                        vista.PromotionValleyPrice = con.Neto;
+                        vista.PromotionLosesToValley = con.PromocionAplicada == null;
+                    }
                 }
             }
 
@@ -452,6 +510,13 @@ namespace AgendaApp.Services
             }
             var (a, service, vista, corridos) = planR.Data!;
 
+            // P5: un regalo promocional ya usado es un descuento fijo sobre este servicio; se anula antes de cambiarlo
+            if (await _context.AppointmentDiscounts.AnyAsync(d => d.AppointmentId == id && d.VoidedAt == null && d.Origin == DiscountOrigins.GiftPromo))
+            {
+                await tx.RollbackAsync();
+                return ServiceResult<AppointmentDto>.Conflict("El turno tiene un regalo promocional aplicado: anula ese uso antes de cambiar el servicio.");
+            }
+
             if (vista.Conflicts.Count > 0 && dto.Overlap == null)
             {
                 await tx.RollbackAsync();
@@ -464,9 +529,14 @@ namespace AgendaApp.Services
             a.serviceId = service.ServiceId;
             a.DateTimeEnd = vista.NewEnd;
             var conValle = dto.ApplyValley && vista.ValleyPct.HasValue;
-            a.ListPrice = service.Price;
-            a.ValleyDiscountPct = conValle ? vista.ValleyPct : null;
-            a.Price = conValle ? vista.ValleyPrice : service.Price;
+            // La promoción sigue si el nuevo servicio está en su alcance (y llega a su precio mínimo)
+            var promoTurno = await _promos.DelTurnoAsync(id);
+            var sigue = promoTurno != null && PromocionesService.EnAlcance(promoTurno, service.ServiceId, service.CategoryId);
+            var calculo = MotorDescuentos.Calcular(service.Price, conValle ? vista.ValleyPct : null,
+                sigue ? new[] { _promos.AlMotor(promoTurno!) } : null);
+            await DescuentosTurno.RecalcularAsync(_context, a, calculo, byUserId, "Cambio de servicio", DiscountOrigins.Valley, DiscountOrigins.Promotion);
+            await PromocionTrasRecalcularAsync(a, promoTurno, calculo, byUserId,
+                sigue ? "Con el nuevo servicio la promoción no aplica o Horas Valle da más" : "El nuevo servicio no está en la promoción");
             a.UpdatedAt = DateTime.UtcNow;
 
             // Lo ya cobrado no puede quedar por encima del nuevo total (servicio + adicionales)
@@ -593,6 +663,26 @@ namespace AgendaApp.Services
             if (to == AppointmentStatus.Cancelled) a.CancelReason = dto.Note!.Trim();
 
             AddHistory(id, "Status", from, to, byUserId, dto.Note);
+
+            // Cuenta como empezado si ya pasó su hora o si se inició antes (el cliente llegó temprano).
+            // Terminó antes (o no asistió) y se pidió liberar el resto: el turno ocupa hasta el fin real, redondeado a los
+            // próximos 5 min. Disponibilidad, agenda y estadísticas leen DateTimeEnd: el hueco queda libre en todas partes.
+            if (dto.FreeRest == true && to is AppointmentStatus.Completed or AppointmentStatus.NoShow
+                && a.DateTimeStart.Date == now.Date && (now > a.DateTimeStart || a.StartedAt != null) && now < a.DateTimeEnd && a.ScheduledEnd == null)
+            {
+                var libreDesde = FinAnticipado(now, a.DateTimeStart);
+                if (libreDesde < a.DateTimeEnd)
+                {
+                    var minutos = (int)(a.DateTimeEnd - libreDesde).TotalMinutes;
+                    a.ScheduledEnd = a.DateTimeEnd;
+                    a.DateTimeEnd = libreDesde;
+                    AddHistory(id, "EndedEarly", to, to, byUserId,
+                        $"Terminó {minutos} min antes: el horario quedó libre desde las {libreDesde.ToString("h:mm tt", EsCo)} (estaba hasta las {a.ScheduledEnd.Value.ToString("h:mm tt", EsCo)})");
+                }
+            }
+            if (to == AppointmentStatus.Cancelled)
+                foreach (var nombre in await _promos.LiberarAsync(id, byUserId, "Turno cancelado"))
+                    AddHistory(id, "PromotionReleased", to, to, byUserId, $"{nombre} · el uso vuelve al cupo");
             await _context.SaveChangesAsync();
             await bloqueo.ConfirmarAsync();
 
@@ -600,6 +690,17 @@ namespace AgendaApp.Services
             if (to == AppointmentStatus.Cancelled)
                 await _correos.EnviarAsync(id, TipoCorreoCita.Cancelacion, porCliente ? null : $"Motivo: {dto.Note!.Trim()}");
             return ServiceResult<AppointmentDto>.Ok((await GetDetailAsync(businessId, id))!);
+        }
+
+        // Desde cuándo queda libre la agenda al terminar antes: la hora redondeada hacia arriba a 5 min (margen para despedir
+        // al cliente), nunca antes de 5 min después del inicio
+        public static DateTime FinAnticipado(DateTime ahora, DateTime inicio)
+        {
+            var sinSegundos = new DateTime(ahora.Year, ahora.Month, ahora.Day, ahora.Hour, ahora.Minute, 0);
+            var resto = sinSegundos.Minute % 5;
+            var redondeada = resto == 0 && ahora.Second == 0 ? sinSegundos : sinSegundos.AddMinutes(5 - resto);
+            var minimo = inicio.AddMinutes(5);
+            return redondeada < minimo ? minimo : redondeada;
         }
 
         // El colaborador decide sobre sus propios turnos fuera de horario solo si la empresa lo permite
@@ -648,12 +749,118 @@ namespace AgendaApp.Services
             if (appointment.Status != AppointmentStatus.PendingOutOfHours)
                 return ServiceResult<AppointmentDto>.BadRequest("La cita no está pendiente de aprobación por horario.");
 
+            await using var tx = await _context.Database.BeginTransactionAsync();
             appointment.Status = AppointmentStatus.RejectedOutOfHours;
             AddHistory(id, "Status", AppointmentStatus.PendingOutOfHours, AppointmentStatus.RejectedOutOfHours, callerId, "Rechazado fuera de horario.");
+            foreach (var nombre in await _promos.LiberarAsync(id, callerId, "Turno rechazado fuera de horario"))
+                AddHistory(id, "PromotionReleased", appointment.Status, appointment.Status, callerId, $"{nombre} · el uso vuelve al cupo");
             await _context.SaveChangesAsync();
+            await tx.CommitAsync();
 
             _logger.LogInformation("Cita {AppointmentId} rechazada (fuera de horario) por {CallerId}.", id, callerId);
             return ServiceResult<AppointmentDto>.Ok((await GetDetailAsync(appointment.BusinessId, id))!);
+        }
+
+        // ---------------------------------------------------------------- Promoción del turno (P2)
+
+        private static decimal MontoPromocion(MotorDescuentos.Resultado r) =>
+            r.Lineas.Where(l => l.Origen == DiscountOrigins.Promotion).Sum(l => l.Monto);
+
+        private async Task<string> NombrePromocionAsync(Guid promoId) =>
+            await _context.Promotions.Where(p => p.PromotionId == promoId).Select(p => p.Name).FirstOrDefaultAsync() ?? "Promoción";
+
+        // Tras recotizar un turno que tenía promoción: si ya no aplica, se libera su uso; si sigue, se actualiza el monto
+        private async Task PromocionTrasRecalcularAsync(Appointment a, Promotion? promoTurno, MotorDescuentos.Resultado calculo, Guid? byUserId, string motivo)
+        {
+            if (promoTurno == null) return;
+            if (calculo.PromocionAplicada == null)
+                foreach (var nombre in await _promos.LiberarAsync(a.AppointmentId, byUserId, motivo))
+                    AddHistory(a.AppointmentId, "PromotionReleased", a.Status, a.Status, byUserId, $"{nombre} · {motivo}");
+            else
+                await _promos.ActualizarMontoAsync(a.AppointmentId, MontoPromocion(calculo));
+        }
+
+        // Aplicar un código a un turno ya creado (panel), solo sin cobros y con el periodo abierto
+        public async Task<ServiceResult<AppointmentDto>> ApplyPromotionAsync(Guid businessId, Guid id, Guid byUserId, string code)
+        {
+            var fecha = await _context.Appointments.AsNoTracking().Where(x => x.AppointmentId == id && x.BusinessId == businessId)
+                .Select(x => (DateTime?)x.DateTimeStart).FirstOrDefaultAsync();
+            if (fecha == null) return ServiceResult<AppointmentDto>.NotFound("Turno no encontrado.");
+
+            await using var b = await _bloqueo.EntrarAsync(businessId, (fecha.Value, "Ese turno"));
+            if (b.Bloqueado) return ServiceResult<AppointmentDto>.Conflict(b.Error!);
+            await _bloqueo.FilaAsync($"SELECT AppointmentId FROM Appointments WHERE AppointmentId = {id} AND BusinessId = {businessId} FOR UPDATE");
+            var a = await _context.Appointments.FirstAsync(x => x.AppointmentId == id);
+            var error = await PuedeCambiarPrecioAsync(a);
+            if (error != null) return ServiceResult<AppointmentDto>.BadRequest(error);
+            if (await _promos.DelTurnoAsync(id) is { } actual)
+                return ServiceResult<AppointmentDto>.BadRequest($"El turno ya tiene la promoción «{actual.Name}». Quítala primero.");
+
+            var service = await _context.Services.AsNoTracking().FirstAsync(s => s.ServiceId == a.serviceId);
+            var lista = a.ListPrice ?? a.Price!.Value;
+            var res = await _promos.ResolverAsync(new PromocionesService.Contexto(businessId, a.ClientId, service.ServiceId,
+                service.CategoryId, lista, PromotionChannels.Panel, a.DateTimeStart, code, id));
+            if (res.Error != null) return ServiceResult<AppointmentDto>.BadRequest(res.Error);
+            if (res.PorCodigo == null) return ServiceResult<AppointmentDto>.BadRequest("Escribe el código promocional.");
+
+            var calculo = MotorDescuentos.Calcular(lista, a.ValleyDiscountPct, new[] { _promos.AlMotor(res.PorCodigo) });
+            if (calculo.PromocionAplicada == null)
+                return ServiceResult<AppointmentDto>.BadRequest("Este turno ya tiene un descuento de Horas Valle mayor que el del código.");
+            if (!await _promos.TomarCupoAsync(res.PorCodigo.PromotionId))
+                return ServiceResult<AppointmentDto>.BadRequest("Este código ya se agotó.");
+
+            await DescuentosTurno.RecalcularAsync(_context, a, calculo, byUserId, "Se aplicó una promoción", DiscountOrigins.Valley, DiscountOrigins.Promotion);
+            var monto = MontoPromocion(calculo);
+            _promos.RegistrarUso(businessId, res.PorCodigo.PromotionId, id, a.ClientId, monto, PromotionChannels.Panel, byUserId);
+            a.UpdatedAt = DateTime.UtcNow;
+            AddHistory(id, "PromotionApplied", a.Status, a.Status, byUserId, $"{res.PorCodigo.Name} · descuento {monto.ToString("C0", EsCo)}");
+            await AgendaApp.Middleware.PuntoDePrueba.EsperarAsync();
+            await _context.SaveChangesAsync();
+            await b.ConfirmarAsync();
+            return ServiceResult<AppointmentDto>.Ok((await GetDetailAsync(businessId, id))!);
+        }
+
+        // Quitar la promoción de un turno: vuelve a cotizar Horas Valle a su hora y libera el uso
+        public async Task<ServiceResult<AppointmentDto>> RemovePromotionAsync(Guid businessId, Guid id, Guid byUserId)
+        {
+            var fecha = await _context.Appointments.AsNoTracking().Where(x => x.AppointmentId == id && x.BusinessId == businessId)
+                .Select(x => (DateTime?)x.DateTimeStart).FirstOrDefaultAsync();
+            if (fecha == null) return ServiceResult<AppointmentDto>.NotFound("Turno no encontrado.");
+
+            await using var b = await _bloqueo.EntrarAsync(businessId, (fecha.Value, "Ese turno"));
+            if (b.Bloqueado) return ServiceResult<AppointmentDto>.Conflict(b.Error!);
+            await _bloqueo.FilaAsync($"SELECT AppointmentId FROM Appointments WHERE AppointmentId = {id} AND BusinessId = {businessId} FOR UPDATE");
+            var a = await _context.Appointments.FirstAsync(x => x.AppointmentId == id);
+            var error = await PuedeCambiarPrecioAsync(a);
+            if (error != null) return ServiceResult<AppointmentDto>.BadRequest(error);
+            var promoTurno = await _promos.DelTurnoAsync(id);
+            if (promoTurno == null) return ServiceResult<AppointmentDto>.BadRequest("El turno no tiene promoción.");
+
+            var pct = a.Status == AppointmentStatus.PendingOutOfHours ? null
+                : (await _valley.QuoteAsync(businessId, a.DateTimeStart, (int)(a.DateTimeEnd - a.DateTimeStart).TotalMinutes))?.Pct;
+            var calculo = MotorDescuentos.Calcular(a.ListPrice ?? a.Price!.Value, pct);
+            await DescuentosTurno.RecalcularAsync(_context, a, calculo, byUserId, "Se quitó la promoción", DiscountOrigins.Valley, DiscountOrigins.Promotion);
+            foreach (var nombre in await _promos.LiberarAsync(id, byUserId, "Se quitó del turno"))
+                AddHistory(id, "PromotionReleased", a.Status, a.Status, byUserId, $"{nombre} · se quitó del turno");
+            a.UpdatedAt = DateTime.UtcNow;
+            await AgendaApp.Middleware.PuntoDePrueba.EsperarAsync();
+            await _context.SaveChangesAsync();
+            await b.ConfirmarAsync();
+            return ServiceResult<AppointmentDto>.Ok((await GetDetailAsync(businessId, id))!);
+        }
+
+        // El precio de un turno solo se toca sin cobros, sin cortesía y con precio congelado
+        private async Task<string?> PuedeCambiarPrecioAsync(Appointment a)
+        {
+            if (a.Status is AppointmentStatus.Cancelled or AppointmentStatus.RejectedOutOfHours or AppointmentStatus.NoShow)
+                return "El turno ya no está activo.";
+            if (a.Price == null) return "Este turno no tiene precio congelado (precio histórico no disponible).";
+            if (a.ChargeStatus == ChargeStatuses.Courtesy) return "El turno es una cortesía: quítala primero.";
+            if (await _context.AppointmentPayments.AnyAsync(p => p.AppointmentId == a.AppointmentId && p.VoidedAt == null))
+                return "El turno ya tiene cobros: anúlalos primero para cambiar su precio.";
+            if (await _context.AppointmentDiscounts.AnyAsync(d => d.AppointmentId == a.AppointmentId && d.VoidedAt == null && d.Origin == DiscountOrigins.GiftPromo))
+                return "El turno tiene un regalo promocional aplicado: anula ese uso primero.";
+            return null;
         }
 
         // ---------------------------------------------------------------- Avisar al cliente
@@ -885,6 +1092,7 @@ namespace AgendaApp.Services
             CreatedAt = a.CreatedAt,
             StartedAt = a.StartedAt,
             CompletedAt = a.CompletedAt,
+            ScheduledEnd = a.ScheduledEnd,
             NeedsContact = a.NeedsContact,
             ContactReason = a.ContactReason,
             ContactedAt = a.ContactedAt,

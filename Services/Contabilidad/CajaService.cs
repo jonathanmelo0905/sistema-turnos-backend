@@ -257,6 +257,10 @@ namespace AgendaApp.Services.Contabilidad
             // T10: ajustes con efecto en caja (efectivo real de hoy): + entra (más ingreso o gasto menor), − sale
             var ajustes = await _context.FinancialAdjustments.AsNoTracking().Where(a => a.CashSessionId == id).ToListAsync();
             decimal Efecto(FinancialAdjustment a) => a.Kind == AdjustmentKinds.Income ? a.Amount : -a.Amount;
+            // P5: ventas de tarjetas de regalo en efectivo (entra) y sus devoluciones o ventas anuladas (sale)
+            var regalos = await _context.GiftCardMovements.AsNoTracking().Where(m => m.CashSessionId == id && m.Method == Efectivo && m.Money > 0)
+                .Select(m => new { m.MovementId, m.Kind, m.Money, m.CreatedAt, m.ByUserId, m.Reason, Codigo = m.GiftCard.Code }).ToListAsync();
+            decimal EfectoRegalo(string kind, decimal money) => kind == GiftMovementKinds.Sale ? money : -money;
 
             var cobrosV = cobros.Where(p => p.VoidedAt == null).ToList();
             // El traslado del cierre sale después de contar: no entra en el esperado
@@ -270,6 +274,8 @@ namespace AgendaApp.Services.Contabilidad
                        + nomina.Where(p => p.VoidedAt == null).Sum(p => p.Amount)
                        + manuales.Where(m => m.VoidedAt == null && m.Type == CashMovementTypes.Out).Sum(m => m.Amount);
             entra += ajustes.Where(a => a.VoidedAt == null && Efecto(a) > 0).Sum(Efecto);
+            entra += regalos.Where(r => r.Kind == GiftMovementKinds.Sale).Sum(r => r.Money);
+            sale += regalos.Where(r => r.Kind != GiftMovementKinds.Sale).Sum(r => r.Money);
             sale += ajustes.Where(a => a.VoidedAt == null && Efecto(a) < 0).Sum(a => -Efecto(a));
 
             var movs = new List<MovimientoSesionDto>();
@@ -300,6 +306,15 @@ namespace AgendaApp.Services.Contabilidad
             {
                 Id = a.AdjustmentId, Kind = "Ajuste", At = a.CreatedAt, Title = $"Ajuste {a.Code}", Detail = $"{a.SourceText} · {a.Reason}",
                 Method = Efectivo, Amount = Efecto(a), Voided = a.VoidedAt != null, VoidReason = a.VoidReason, RecordedByName = N(a.RecordedByUserId)
+            }));
+
+            // Las filas no se anulan: una venta anulada lleva su propia fila de salida (SaleVoid)
+            movs.AddRange(regalos.Select(r => new MovimientoSesionDto
+            {
+                Id = r.MovementId, Kind = "Regalo", At = r.CreatedAt,
+                Title = r.Kind == GiftMovementKinds.Sale ? $"Venta de tarjeta de regalo {r.Codigo}"
+                      : r.Kind == GiftMovementKinds.Refund ? $"Devolución de tarjeta de regalo {r.Codigo}" : $"Venta anulada de tarjeta de regalo {r.Codigo}",
+                Detail = r.Reason, Method = Efectivo, Amount = EfectoRegalo(r.Kind, r.Money), RecordedByName = N(r.ByUserId)
             }));
 
             // Al cerrar quedó una copia fija de lo reportado por medio; abierta, todo en vivo

@@ -71,6 +71,9 @@ namespace AgendaApp.Dtos
 
         // Efectividad de Horas Valle en el periodo
         public StatsValleyDto Valley { get; set; } = new();
+
+        // Solo los números de quien consulta (no gestiona el equipo): el panel no muestra el selector de personas
+        public bool ScopedToUser { get; set; }
     }
 
     public class StatsValleyDto

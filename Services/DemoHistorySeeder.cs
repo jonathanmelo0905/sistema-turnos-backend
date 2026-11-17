@@ -139,6 +139,50 @@ namespace AgendaApp.Services
             logger.LogInformation("Turnos atendidos sin cobro agregados: {N}.", n);
         }
 
+        // Solo desarrollo (pruebas de "terminó antes"): un turno de hoy que empezó hace `atras` minutos, dura `duracion` y está
+        // en atención, con alguien de la Barbería Demo que tenga esa franja libre. Devuelve su id (null si no hay a quién).
+        // estado: InProgress (por defecto) o Confirmed (para probar "No asistió")
+        public const string MarcaEnCurso = "[prueba-en-curso]";
+
+        public static async Task<Guid?> EnCursoAsync(AgendaProDbContext db, ILogger logger, int atras, int duracion, string estado = AppointmentStatus.InProgress)
+        {
+            var b = await db.Businesses.FirstOrDefaultAsync(x => x.Name == Empresa);
+            if (b == null) { logger.LogWarning("No existe la empresa {Empresa}.", Empresa); return null; }
+            var ahora = DateTime.Now;
+            var inicio = new DateTime(ahora.Year, ahora.Month, ahora.Day, ahora.Hour, ahora.Minute, 0).AddMinutes(-atras);
+            var fin = inicio.AddMinutes(duracion);
+            var staff = await db.UserServices.Where(us => us.User.BusinessId == b.BusinessId && us.User.Active && us.Service.Active)
+                .Select(us => new { us.UserId, us.ServiceId, us.Service.Price }).ToListAsync();
+            var cliente = await db.Clients.Where(c => c.BusinessId == b.BusinessId).Select(c => c.ClientId).FirstOrDefaultAsync();
+            // Libera la agenda de corridas anteriores de la prueba: cancela los turnos que este comando creó hoy (marca propia,
+            // o la del historial creada hoy por las primeras versiones del comando) y que no tienen cobros
+            var hoyIni = ahora.Date;
+            var previos = await db.Appointments.Where(a => a.BusinessId == b.BusinessId && a.DateTimeStart >= hoyIni && a.DateTimeStart < hoyIni.AddDays(1)
+                    && a.Status != AppointmentStatus.Cancelled && !a.Payments.Any()
+                    && (a.Notes == MarcaEnCurso || (a.Notes == Marca && a.CreatedAt > DateTime.UtcNow.AddHours(-12))))
+                .ToListAsync();
+            foreach (var p in previos) { p.Status = AppointmentStatus.Cancelled; p.CancelReason = "Limpieza de la prueba de fin anticipado"; }
+            if (previos.Count > 0) await db.SaveChangesAsync();
+            foreach (var s in staff)
+            {
+                var ocupado = await db.Appointments.AnyAsync(a => a.UserId == s.UserId && !AppointmentFreeStatus.All.Contains(a.Status)
+                    && a.DateTimeStart < fin.AddHours(1) && a.DateTimeEnd > inicio);
+                if (ocupado) continue;
+                var a = new Appointment
+                {
+                    AppointmentId = Guid.NewGuid(), BusinessId = b.BusinessId, ClientId = cliente, UserId = s.UserId, serviceId = s.ServiceId,
+                    DateTimeStart = inicio, DateTimeEnd = fin, Price = s.Price, ListPrice = s.Price, Status = estado,
+                    Source = "Mostrador", Notes = MarcaEnCurso, CreatedAt = DateTime.UtcNow, StartedAt = estado == AppointmentStatus.InProgress ? (inicio < ahora ? inicio : ahora) : null
+                };
+                db.Appointments.Add(a);
+                await db.SaveChangesAsync();
+                logger.LogInformation("Turno en curso creado: {Id} ({Inicio:HH:mm}–{Fin:HH:mm}).", a.AppointmentId, inicio, fin);
+                return a.AppointmentId;
+            }
+            logger.LogWarning("Nadie de {Empresa} tiene libre la franja {Inicio:HH:mm}–{Fin:HH:mm}.", Empresa, inicio, fin.AddHours(1));
+            return null;
+        }
+
         // Contabilidad: cobra los turnos atendidos del historial que aún no tienen cobro (medios y propinas variados)
         private static async Task CobrosAsync(AgendaProDbContext db, Guid businessId, ILogger logger)
         {
