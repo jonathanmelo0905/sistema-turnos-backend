@@ -52,6 +52,9 @@ namespace AgendaApp.Dtos
 
         // Página propia del negocio (null = sin configurar)
         public PublicPageDto? Page { get; set; }
+
+        // Publicaciones vigentes (sección "Novedades"; vacía si la sección está oculta o la empresa en pausa)
+        public List<PublicPostDto> Posts { get; set; } = new();
     }
 
     public class PublicThemeDto

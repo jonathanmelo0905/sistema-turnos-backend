@@ -38,9 +38,11 @@ namespace AgendaApp.Services
 
         private readonly IEnlaceAccesoCliente _acceso;
         private readonly AgendaApp.Services.Promociones.IPromocionesService _promos;
+        private readonly IPublicacionesService _publicaciones;
 
-        public PublicService(AgendaProDbContext context, IAppointmentService appointments, AvailabilityService availability, ILogger<PublicService> logger, INotificationService notify, IValleyService valley, ICorreoCitasService correos, IEnlaceAccesoCliente acceso, AgendaApp.Services.Promociones.IPromocionesService promos)
+        public PublicService(AgendaProDbContext context, IAppointmentService appointments, AvailabilityService availability, ILogger<PublicService> logger, INotificationService notify, IValleyService valley, ICorreoCitasService correos, IEnlaceAccesoCliente acceso, AgendaApp.Services.Promociones.IPromocionesService promos, IPublicacionesService publicaciones)
         {
+            _publicaciones = publicaciones;
             _acceso = acceso;
             _promos = promos;
             _context = context;
@@ -182,8 +184,17 @@ namespace AgendaApp.Services
                 Theme = PublicThemeDto.De(b.BrandOnWeb, b.BrandPrimary, b.BrandSecondary, b.BrandAccent),
                 Page = PaginaService.Publica(b.PageJson, await _context.BusinessPhotos.AsNoTracking()
                     .Where(p => p.BusinessId == b.BusinessId).OrderBy(p => p.SortOrder).ThenBy(p => p.CreatedAt)
-                    .Select(p => new PaginaFotoDto { PhotoId = p.PhotoId, Url = p.Url }).ToListAsync())
+                    .Select(p => new PaginaFotoDto { PhotoId = p.PhotoId, Url = p.Url }).ToListAsync()),
+                // Novedades: solo vigentes y solo si la sección está visible (no se descarga lo que no se muestra)
+                Posts = pausada || !SeccionVisible(b.PageJson, PublicacionesService.SeccionClave) ? new()
+                    : await _publicaciones.VigentesAsync(b.BusinessId)
             };
+        }
+
+        private static bool SeccionVisible(string? pageJson, string clave)
+        {
+            var secciones = PaginaService.Leer(pageJson).Sections;
+            return secciones == null || secciones.Contains(clave);
         }
 
         // Revisar un código promocional antes de reservar (P2). Con el correo, revisa también el límite por cliente

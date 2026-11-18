@@ -23,7 +23,7 @@ namespace AgendaApp.Services
         public const int FotosMaximas = 6;
         public const long FotoMaxima = 1536 * 1024;
 
-        public static readonly string[] Secciones = { "equipo", "servicios", "destacados", "nosotros", "resenas", "preguntas" };
+        public static readonly string[] Secciones = { "equipo", "publicaciones", "servicios", "destacados", "nosotros", "resenas", "preguntas" };
 
         // Íconos permitidos en los destacados (Material Symbols): lista cerrada, la misma del panel
         public static readonly HashSet<string> Iconos = new()

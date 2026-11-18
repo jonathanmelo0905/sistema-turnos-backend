@@ -63,6 +63,7 @@ namespace AgendaApp.Context
         public DbSet<SubscriptionPayment> SubscriptionPayments { get; set; }
         public DbSet<BusinessHolidayOverride> BusinessHolidayOverrides { get; set; }
         public DbSet<BusinessPhoto> BusinessPhotos { get; set; }
+        public DbSet<BusinessPost> BusinessPosts { get; set; }
         public DbSet<AuditLog> AuditLogs { get; set; }
         public DbSet<CashSession> CashSessions { get; set; }
         public DbSet<CashHandover> CashHandovers { get; set; }
@@ -355,6 +356,13 @@ namespace AgendaApp.Context
             Col<BusinessPhoto>(x => x.PhotoId); Col<BusinessPhoto>(x => x.BusinessId);
             modelBuilder.Entity<BusinessPhoto>().HasIndex(x => new { x.BusinessId, x.SortOrder }).HasDatabaseName("IX_BusinessPhotos_Business_Order");
             modelBuilder.Entity<BusinessPhoto>().HasOne(x => x.Business).WithMany().HasForeignKey(x => x.BusinessId).OnDelete(DeleteBehavior.Cascade);
+
+            // Publicaciones (Novedades de la página pública): el índice sirve al límite de 5, a la consulta pública y a la limpieza
+            Col<BusinessPost>(x => x.PostId); Col<BusinessPost>(x => x.BusinessId); ColN<BusinessPost>(x => x.ServiceId);
+            modelBuilder.Entity<BusinessPost>().HasIndex(x => new { x.BusinessId, x.Status, x.EndsAt }).HasDatabaseName("IX_BusinessPosts_Business_Status_Ends");
+            modelBuilder.Entity<BusinessPost>().HasOne(x => x.Business).WithMany().HasForeignKey(x => x.BusinessId).OnDelete(DeleteBehavior.Cascade);
+            modelBuilder.Entity<BusinessPost>().Property(x => x.CreatedAt).HasColumnType("datetime(6)");
+            modelBuilder.Entity<BusinessPost>().Property(x => x.UpdatedAt).HasColumnType("datetime(6)");
 
             // Adicionales (productos o comodidades que se suman al turno)
             Col<Extra>(x => x.ExtraId); Col<Extra>(x => x.BusinessId);
