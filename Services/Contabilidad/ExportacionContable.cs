@@ -218,7 +218,7 @@ namespace AgendaApp.Services.Contabilidad
                 new("dinero", "Dinero que entró (Sale) o salió (Refund, SaleVoid)", x => x.Money),
                 new("medio", "Medio del dinero", x => x.Method),
                 new("referencia", "Referencia", x => x.Reference),
-                new("sesion_caja", "Caja del efectivo (CAJ-0000)", x => Caja(x.CashSessionId)),
+                new("sesion_caja", "Caja donde quedó el dinero (CAJ-0000)", x => Caja(x.CashSessionId)),
                 new("cobro_id", "Uso: el cobro con medio Saldo (cobros.csv)", x => x.PaymentId),
                 new("cita_id", "Uso: el servicio", x => x.AppointmentId),
                 new("decision", "Vencimiento: Breakage (ingreso) o Reactivate", x => x.Decision),

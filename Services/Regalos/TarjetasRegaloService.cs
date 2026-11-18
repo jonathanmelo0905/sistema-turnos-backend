@@ -9,7 +9,8 @@ namespace AgendaApp.Services.Regalos
     // Tarjetas de regalo (P5, docs/PROMOCIONES.md §B, REGLAS-CONTABLES §12.2). Respuestas a las 7 preguntas de §12:
     //  1. Naturaleza: venta = StoredValueIssued (pasivo); uso = StoredValueRedeemed (servicio cobrado); vencida y decidida =
     //     StoredValueBreakage (ingreso, solo por decisión). Crear o entregar una promocional no tiene naturaleza (no hay dinero).
-    //  2. Medio: la venta y la devolución con cualquier medio de PaymentMethods (el efectivo entra o sale de la caja abierta);
+    //  2. Medio: la venta y la devolución con cualquier medio de PaymentMethods; quedan en la caja abierta (cuadre por medio)
+    //     y solo el efectivo entra o sale del esperado;
     //     el uso con el medio "Saldo", que no mueve la caja.
     //  3. Cifras: venta → Dinero recibido + y Saldo por redimir + (fecha de la venta); uso → Servicios cobrados + y Saldo −;
     //     devolución → Dinero recibido − y Saldo −; decisión de vencimiento → Saldo − e ingreso por saldo vencido +.
@@ -293,12 +294,12 @@ namespace AgendaApp.Services.Regalos
             _saldos.Mover(c, GiftMovementKinds.Sale, c.FaceValue, byUserId, hoy, m =>
             {
                 m.Money = c.FaceValue; m.Method = metodo; m.Reference = Limpio(dto.Reference);
-                // El efectivo entra a la caja abierta (suma al esperado); los demás medios quedan fuera del arqueo
-                m.CashSessionId = metodo == Efectivo ? caja!.CashSessionId : null;
+                // Con cualquier medio queda en la caja abierta (cuadre por medio, como un cobro); solo el efectivo suma al esperado
+                m.CashSessionId = caja?.CashSessionId;
             });
             c.Status = GiftCardStatuses.Active;
             _audit.Registrar(businessId, byUserId, AuditEntities.GiftCard, c.GiftCardId, AuditActions.Sell, c.FaceValue, antes,
-                new { Card = Foto(c), Method = metodo, Reference = Limpio(dto.Reference), Session = metodo == Efectivo ? caja!.Code : null, Months = meses });
+                new { Card = Foto(c), Method = metodo, Reference = Limpio(dto.Reference), Session = caja?.Code, Months = meses });
             await AgendaApp.Middleware.PuntoDePrueba.EsperarAsync();
             await _context.SaveChangesAsync();
             await b.ConfirmarAsync();
@@ -421,11 +422,11 @@ namespace AgendaApp.Services.Regalos
             _saldos.Mover(c, GiftMovementKinds.Refund, -monto, byUserId, hoy, m =>
             {
                 m.MovementId = movId; m.Money = monto; m.Method = metodo; m.Reference = Limpio(dto.Reference); m.Reason = dto.Reason.Trim();
-                m.CashSessionId = metodo == Efectivo ? caja!.CashSessionId : null;
+                m.CashSessionId = caja?.CashSessionId;   // como la venta: cualquier medio queda en la caja; solo el efectivo sale del esperado
             });
             c.Status = GiftCardStatuses.Refunded;
             _audit.Registrar(businessId, byUserId, AuditEntities.GiftCard, c.GiftCardId, AuditActions.Refund, monto, antes,
-                new { Card = Foto(c), Method = metodo, Session = metodo == Efectivo ? caja!.Code : null }, dto.Reason.Trim());
+                new { Card = Foto(c), Method = metodo, Session = caja?.Code }, dto.Reason.Trim());
             await AgendaApp.Middleware.PuntoDePrueba.EsperarAsync();
             await _context.SaveChangesAsync();
             await b.ConfirmarAsync();

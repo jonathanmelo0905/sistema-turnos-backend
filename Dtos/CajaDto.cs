@@ -62,6 +62,9 @@ namespace AgendaApp.Dtos
         public int Count { get; set; }
         public decimal Amount { get; set; }
         public decimal Tips { get; set; }
+        // Tarjetas de regalo vendidas con este medio, menos sus devoluciones y ventas anuladas (no son cobros de servicios)
+        public int GiftCount { get; set; }
+        public decimal GiftCards { get; set; }
         public decimal? Reported { get; set; }
         public decimal? Difference { get; set; }
     }
@@ -136,6 +139,7 @@ namespace AgendaApp.Dtos
         public List<MovimientoSesionDto> Later { get; set; } = new();
         public decimal TotalCollected { get; set; }          // cobros de todos los medios, sin propinas
         public decimal TotalTips { get; set; }
+        public decimal TotalGiftCards { get; set; }          // tarjetas de regalo vendidas (todos los medios) − devoluciones y ventas anuladas
         public List<MedioCajaDto> ByMethod { get; set; } = new();
         public List<MovimientoSesionDto> Movements { get; set; } = new();
         public List<RelevoDto> Handovers { get; set; } = new();

@@ -257,9 +257,10 @@ namespace AgendaApp.Services.Contabilidad
             // T10: ajustes con efecto en caja (efectivo real de hoy): + entra (más ingreso o gasto menor), − sale
             var ajustes = await _context.FinancialAdjustments.AsNoTracking().Where(a => a.CashSessionId == id).ToListAsync();
             decimal Efecto(FinancialAdjustment a) => a.Kind == AdjustmentKinds.Income ? a.Amount : -a.Amount;
-            // P5: ventas de tarjetas de regalo en efectivo (entra) y sus devoluciones o ventas anuladas (sale)
-            var regalos = await _context.GiftCardMovements.AsNoTracking().Where(m => m.CashSessionId == id && m.Method == Efectivo && m.Money > 0)
-                .Select(m => new { m.MovementId, m.Kind, m.Money, m.CreatedAt, m.ByUserId, m.Reason, Codigo = m.GiftCard.Code }).ToListAsync();
+            // P5: ventas de tarjetas de regalo (entra) y sus devoluciones o ventas anuladas (sale), con cualquier medio:
+            // todas van al cuadre por medio; solo las de efectivo mueven el esperado
+            var regalos = await _context.GiftCardMovements.AsNoTracking().Where(m => m.CashSessionId == id && m.Money > 0)
+                .Select(m => new { m.MovementId, m.Kind, m.Money, m.Method, m.CreatedAt, m.ByUserId, m.Reason, Codigo = m.GiftCard.Code }).ToListAsync();
             decimal EfectoRegalo(string kind, decimal money) => kind == GiftMovementKinds.Sale ? money : -money;
 
             var cobrosV = cobros.Where(p => p.VoidedAt == null).ToList();
@@ -274,8 +275,9 @@ namespace AgendaApp.Services.Contabilidad
                        + nomina.Where(p => p.VoidedAt == null).Sum(p => p.Amount)
                        + manuales.Where(m => m.VoidedAt == null && m.Type == CashMovementTypes.Out).Sum(m => m.Amount);
             entra += ajustes.Where(a => a.VoidedAt == null && Efecto(a) > 0).Sum(Efecto);
-            entra += regalos.Where(r => r.Kind == GiftMovementKinds.Sale).Sum(r => r.Money);
-            sale += regalos.Where(r => r.Kind != GiftMovementKinds.Sale).Sum(r => r.Money);
+            var regalosEfectivo = regalos.Where(r => r.Method == Efectivo).ToList();
+            entra += regalosEfectivo.Where(r => r.Kind == GiftMovementKinds.Sale).Sum(r => r.Money);
+            sale += regalosEfectivo.Where(r => r.Kind != GiftMovementKinds.Sale).Sum(r => r.Money);
             sale += ajustes.Where(a => a.VoidedAt == null && Efecto(a) < 0).Sum(a => -Efecto(a));
 
             var movs = new List<MovimientoSesionDto>();
@@ -314,7 +316,7 @@ namespace AgendaApp.Services.Contabilidad
                 Id = r.MovementId, Kind = "Regalo", At = r.CreatedAt,
                 Title = r.Kind == GiftMovementKinds.Sale ? $"Venta de tarjeta de regalo {r.Codigo}"
                       : r.Kind == GiftMovementKinds.Refund ? $"Devolución de tarjeta de regalo {r.Codigo}" : $"Venta anulada de tarjeta de regalo {r.Codigo}",
-                Detail = r.Reason, Method = Efectivo, Amount = EfectoRegalo(r.Kind, r.Money), RecordedByName = N(r.ByUserId)
+                Detail = r.Reason, Method = r.Method ?? Efectivo, Amount = EfectoRegalo(r.Kind, r.Money), RecordedByName = N(r.ByUserId)
             }));
 
             // Al cerrar quedó una copia fija de lo reportado por medio; abierta, todo en vivo
@@ -341,12 +343,9 @@ namespace AgendaApp.Services.Contabilidad
                 TransferredAtClose = s.Counted is decimal ct && s.RetainedForNext is decimal rt ? ct - rt : null,
                 CloseTransfer = traslado == null ? null : Manual(traslado, N, false),
                 TotalCollected = cobrosV.Sum(p => p.Amount), TotalTips = cobrosV.Sum(p => p.Tip),
-                ByMethod = cobrosV.GroupBy(p => p.Method).Select(g => new MedioCajaDto
-                {
-                    Method = g.Key, Count = g.Count(), Amount = g.Sum(x => x.Amount), Tips = g.Sum(x => x.Tip),
-                    Reported = reportado.TryGetValue(g.Key, out var rep) ? rep : null,
-                    Difference = reportado.TryGetValue(g.Key, out var rep2) ? rep2 - g.Sum(x => x.Amount + x.Tip) : null
-                }).OrderByDescending(m => m.Amount).ToList(),
+                TotalGiftCards = regalos.Sum(r => EfectoRegalo(r.Kind, r.Money)),
+                ByMethod = PorMedio(cobrosV.Select(p => (p.Method, p.Amount, p.Tip)).ToList(),
+                    regalos.Select(r => (r.Method ?? Efectivo, EfectoRegalo(r.Kind, r.Money))).ToList(), reportado),
                 Movements = movs.OrderByDescending(m => m.At).ToList(),
                 Handovers = relevos.Select(h => new RelevoDto
                 {
@@ -357,6 +356,24 @@ namespace AgendaApp.Services.Contabilidad
         }
 
         private record ResumenCierre(List<MedioCajaDto> ByMethod);
+
+        // Cuadre por medio: cobros (con propina) y tarjetas de regalo vendidas o devueltas con ese medio
+        private static List<MedioCajaDto> PorMedio(List<(string Method, decimal Amount, decimal Tip)> cobros,
+            List<(string Method, decimal Money)> regalos, Dictionary<string, decimal> reportado) =>
+            cobros.Select(c => c.Method).Concat(regalos.Select(r => r.Method)).Distinct().Select(medio =>
+            {
+                var cs = cobros.Where(c => c.Method == medio).ToList();
+                var rs = regalos.Where(r => r.Method == medio).ToList();
+                var m = new MedioCajaDto
+                {
+                    Method = medio, Count = cs.Count, Amount = cs.Sum(c => c.Amount), Tips = cs.Sum(c => c.Tip),
+                    GiftCount = rs.Count, GiftCards = rs.Sum(r => r.Money)
+                };
+                if (reportado.TryGetValue(medio, out var rep)) { m.Reported = rep; m.Difference = rep - Esperado(m); }
+                return m;
+            }).OrderByDescending(m => m.Amount + m.GiftCards).ToList();
+
+        private static decimal Esperado(MedioCajaDto m) => m.Amount + m.Tips + m.GiftCards;
 
         private static MovimientoSesionDto Manual(CashMovement m, Func<Guid?, string?> n, bool abierta) => new()
         {
@@ -702,7 +719,7 @@ namespace AgendaApp.Services.Contabilidad
             var reportados = dto.Reported.Where(r => !string.IsNullOrWhiteSpace(r.Method) && r.Method != Efectivo)
                 .GroupBy(r => r.Method.Trim()).ToDictionary(g => g.Key, g => Dinero.Redondear(g.Last().Amount));
             foreach (var m in actual.ByMethod.Where(m => m.Method != Efectivo))
-                if (reportados.TryGetValue(m.Method, out var rep)) { m.Reported = rep; m.Difference = rep - (m.Amount + m.Tips); }
+                if (reportados.TryGetValue(m.Method, out var rep)) { m.Reported = rep; m.Difference = rep - Esperado(m); }
             var descuadres = actual.ByMethod.Any(m => m.Difference is decimal d && d != 0);
             if ((diferencia != 0 || descuadres) && !NotaDeDiferencia(dto.Note))
                 return ServiceResult<SesionCajaDto>.BadRequest(diferencia != 0
@@ -741,7 +758,7 @@ namespace AgendaApp.Services.Contabilidad
                 actual.OpeningBase, actual.CashIn, actual.CashOut, actual.Expected, Counted = contado, Difference = diferencia,
                 RetainedForNext = queda, TransferredAtClose = saleAlCerrar,
                 CloseTransfer = traslado == null ? null : new { traslado.Nature, traslado.Place, traslado.ReceiverName, traslado.Reference },
-                actual.TotalCollected, actual.TotalTips, actual.ByMethod,
+                actual.TotalCollected, actual.TotalTips, actual.TotalGiftCards, actual.ByMethod,
                 Movements = actual.Movements.Where(m => !m.Voided).Select(m => new { m.Kind, m.Id, m.Method, m.Amount, m.Tip }).ToList()
             }, CalculoPago.Json);
             _audit.Registrar(businessId, byUserId, AuditEntities.CashSession, id, AuditActions.Close, contado, null,
