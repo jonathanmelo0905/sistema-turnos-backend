@@ -113,7 +113,9 @@ namespace AgendaApp.Services
                 business.ServiceNoticeText = Clean(dto.ServiceNoticeText);
             }
 
-            if (!string.IsNullOrWhiteSpace(dto.Slug))
+            // La dirección pública es fija: se asigna al registrar la empresa y ya no se cambia
+            // (los clientes la tienen guardada y compartida). Solo se acepta si aún no tiene una.
+            if (string.IsNullOrWhiteSpace(business.Slug) && !string.IsNullOrWhiteSpace(dto.Slug))
             {
                 var slug = SlugHelper.Normalize(dto.Slug);
                 if (SlugHelper.EsReservado(slug))
