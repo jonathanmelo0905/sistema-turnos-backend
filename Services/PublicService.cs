@@ -179,7 +179,10 @@ namespace AgendaApp.Services
                 ServiceNotice = b.ShowServiceNotice && !string.IsNullOrWhiteSpace(b.ServiceNoticeTitle)
                     ? new PublicServiceNoticeDto { Title = b.ServiceNoticeTitle!, Text = b.ServiceNoticeText }
                     : null,
-                Theme = PublicThemeDto.De(b.BrandOnWeb, b.BrandPrimary, b.BrandSecondary, b.BrandAccent)
+                Theme = PublicThemeDto.De(b.BrandOnWeb, b.BrandPrimary, b.BrandSecondary, b.BrandAccent),
+                Page = PaginaService.Publica(b.PageJson, await _context.BusinessPhotos.AsNoTracking()
+                    .Where(p => p.BusinessId == b.BusinessId).OrderBy(p => p.SortOrder).ThenBy(p => p.CreatedAt)
+                    .Select(p => new PaginaFotoDto { PhotoId = p.PhotoId, Url = p.Url }).ToListAsync())
             };
         }
 

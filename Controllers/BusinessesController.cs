@@ -16,9 +16,11 @@ namespace AgendaApp.Controllers
         private readonly ITenantGuard _tenant;
         private readonly IBusinessImageService _imagenes;
         private readonly AgendaProDbContext _context;
+        private readonly IPaginaService _pagina;
 
-        public BusinessesController(IBusinessService businessService, IBusinessScheduleService businessScheduleService, ITenantGuard tenant, IBusinessImageService imagenes, AgendaProDbContext context)
+        public BusinessesController(IBusinessService businessService, IBusinessScheduleService businessScheduleService, ITenantGuard tenant, IBusinessImageService imagenes, AgendaProDbContext context, IPaginaService pagina)
         {
+            _pagina = pagina;
             _context = context;
             _businessService = businessService;
             _businessScheduleService = businessScheduleService;
@@ -146,6 +148,65 @@ namespace AgendaApp.Controllers
                 return Forbid();
 
             return await _imagenes.QuitarAsync(businessId, tipo) ? NoContent() : NotFound();
+        }
+
+        // ---- Mi página web: bloques propios de la página pública ----
+        [HttpGet("{businessId:guid}/page")]
+        [Authorize(Policy = "business.edit")]
+        public async Task<ActionResult<PaginaDto>> GetPage(Guid businessId)
+        {
+            if (!_tenant.IsOwnBusiness(businessId)) return Forbid();
+            var p = await _pagina.GetAsync(businessId);
+            return p == null ? NotFound() : Ok(p);
+        }
+
+        [HttpPut("{businessId:guid}/page")]
+        [Authorize(Policy = "business.edit")]
+        public async Task<ActionResult<PaginaDto>> SavePage(Guid businessId, [FromBody] PaginaConfigDto dto)
+        {
+            if (!ModelState.IsValid) return BadRequest(ModelState);
+            if (!_tenant.IsOwnBusiness(businessId)) return Forbid();
+            var r = await _pagina.GuardarAsync(businessId, dto);
+            return r.ErrorType switch
+            {
+                ServiceErrorType.BadRequest => BadRequest(r.Error),
+                ServiceErrorType.NotFound => NotFound(r.Error),
+                _ => Ok(r.Data)
+            };
+        }
+
+        // POST: api/businesses/{id}/page/photos — multipart "file" (JPG, PNG o WEBP; 1.5 MB; máximo 6 fotos)
+        [HttpPost("{businessId:guid}/page/photos")]
+        [Authorize(Policy = "business.edit")]
+        [RequestSizeLimit(PaginaService.FotoMaxima + 64 * 1024)]
+        public async Task<ActionResult<PaginaFotoDto>> UploadPagePhoto(Guid businessId, IFormFile file)
+        {
+            if (!_tenant.IsOwnBusiness(businessId)) return Forbid();
+            var r = await _pagina.SubirFotoAsync(businessId, file);
+            return r.ErrorType switch
+            {
+                ServiceErrorType.BadRequest => BadRequest(r.Error),
+                ServiceErrorType.NotFound => NotFound(r.Error),
+                ServiceErrorType.Conflict => Conflict(r.Error),
+                _ => Ok(r.Data)
+            };
+        }
+
+        [HttpDelete("{businessId:guid}/page/photos/{photoId:guid}")]
+        [Authorize(Policy = "business.edit")]
+        public async Task<IActionResult> DeletePagePhoto(Guid businessId, Guid photoId)
+        {
+            if (!_tenant.IsOwnBusiness(businessId)) return Forbid();
+            return await _pagina.QuitarFotoAsync(businessId, photoId) ? NoContent() : NotFound();
+        }
+
+        [HttpPut("{businessId:guid}/page/photos/order")]
+        [Authorize(Policy = "business.edit")]
+        public async Task<IActionResult> OrderPagePhotos(Guid businessId, [FromBody] PaginaOrdenFotosDto dto)
+        {
+            if (!_tenant.IsOwnBusiness(businessId)) return Forbid();
+            var r = await _pagina.OrdenarFotosAsync(businessId, dto.PhotoIds);
+            return r.ErrorType == ServiceErrorType.BadRequest ? BadRequest(r.Error) : NoContent();
         }
 
         // GET: api/businesses/{id}/holidays?from=yyyy-MM-dd&days=365 — festivos de Colombia del periodo

@@ -202,6 +202,10 @@ namespace AgendaApp.Context
         // La página web de la empresa usa sus colores (si hay principal); si no, el índigo de Azuenda
         public bool BrandOnWeb { get; set; }
 
+        // Página web propia (eslogan, anuncio, destacados, sobre nosotros, preguntas y orden de secciones) como JSON
+        // de PaginaConfigDto; lo edita "Mi página web" del panel (PaginaService). Las fotos van en BusinessPhotos.
+        [System.ComponentModel.DataAnnotations.Schema.Column(TypeName = "longtext")] public string? PageJson { get; set; }
+
         // Propietario principal (quien registró la empresa): ningún otro Owner lo desactiva ni le quita el rol.
         public Guid? OwnerUserId { get; set; }
 

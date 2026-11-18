@@ -1,0 +1,77 @@
+using System.ComponentModel.DataAnnotations;
+
+namespace AgendaApp.Dtos
+{
+    // ---- Página web propia de la empresa ("Mi página web" del panel) ----
+    // Se guarda como JSON en Businesses.PageJson (PaginaConfig); las fotos van en BusinessPhotos.
+
+    public class PaginaDestacadoDto
+    {
+        [Required, MaxLength(40)] public string Icon { get; set; } = null!;
+        [Required, MaxLength(60)] public string Text { get; set; } = null!;
+    }
+
+    public class PaginaPreguntaDto
+    {
+        [Required, MaxLength(120)] public string Question { get; set; } = null!;
+        [Required, MaxLength(500)] public string Answer { get; set; } = null!;
+    }
+
+    // Lo que el dueño edita (y lo que se guarda en PageJson)
+    public class PaginaConfigDto
+    {
+        [MaxLength(120)] public string? Tagline { get; set; }
+        public bool AnnouncementActive { get; set; }
+        [MaxLength(160)] public string? AnnouncementText { get; set; }
+        [MaxLength(300)] public string? AnnouncementUrl { get; set; }
+        [MaxLength(80)] public string? AboutTitle { get; set; }
+        [MaxLength(800)] public string? AboutText { get; set; }
+        [MaxLength(4)] public List<PaginaDestacadoDto> Highlights { get; set; } = new();
+        [MaxLength(6)] public List<PaginaPreguntaDto> Faqs { get; set; } = new();
+        // Secciones visibles en orden (equipo, servicios, destacados, nosotros, resenas, preguntas); null = orden por defecto
+        public List<string>? Sections { get; set; }
+    }
+
+    public class PaginaFotoDto
+    {
+        public Guid PhotoId { get; set; }
+        public string Url { get; set; } = null!;
+    }
+
+    // Para el panel: la configuración y las fotos
+    public class PaginaDto
+    {
+        public PaginaConfigDto Config { get; set; } = new();
+        public List<PaginaFotoDto> Photos { get; set; } = new();
+        public int MaxPhotos { get; set; }
+    }
+
+    public class PaginaOrdenFotosDto
+    {
+        [Required] public List<Guid> PhotoIds { get; set; } = new();
+    }
+
+    // ---- Lo que recibe la web pública (solo lo activo y con contenido) ----
+    public class PublicPageDto
+    {
+        public string? Tagline { get; set; }
+        public PublicAnnouncementDto? Announcement { get; set; }
+        public List<PaginaDestacadoDto> Highlights { get; set; } = new();
+        public PublicAboutDto? About { get; set; }
+        public List<PaginaFotoDto> Photos { get; set; } = new();
+        public List<PaginaPreguntaDto> Faqs { get; set; } = new();
+        public List<string> Sections { get; set; } = new();
+    }
+
+    public class PublicAnnouncementDto
+    {
+        public string Text { get; set; } = null!;
+        public string? Url { get; set; }
+    }
+
+    public class PublicAboutDto
+    {
+        public string? Title { get; set; }
+        public string? Text { get; set; }
+    }
+}

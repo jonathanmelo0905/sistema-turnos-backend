@@ -49,6 +49,9 @@ namespace AgendaApp.Dtos
 
         // Colores de la marca para la web (null = el índigo de Azuenda)
         public PublicThemeDto? Theme { get; set; }
+
+        // Página propia del negocio (null = sin configurar)
+        public PublicPageDto? Page { get; set; }
     }
 
     public class PublicThemeDto

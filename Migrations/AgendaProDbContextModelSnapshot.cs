@@ -793,6 +793,9 @@ namespace AgendaApp.Migrations
 
                     MySqlPropertyBuilderExtensions.HasCharSet(b.Property<Guid?>("OwnerUserId"), "utf8mb4");
 
+                    b.Property<string>("PageJson")
+                        .HasColumnType("longtext");
+
                     b.Property<DateTime?>("PaidUntil")
                         .HasColumnType("datetime(6)");
 
@@ -995,6 +998,40 @@ namespace AgendaApp.Migrations
                         .HasDatabaseName("IX_BusinessHolidayOverrides_Business_Date");
 
                     b.ToTable("BusinessHolidayOverrides");
+                });
+
+            modelBuilder.Entity("AgendaApp.Context.BusinessPhoto", b =>
+                {
+                    b.Property<Guid>("PhotoId")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("char(36)")
+                        .UseCollation("utf8mb4_0900_ai_ci");
+
+                    MySqlPropertyBuilderExtensions.HasCharSet(b.Property<Guid>("PhotoId"), "utf8mb4");
+
+                    b.Property<Guid>("BusinessId")
+                        .HasColumnType("char(36)")
+                        .UseCollation("utf8mb4_0900_ai_ci");
+
+                    MySqlPropertyBuilderExtensions.HasCharSet(b.Property<Guid>("BusinessId"), "utf8mb4");
+
+                    b.Property<DateTime>("CreatedAt")
+                        .HasColumnType("datetime(6)");
+
+                    b.Property<int>("SortOrder")
+                        .HasColumnType("int");
+
+                    b.Property<string>("Url")
+                        .IsRequired()
+                        .HasMaxLength(500)
+                        .HasColumnType("varchar(500)");
+
+                    b.HasKey("PhotoId");
+
+                    b.HasIndex("BusinessId", "SortOrder")
+                        .HasDatabaseName("IX_BusinessPhotos_Business_Order");
+
+                    b.ToTable("BusinessPhotos");
                 });
 
             modelBuilder.Entity("AgendaApp.Context.BusinessSchedule", b =>
@@ -4390,6 +4427,17 @@ namespace AgendaApp.Migrations
                 {
                     b.HasOne("AgendaApp.Context.Business", "Business")
                         .WithMany("HolidayOverrides")
+                        .HasForeignKey("BusinessId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+
+                    b.Navigation("Business");
+                });
+
+            modelBuilder.Entity("AgendaApp.Context.BusinessPhoto", b =>
+                {
+                    b.HasOne("AgendaApp.Context.Business", "Business")
+                        .WithMany()
                         .HasForeignKey("BusinessId")
                         .OnDelete(DeleteBehavior.Cascade)
                         .IsRequired();

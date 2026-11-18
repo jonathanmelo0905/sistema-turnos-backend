@@ -128,6 +128,7 @@ builder.Services.AddScoped<IConfirmacionAsistencia, ConfirmacionAsistencia>();
 builder.Services.AddScoped<IUserPhotoService, UserPhotoService>();
 builder.Services.AddScoped<IPerfilService, PerfilService>();
 builder.Services.AddScoped<IBusinessImageService, BusinessImageService>();
+builder.Services.AddScoped<IPaginaService, PaginaService>();
 builder.Services.AddScoped<IPlatformService, PlatformService>();
 builder.Services.AddScoped<ISitioService, SitioService>();
 builder.Services.AddScoped<IPasswordResetService, PasswordResetService>();

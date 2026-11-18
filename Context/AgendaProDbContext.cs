@@ -62,6 +62,7 @@ namespace AgendaApp.Context
         public DbSet<SiteAddon> SiteAddons { get; set; }
         public DbSet<SubscriptionPayment> SubscriptionPayments { get; set; }
         public DbSet<BusinessHolidayOverride> BusinessHolidayOverrides { get; set; }
+        public DbSet<BusinessPhoto> BusinessPhotos { get; set; }
         public DbSet<AuditLog> AuditLogs { get; set; }
         public DbSet<CashSession> CashSessions { get; set; }
         public DbSet<CashHandover> CashHandovers { get; set; }
@@ -349,6 +350,11 @@ namespace AgendaApp.Context
             modelBuilder.Entity<BusinessHolidayOverride>().HasIndex(x => new { x.BusinessId, x.Date }).IsUnique().HasDatabaseName("IX_BusinessHolidayOverrides_Business_Date");
             modelBuilder.Entity<BusinessHolidayOverride>().HasOne(x => x.Business).WithMany(b => b.HolidayOverrides).HasForeignKey(x => x.BusinessId).OnDelete(DeleteBehavior.Cascade);
             modelBuilder.Entity<User>().Property(u => u.ShowOnWeb).HasDefaultValue(true);
+
+            // Galería de la página web de la empresa
+            Col<BusinessPhoto>(x => x.PhotoId); Col<BusinessPhoto>(x => x.BusinessId);
+            modelBuilder.Entity<BusinessPhoto>().HasIndex(x => new { x.BusinessId, x.SortOrder }).HasDatabaseName("IX_BusinessPhotos_Business_Order");
+            modelBuilder.Entity<BusinessPhoto>().HasOne(x => x.Business).WithMany().HasForeignKey(x => x.BusinessId).OnDelete(DeleteBehavior.Cascade);
 
             // Adicionales (productos o comodidades que se suman al turno)
             Col<Extra>(x => x.ExtraId); Col<Extra>(x => x.BusinessId);
