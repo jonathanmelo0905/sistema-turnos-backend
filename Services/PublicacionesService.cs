@@ -12,7 +12,10 @@ namespace AgendaApp.Services
     //    simultáneos no pasan del límite.
     //  - Vigencia de 1 a 30 días; el estado visible (Programada/Publicada/Vencida) sale de las fechas,
     //    así una vencida deja de mostrarse sola, sin procesos.
-    //  - La acción nunca guarda una URL libre: WhatsApp usa el número del negocio y los servicios un ServiceId validado.
+    //  - La acción: los servicios usan un ServiceId validado; WhatsApp y Llamar, el número del negocio u otro número
+    //    normalizado; Cómo llegar, la dirección del negocio u otra; Enlace, solo una URL https validada (nunca otro esquema).
+    //  - Destacada: solo una por empresa (al marcar una se desmarcan las demás bajo el mismo bloqueo).
+    //  - Código de promoción: solo uno con código, activo, para la web y no vencido; al público solo sale si sigue así.
     //  - La imagen se comparte entre copias (duplicar): solo se borra el archivo cuando ninguna otra publicación lo usa.
     public interface IPublicacionesService
     {
@@ -41,6 +44,9 @@ namespace AgendaApp.Services
         public const int DiasConservar = 30;
 
         public const string SeccionClave = "publicaciones";
+        public const int TextoBotonMaximo = 25;
+        public const int DireccionMaxima = 200;
+        public const int EnlaceMaximo = 500;
 
         private readonly AgendaProDbContext _context;
         private readonly IAlmacenArchivos _almacen;
@@ -81,6 +87,10 @@ namespace AgendaApp.Services
             ActionType = p.ActionType,
             ServiceId = p.ServiceId,
             ActionText = p.ActionText,
+            ActionValue = p.ActionValue,
+            ButtonText = p.ButtonText,
+            Pinned = p.Pinned,
+            PromotionId = p.PromotionId,
             StartsAt = p.StartsAt,
             DurationDays = p.DurationDays,
             EndsAt = p.EndsAt,
@@ -92,7 +102,7 @@ namespace AgendaApp.Services
         public async Task<PublicacionesListaDto?> ListarAsync(Guid businessId)
         {
             var b = await _context.Businesses.AsNoTracking().Where(x => x.BusinessId == businessId)
-                .Select(x => new { x.PageJson, x.WhatsApp }).FirstOrDefaultAsync();
+                .Select(x => new { x.PageJson, x.WhatsApp, x.Phone, x.Address }).FirstOrDefaultAsync();
             if (b == null) return null;
             var ahora = Ahora();
             var posts = await _context.BusinessPosts.AsNoTracking().Where(p => p.BusinessId == businessId).ToListAsync();
@@ -105,6 +115,9 @@ namespace AgendaApp.Services
 
             var activas = posts.Count(p => OcupaEspacio(p, ahora));
             var secciones = PaginaService.Leer(b.PageJson).Sections;
+            var promos = await PromosElegibles(businessId, ahora.Date)
+                .OrderBy(x => x.Name).Select(x => new PublicacionPromoDto { PromotionId = x.PromotionId, Name = x.Name, Code = x.Code! })
+                .ToListAsync();
             return new PublicacionesListaDto
             {
                 Items = items,
@@ -116,7 +129,10 @@ namespace AgendaApp.Services
                     Available = Math.Max(0, MaxActivas - activas),
                     Now = ahora,
                     SectionVisible = secciones == null || secciones.Contains(SeccionClave),
-                    HasWhatsApp = !string.IsNullOrWhiteSpace(b.WhatsApp)
+                    HasWhatsApp = !string.IsNullOrWhiteSpace(b.WhatsApp),
+                    HasPhone = !string.IsNullOrWhiteSpace(b.Phone) || !string.IsNullOrWhiteSpace(b.WhatsApp),
+                    HasAddress = !string.IsNullOrWhiteSpace(b.Address),
+                    Promotions = promos
                 }
             };
         }
@@ -144,6 +160,12 @@ namespace AgendaApp.Services
 
             Guid? servicio = null;
             string? texto = null;
+            string? valor = null;
+            var propio = string.IsNullOrWhiteSpace(dto.ActionValue) ? null : dto.ActionValue.Trim();
+            var negocio = accion is PostActions.WhatsApp or PostActions.Llamar or PostActions.ComoLlegar
+                ? await _context.Businesses.AsNoTracking().Where(x => x.BusinessId == businessId)
+                    .Select(x => new { x.WhatsApp, x.Phone, x.Address }).FirstOrDefaultAsync()
+                : null;
             switch (accion)
             {
                 case PostActions.Reservar:
@@ -157,12 +179,52 @@ namespace AgendaApp.Services
                     else if (accion == PostActions.VerServicio) return "Elige el servicio que quieres mostrar.";
                     break;
                 case PostActions.WhatsApp:
-                    var wa = await _context.Businesses.Where(x => x.BusinessId == businessId).Select(x => x.WhatsApp).FirstOrDefaultAsync();
-                    if (string.IsNullOrWhiteSpace(wa)) return "Tu negocio no tiene WhatsApp configurado (Empresa › Contacto).";
+                    if (propio != null)
+                    {
+                        valor = Telefonos.Normalizar(propio);
+                        if (!Telefonos.Valido(valor)) return "Escribe un número de WhatsApp válido (celular de 10 dígitos o con indicativo).";
+                    }
+                    else if (string.IsNullOrWhiteSpace(negocio?.WhatsApp))
+                        return "Tu negocio no tiene WhatsApp configurado (Empresa › Contacto). Escribe otro número.";
                     texto = string.IsNullOrWhiteSpace(dto.ActionText) ? null : dto.ActionText.Trim();
                     if (texto?.Length > 200) return "El mensaje de WhatsApp admite hasta 200 caracteres.";
                     break;
+                case PostActions.Llamar:
+                    if (propio != null)
+                    {
+                        valor = Telefonos.Normalizar(propio);
+                        if (!Telefonos.Valido(valor)) return "Escribe un número de teléfono válido.";
+                    }
+                    else if (string.IsNullOrWhiteSpace(negocio?.Phone) && string.IsNullOrWhiteSpace(negocio?.WhatsApp))
+                        return "Tu negocio no tiene teléfono configurado (Empresa › Contacto). Escribe otro número.";
+                    break;
+                case PostActions.ComoLlegar:
+                    if (propio != null)
+                    {
+                        if (propio.Length > DireccionMaxima) return $"La dirección admite hasta {DireccionMaxima} caracteres.";
+                        valor = propio;
+                    }
+                    else if (string.IsNullOrWhiteSpace(negocio?.Address))
+                        return "Tu negocio no tiene dirección configurada (Empresa › Contacto). Escribe otra dirección.";
+                    break;
+                case PostActions.Enlace:
+                    if (propio == null) return "Escribe el enlace (por ejemplo, el de tu video de Instagram).";
+                    if (EnlaceValido(propio) is { } errEnlace) return errEnlace;
+                    valor = propio;
+                    break;
             }
+
+            string? boton = null;
+            if (accion != PostActions.Ninguna && !string.IsNullOrWhiteSpace(dto.ButtonText))
+            {
+                boton = dto.ButtonText.Trim();
+                if (boton.Length > TextoBotonMaximo) return $"El texto del botón admite hasta {TextoBotonMaximo} caracteres.";
+            }
+
+            // Solo se valida al elegirla o cambiarla: si la ya guardada venció, se conserva y la web deja de mostrarla
+            if (dto.PromotionId is { } pid && pid != p.PromotionId
+                && !await PromosElegibles(businessId, Ahora().Date).AnyAsync(x => x.PromotionId == pid))
+                return "Esa promoción no se puede mostrar: debe tener código, estar activa, ser para la web, tener cupo y no haber vencido.";
 
             p.Title = titulo;
             p.Description = descripcion;
@@ -170,9 +232,30 @@ namespace AgendaApp.Services
             p.ActionType = accion;
             p.ServiceId = servicio;
             p.ActionText = texto;
+            p.ActionValue = valor;
+            p.ButtonText = boton;
+            p.Pinned = dto.Pinned;
+            p.PromotionId = dto.PromotionId;
             p.DurationDays = dto.DurationDays;
             return null;
         }
+
+        // Enlace del botón: solo https absoluto, con dominio y sin usuario/contraseña (evita javascript:, data:, http:)
+        public static string? EnlaceValido(string url)
+        {
+            if (url.Length > EnlaceMaximo) return $"El enlace admite hasta {EnlaceMaximo} caracteres.";
+            if (!Uri.TryCreate(url, UriKind.Absolute, out var u) || u.Scheme != Uri.UriSchemeHttps)
+                return "El enlace debe empezar por https:// (cópialo completo desde la app o el navegador).";
+            if (!string.IsNullOrEmpty(u.UserInfo) || u.HostNameType != UriHostNameType.Dns || !u.Host.Contains('.'))
+                return "Ese enlace no es válido.";
+            return null;
+        }
+
+        // Promociones con código que se pueden mostrar: activas, para la web, no vencidas y con cupo
+        private IQueryable<Promotion> PromosElegibles(Guid businessId, DateTime hoy) =>
+            _context.Promotions.AsNoTracking().Where(x => x.BusinessId == businessId && x.Kind == PromotionKinds.Code
+                && x.Code != null && x.Active && x.ChannelWeb && (x.EndsOn == null || x.EndsOn >= hoy)
+                && (x.MaxUses == null || x.UsesCount < x.MaxUses));
 
         // Inicio pedido: null o ya pasado = ahora; futuro hasta ProgramarHastaDias
         private static (DateTime? Inicio, string? Error) InicioPedido(DateTime? pedido, DateTime ahora)
@@ -205,6 +288,10 @@ namespace AgendaApp.Services
             await BloquearEmpresaAsync(businessId);
             if (OcupaEspacio(p, ahora) && await RevisarLimiteAsync(businessId, p.PostId, ahora) is { } limite)
                 return ServiceResult<PublicacionDto>.Conflict(limite);
+            // Solo una destacada por empresa
+            if (p.Pinned)
+                await _context.BusinessPosts.Where(x => x.BusinessId == businessId && x.PostId != p.PostId && x.Pinned)
+                    .ExecuteUpdateAsync(u => u.SetProperty(x => x.Pinned, false));
             p.UpdatedAt = DateTime.UtcNow;
             await _context.SaveChangesAsync();
             await tx.CommitAsync();
@@ -240,10 +327,9 @@ namespace AgendaApp.Services
 
             if (vencida && !dto.Publish)
             {
-                // Vencida que solo se corrige: sigue vencida (la nueva duración se usa al volver a publicarla)
-                p.UpdatedAt = DateTime.UtcNow;
-                await _context.SaveChangesAsync();
-                return ServiceResult<PublicacionDto>.Ok(Dto(p, ahora));
+                // Vencida que solo se corrige: sigue vencida (la nueva duración se usa al volver a publicarla).
+                // No ocupa espacio (no revisa el límite); pasa por el bloqueo por si se marca destacada.
+                return await GuardarConLimiteAsync(businessId, p, ahora);
             }
 
             // Una publicación en curso conserva su inicio (no se mueve hacia atrás); el resto (borrador, programada,
@@ -297,6 +383,7 @@ namespace AgendaApp.Services
             {
                 PostId = Guid.NewGuid(), BusinessId = businessId, Title = titulo, Description = o.Description, Type = o.Type,
                 ImageUrl = o.ImageUrl, ActionType = o.ActionType, ServiceId = o.ServiceId, ActionText = o.ActionText,
+                ActionValue = o.ActionValue, ButtonText = o.ButtonText, PromotionId = o.PromotionId,
                 StartsAt = ahora, DurationDays = o.DurationDays, EndsAt = ahora.AddDays(o.DurationDays), Status = PostStatuses.Borrador
             };
             _context.BusinessPosts.Add(p);
@@ -354,17 +441,28 @@ namespace AgendaApp.Services
             catch (Exception ex) { _log.LogWarning(ex, "No se pudo borrar la imagen de publicación {Url}.", url); }
         }
 
-        public Task<List<PublicPostDto>> VigentesAsync(Guid businessId)
+        public async Task<List<PublicPostDto>> VigentesAsync(Guid businessId)
         {
             var ahora = Ahora();
-            return _context.BusinessPosts.AsNoTracking()
+            var posts = await _context.BusinessPosts.AsNoTracking()
                 .Where(p => p.BusinessId == businessId && p.Status == PostStatuses.Activa && p.StartsAt <= ahora && p.EndsAt > ahora)
-                .OrderByDescending(p => p.StartsAt).Take(MaxActivas)
-                .Select(p => new PublicPostDto
+                .OrderByDescending(p => p.Pinned).ThenByDescending(p => p.StartsAt).Take(MaxActivas)
+                .Select(p => new { Dto = new PublicPostDto
                 {
                     PostId = p.PostId, Title = p.Title, Description = p.Description, Type = p.Type, ImageUrl = p.ImageUrl,
-                    ActionType = p.ActionType, ServiceId = p.ServiceId, ActionText = p.ActionText, StartsAt = p.StartsAt, EndsAt = p.EndsAt
-                }).ToListAsync();
+                    ActionType = p.ActionType, ServiceId = p.ServiceId, ActionText = p.ActionText,
+                    ActionValue = p.ActionValue, ButtonText = p.ButtonText, Pinned = p.Pinned
+                }, p.PromotionId }).ToListAsync();
+
+            // El código solo sale si la promoción sigue siendo mostrable hoy (activa, web, vigente y con cupo)
+            var ids = posts.Where(x => x.PromotionId != null).Select(x => x.PromotionId!.Value).Distinct().ToList();
+            var promos = ids.Count == 0 ? new()
+                : await PromosElegibles(businessId, ahora.Date).Where(x => ids.Contains(x.PromotionId))
+                    .ToDictionaryAsync(x => x.PromotionId, x => new { x.Name, Code = x.Code! });
+            foreach (var x in posts)
+                if (x.PromotionId is { } id && promos.TryGetValue(id, out var promo))
+                { x.Dto.PromoName = promo.Name; x.Dto.PromoCode = promo.Code; }
+            return posts.Select(x => x.Dto).ToList();
         }
 
         // Limpieza central (un solo proceso para todas las empresas): borra las vencidas o retiradas hace más de

@@ -45,6 +45,8 @@ namespace AgendaApp.Dtos
 
         // Formulario de reserva: pedir el cumpleaños (opcional para el cliente) y aviso al elegir servicio (null = sin aviso)
         public bool AskBirthday { get; set; }
+        // Solo cuando se pide el cumpleaños
+        public string? BirthdayMessage { get; set; }
         public PublicServiceNoticeDto? ServiceNotice { get; set; }
 
         // Colores de la marca para la web (null = el índigo de Azuenda)

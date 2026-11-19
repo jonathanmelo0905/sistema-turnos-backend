@@ -683,6 +683,10 @@ namespace AgendaApp.Migrations
                         .HasColumnType("varchar(10)")
                         .HasDefaultValue("Monthly");
 
+                    b.Property<string>("BirthdayMessage")
+                        .HasMaxLength(200)
+                        .HasColumnType("varchar(200)");
+
                     b.Property<string>("BrandAccent")
                         .HasMaxLength(9)
                         .HasColumnType("varchar(9)");
@@ -1052,11 +1056,19 @@ namespace AgendaApp.Migrations
                         .HasMaxLength(20)
                         .HasColumnType("varchar(20)");
 
+                    b.Property<string>("ActionValue")
+                        .HasMaxLength(500)
+                        .HasColumnType("varchar(500)");
+
                     b.Property<Guid>("BusinessId")
                         .HasColumnType("char(36)")
                         .UseCollation("utf8mb4_0900_ai_ci");
 
                     MySqlPropertyBuilderExtensions.HasCharSet(b.Property<Guid>("BusinessId"), "utf8mb4");
+
+                    b.Property<string>("ButtonText")
+                        .HasMaxLength(25)
+                        .HasColumnType("varchar(25)");
 
                     b.Property<DateTime>("CreatedAt")
                         .HasColumnType("datetime(6)");
@@ -1075,6 +1087,15 @@ namespace AgendaApp.Migrations
                     b.Property<string>("ImageUrl")
                         .HasMaxLength(500)
                         .HasColumnType("varchar(500)");
+
+                    b.Property<bool>("Pinned")
+                        .HasColumnType("tinyint(1)");
+
+                    b.Property<Guid?>("PromotionId")
+                        .HasColumnType("char(36)")
+                        .UseCollation("utf8mb4_0900_ai_ci");
+
+                    MySqlPropertyBuilderExtensions.HasCharSet(b.Property<Guid?>("PromotionId"), "utf8mb4");
 
                     b.Property<Guid?>("ServiceId")
                         .HasColumnType("char(36)")
@@ -1104,6 +1125,8 @@ namespace AgendaApp.Migrations
                         .HasColumnType("datetime(6)");
 
                     b.HasKey("PostId");
+
+                    b.HasIndex("PromotionId");
 
                     b.HasIndex("BusinessId", "Status", "EndsAt")
                         .HasDatabaseName("IX_BusinessPosts_Business_Status_Ends");
@@ -4530,7 +4553,14 @@ namespace AgendaApp.Migrations
                         .OnDelete(DeleteBehavior.Cascade)
                         .IsRequired();
 
+                    b.HasOne("AgendaApp.Context.Promotion", "Promotion")
+                        .WithMany()
+                        .HasForeignKey("PromotionId")
+                        .OnDelete(DeleteBehavior.SetNull);
+
                     b.Navigation("Business");
+
+                    b.Navigation("Promotion");
                 });
 
             modelBuilder.Entity("AgendaApp.Context.BusinessSchedule", b =>

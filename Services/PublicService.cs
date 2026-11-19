@@ -178,6 +178,7 @@ namespace AgendaApp.Services
                 // Promociones automáticas vigentes para la web (P2)
                 Promotions = pausada ? new() : await _promos.PublicAsync(b.BusinessId),
                 AskBirthday = b.AskBirthday,
+                BirthdayMessage = b.AskBirthday ? b.BirthdayMessage : null,
                 ServiceNotice = b.ShowServiceNotice && !string.IsNullOrWhiteSpace(b.ServiceNoticeTitle)
                     ? new PublicServiceNoticeDto { Title = b.ServiceNoticeTitle!, Text = b.ServiceNoticeText }
                     : null,

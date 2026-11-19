@@ -162,6 +162,9 @@ namespace AgendaApp.Context
 
         // Formulario de reserva web: pedir el cumpleaños (día y mes, opcional para el cliente)
         public bool AskBirthday { get; set; } = false;
+        // Mensaje junto al cumpleaños en el formulario (p. ej. "nos gustaría tener un detalle en tu día"); null = sin mensaje
+        [MaxLength(200)]
+        public string? BirthdayMessage { get; set; }
         // Aviso al elegir servicio (p. ej. "precio base, puede tener adicionales"): título en negrita y explicación con "Ver más"
         public bool ShowServiceNotice { get; set; } = false;
         [MaxLength(90)]

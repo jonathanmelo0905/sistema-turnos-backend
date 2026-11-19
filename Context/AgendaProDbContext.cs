@@ -361,6 +361,8 @@ namespace AgendaApp.Context
             Col<BusinessPost>(x => x.PostId); Col<BusinessPost>(x => x.BusinessId); ColN<BusinessPost>(x => x.ServiceId);
             modelBuilder.Entity<BusinessPost>().HasIndex(x => new { x.BusinessId, x.Status, x.EndsAt }).HasDatabaseName("IX_BusinessPosts_Business_Status_Ends");
             modelBuilder.Entity<BusinessPost>().HasOne(x => x.Business).WithMany().HasForeignKey(x => x.BusinessId).OnDelete(DeleteBehavior.Cascade);
+            ColN<BusinessPost>(x => x.PromotionId);
+            modelBuilder.Entity<BusinessPost>().HasOne(x => x.Promotion).WithMany().HasForeignKey(x => x.PromotionId).OnDelete(DeleteBehavior.SetNull);
             modelBuilder.Entity<BusinessPost>().Property(x => x.CreatedAt).HasColumnType("datetime(6)");
             modelBuilder.Entity<BusinessPost>().Property(x => x.UpdatedAt).HasColumnType("datetime(6)");
 

@@ -28,12 +28,30 @@ namespace AgendaApp.Context
         [Required, MaxLength(20)]
         public string ActionType { get; set; } = PostActions.Ninguna;
 
-        // Servicio de la acción (Reservar: opcional; VerServicio: obligatorio). Nunca se guarda una URL libre.
+        // Servicio de la acción (Reservar: opcional; VerServicio: obligatorio).
         public Guid? ServiceId { get; set; }
 
-        // Mensaje prellenado de WhatsApp (el número es siempre el del negocio)
+        // Mensaje prellenado de WhatsApp
         [MaxLength(200)]
         public string? ActionText { get; set; }
+
+        // Destino propio de la acción (null = el dato del negocio): WhatsApp/Llamar = número normalizado,
+        // ComoLlegar = otra dirección, Enlace = URL https validada (obligatoria). Nunca otro esquema que https.
+        [MaxLength(500)]
+        public string? ActionValue { get; set; }
+
+        // Texto del botón (null = el de siempre según la acción)
+        [MaxLength(25)]
+        public string? ButtonText { get; set; }
+
+        // Destacada: sale primera en la página; solo una por empresa
+        public bool Pinned { get; set; }
+
+        // Código de promoción que se muestra (con "Copiar") y se aplica al reservar desde la publicación
+        public Guid? PromotionId { get; set; }
+
+        [ForeignKey(nameof(PromotionId))]
+        public Promotion? Promotion { get; set; }
 
         // Hora de Colombia (igual que los turnos)
         public DateTime StartsAt { get; set; }
@@ -73,6 +91,9 @@ namespace AgendaApp.Context
         public const string Reservar = "Reservar";
         public const string WhatsApp = "WhatsApp";
         public const string VerServicio = "VerServicio";
-        public static readonly string[] Todas = { Ninguna, Reservar, WhatsApp, VerServicio };
+        public const string Enlace = "Enlace";
+        public const string Llamar = "Llamar";
+        public const string ComoLlegar = "ComoLlegar";
+        public static readonly string[] Todas = { Ninguna, Reservar, WhatsApp, VerServicio, Enlace, Llamar, ComoLlegar };
     }
 }

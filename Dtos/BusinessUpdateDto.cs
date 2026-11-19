@@ -62,6 +62,9 @@ namespace AgendaApp.Dtos
         public bool? ProtectClientContact { get; set; }
         // Formulario de reserva web (null = no cambia)
         public bool? AskBirthday { get; set; }
+        // Se guarda junto con AskBirthday (vacío = sin mensaje)
+        [MaxLength(200)]
+        public string? BirthdayMessage { get; set; }
         public bool? ShowServiceNotice { get; set; }
         [MaxLength(90)]
         public string? ServiceNoticeTitle { get; set; }

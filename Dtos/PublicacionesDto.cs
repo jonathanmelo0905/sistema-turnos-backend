@@ -13,6 +13,11 @@ namespace AgendaApp.Dtos
         [MaxLength(20)] public string ActionType { get; set; } = "Ninguna";
         public Guid? ServiceId { get; set; }
         [MaxLength(200)] public string? ActionText { get; set; }
+        // Destino propio (otro número, otra dirección o el enlace https); null = el del negocio
+        [MaxLength(500)] public string? ActionValue { get; set; }
+        [MaxLength(40)] public string? ButtonText { get; set; }
+        public bool Pinned { get; set; }
+        public Guid? PromotionId { get; set; }
         public DateTime? StartsAt { get; set; }
         [Range(1, 30)] public int DurationDays { get; set; } = 7;
         // Crear: true = queda Activa (publicada o programada), false = borrador. Editar: solo cuenta en una vencida
@@ -36,6 +41,10 @@ namespace AgendaApp.Dtos
         public string ActionType { get; set; } = null!;
         public Guid? ServiceId { get; set; }
         public string? ActionText { get; set; }
+        public string? ActionValue { get; set; }
+        public string? ButtonText { get; set; }
+        public bool Pinned { get; set; }
+        public Guid? PromotionId { get; set; }
         public DateTime StartsAt { get; set; }
         public int DurationDays { get; set; }
         public DateTime EndsAt { get; set; }
@@ -56,6 +65,17 @@ namespace AgendaApp.Dtos
         // La sección "Novedades" está visible en la página (Mi página web)
         public bool SectionVisible { get; set; }
         public bool HasWhatsApp { get; set; }
+        public bool HasPhone { get; set; }
+        public bool HasAddress { get; set; }
+        // Promociones con código que se pueden mostrar en una publicación (activas, web y vigentes)
+        public List<PublicacionPromoDto> Promotions { get; set; } = new();
+    }
+
+    public class PublicacionPromoDto
+    {
+        public Guid PromotionId { get; set; }
+        public string Name { get; set; } = null!;
+        public string Code { get; set; } = null!;
     }
 
     public class PublicacionesListaDto
@@ -75,7 +95,12 @@ namespace AgendaApp.Dtos
         public string ActionType { get; set; } = null!;
         public Guid? ServiceId { get; set; }
         public string? ActionText { get; set; }
-        public DateTime StartsAt { get; set; }
-        public DateTime EndsAt { get; set; }
+        public string? ActionValue { get; set; }
+        public string? ButtonText { get; set; }
+        public bool Pinned { get; set; }
+        // Solo si la promoción sigue activa, para la web y vigente hoy
+        public string? PromoCode { get; set; }
+        public string? PromoName { get; set; }
+        // Sin fecha de fin: la vigencia no se muestra al cliente
     }
 }
