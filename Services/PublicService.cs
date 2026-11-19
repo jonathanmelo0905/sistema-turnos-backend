@@ -10,6 +10,7 @@ namespace AgendaApp.Services
     {
         Task<PromotionCheckResultDto?> PromoCheckAsync(string slug, PromotionCheckDto dto);
         Task<PublicBusinessDto?> GetBusinessAsync(string slug);
+        Task<PublicStaffDetailDto?> StaffDetailAsync(string slug, Guid userId);
         Task<ServiceResult<PublicBookResultDto>> BookAsync(string slug, string? accessToken, PublicBookDto dto);
         Task<PublicContactHintResultDto> ContactHintAsync(string slug, string email);
         Task<ServiceResult<PublicMyAppointmentsDto>> MyAppointmentsAsync(string slug, string accessToken);
@@ -84,17 +85,29 @@ namespace AgendaApp.Services
                 })
                 .ToListAsync();
 
-            var staff = await _context.Users.AsNoTracking()
-                .Where(u => u.BusinessId == b.BusinessId && u.Active && u.IsWorker && u.ShowOnWeb && u.UserServices.Any(us => us.Service.Active))
+            var staff = await EquipoWeb(b.BusinessId)
                 .OrderBy(u => u.Name)
                 .Select(u => new PublicStaffDto
                 {
                     UserId = u.UserId,
                     Name = u.Name,
                     PhotoUrl = u.PhotoUrl,
-                    ServiceIds = u.UserServices.Where(us => us.Service.Active).Select(us => us.ServiceId).ToList()
+                    ServiceIds = u.UserServices.Where(us => us.Service.Active).Select(us => us.ServiceId).ToList(),
+                    Nickname = u.Nickname,
+                    Bio = u.Bio,
+                    IsOwner = u.UserId == b.OwnerUserId,
+                    OwnerTitle = u.UserId == b.OwnerUserId ? u.PublicTitle : null
                 })
                 .ToListAsync();
+            // Calificaciones por persona (una sola consulta) y el dueño primero
+            var porPersona = await _context.Reviews.AsNoTracking()
+                .Where(r => r.BusinessId == b.BusinessId && !r.Hidden)
+                .GroupBy(r => r.UserId)
+                .Select(g => new { UserId = g.Key, Count = g.Count(), Avg = g.Average(r => (double)r.Rating) })
+                .ToDictionaryAsync(x => x.UserId);
+            foreach (var s in staff)
+                if (porPersona.TryGetValue(s.UserId, out var cal)) { s.RatingCount = cal.Count; s.RatingAverage = Math.Round(cal.Avg, 1); }
+            staff = staff.OrderByDescending(s => s.IsOwner).ToList();
 
             var categories = await _context.Categories.AsNoTracking()
                 .Where(c => c.BusinessId == b.BusinessId && c.Active && c.Services.Any(s => s.Active))
@@ -189,6 +202,47 @@ namespace AgendaApp.Services
                 // Novedades: solo vigentes y solo si la sección está visible (no se descarga lo que no se muestra)
                 Posts = pausada || !SeccionVisible(b.PageJson, PublicacionesService.SeccionClave) ? new()
                     : await _publicaciones.VigentesAsync(b.BusinessId)
+            };
+        }
+
+        // Quienes salen en la web: activos, que atienden, visibles y con algún servicio activo
+        private IQueryable<User> EquipoWeb(Guid businessId) => _context.Users.AsNoTracking()
+            .Where(u => u.BusinessId == businessId && u.Active && u.IsWorker && u.ShowOnWeb && u.UserServices.Any(us => us.Service.Active));
+
+        // Ficha de una persona en la web: sus calificaciones y las últimas reseñas visibles (primero las comentadas).
+        // null si la empresa no está, está pausada o vencida, o la persona no sale en la web.
+        public async Task<PublicStaffDetailDto?> StaffDetailAsync(string slug, Guid userId)
+        {
+            var b = await FindBusinessAsync(slug);
+            if (b == null || b.PruebaVencida(FechaColombia.Hoy) || b.EstaPausada(DateTime.UtcNow)) return null;
+            if (!await EquipoWeb(b.BusinessId).AnyAsync(u => u.UserId == userId)) return null;
+
+            var suyas = _context.Reviews.AsNoTracking().Where(r => r.BusinessId == b.BusinessId && r.UserId == userId && !r.Hidden);
+            var conteo = await suyas.GroupBy(r => r.Rating).Select(g => new { Rating = g.Key, Count = g.Count() }).ToListAsync();
+            var dist = new int[5];
+            foreach (var c in conteo) if (c.Rating >= 1 && c.Rating <= 5) dist[c.Rating - 1] = c.Count;
+            var total = dist.Sum();
+
+            var ultimas = await suyas.OrderByDescending(r => r.Comment != null).ThenByDescending(r => r.CreatedAt).Take(6)
+                .Select(r => new PublicReviewDto
+                {
+                    Rating = r.Rating,
+                    Comment = r.Comment,
+                    ClientName = r.Client.Name ?? "Cliente",
+                    ServiceName = r.Appointment.Service.Name,
+                    CreatedAt = r.CreatedAt,
+                    Reply = r.Reply
+                }).ToListAsync();
+            // Privacidad: solo el primer nombre del cliente
+            ultimas.ForEach(r => r.ClientName = r.ClientName.Split(' ')[0]);
+
+            return new PublicStaffDetailDto
+            {
+                UserId = userId,
+                RatingCount = total,
+                RatingAverage = total == 0 ? 0 : Math.Round(dist.Select((n, i) => n * (i + 1)).Sum() / (double)total, 1),
+                Distribution = dist,
+                Reviews = ultimas
             };
         }
 

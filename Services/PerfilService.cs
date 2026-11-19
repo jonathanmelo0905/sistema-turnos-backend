@@ -19,7 +19,7 @@ namespace AgendaApp.Services
     // (Businesses.TeamEditsPublicProfile) y recibe un aviso en la campanita cuando alguien lo hace.
     public class PerfilService : IPerfilService
     {
-        public const string SinPermisoPublico = "En tu empresa el nombre y la foto los cambia el dueño. Pídeselo en Equipo.";
+        public const string SinPermisoPublico = "En tu empresa el nombre, la foto y el perfil público los cambia el dueño. Pídeselo en Equipo.";
 
         private readonly AgendaProDbContext _context;
         private readonly IUserPhotoService _fotos;
@@ -54,15 +54,21 @@ namespace AgendaApp.Services
 
             var nombre = dto.Name.Trim();
             var cambiaNombre = nombre != user.Name;
-            if (cambiaNombre && !await PuedeCambiarPerfilPublicoAsync(userId))
+            var esPrincipal = await _context.Businesses.AnyAsync(b => b.BusinessId == user.BusinessId && b.OwnerUserId == userId);
+            var bio = PerfilPublico.Normalizar(dto.Bio, user.Bio);
+            var apodo = PerfilPublico.Normalizar(dto.Nickname, user.Nickname, esApodo: true);
+            var etiqueta = esPrincipal ? PerfilPublico.Normalizar(dto.PublicTitle, user.PublicTitle) : user.PublicTitle;
+            var cambiaPerfil = bio != user.Bio || apodo != user.Nickname || etiqueta != user.PublicTitle;
+            if ((cambiaNombre || cambiaPerfil) && !await PuedeCambiarPerfilPublicoAsync(userId))
                 return ServiceResult.Unauthorized(SinPermisoPublico);
+            if (PerfilPublico.Validar(bio, apodo, etiqueta) is string errorPerfil)
+                return ServiceResult.BadRequest(errorPerfil);
 
             var email = NombreUsuario.Normalizar(dto.Email);
             if (email != null && !NombreUsuario.CorreoValido(email))
                 return ServiceResult.BadRequest("El correo no es válido.");
             if (email == null && user.Username == null)
                 return ServiceResult.BadRequest("Entras al panel con tu correo: no lo puedes quitar. Pide al dueño que te asigne un usuario.");
-            var esPrincipal = await _context.Businesses.AnyAsync(b => b.BusinessId == user.BusinessId && b.OwnerUserId == userId);
             if (esPrincipal && email == null)
                 return ServiceResult.BadRequest("Eres el propietario principal: necesitas un correo para restablecer tu contraseña.");
             if (email != null && await _context.Users.AnyAsync(u => u.Email == email && u.UserId != userId))
@@ -72,9 +78,14 @@ namespace AgendaApp.Services
             user.Name = nombre;
             user.Phone = string.IsNullOrWhiteSpace(dto.Phone) ? null : dto.Phone.Trim();
             user.Email = email;
+            user.Bio = bio;
+            user.Nickname = apodo;
+            user.PublicTitle = etiqueta;
 
             if (cambiaNombre)
                 await AvisarDuenosAsync(user, $"{anterior} cambió su nombre", $"Ahora aparece como «{nombre}» en la página de reservas.");
+            else if (cambiaPerfil)
+                await AvisarDuenosAsync(user, $"{nombre} cambió su perfil público", "Su descripción o su apodo en la página de reservas.");
 
             await _context.SaveChangesAsync();
             _logger.LogInformation("Perfil propio actualizado: {UserId}. CambiaNombre={CambiaNombre}.", userId, cambiaNombre);

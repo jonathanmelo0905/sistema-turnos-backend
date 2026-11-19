@@ -61,6 +61,14 @@ namespace AgendaApp.Controllers
             return b == null ? NotFound("No encontramos esta empresa.") : Ok(b);
         }
 
+        // Ficha de una persona del equipo: sus calificaciones y últimas reseñas
+        [HttpGet("businesses/{slug}/staff/{userId:guid}")]
+        public async Task<ActionResult<PublicStaffDetailDto>> Staff(string slug, Guid userId)
+        {
+            var d = await _public.StaffDetailAsync(slug, userId);
+            return d == null ? NotFound("Esta persona no está disponible en la página.") : Ok(d);
+        }
+
         // Reserva como invitado
         [HttpPost("businesses/{slug}/book")]
         [EnableRateLimiting(RateLimitPolicies.PublicoEscritura)]

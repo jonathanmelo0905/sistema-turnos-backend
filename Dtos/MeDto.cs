@@ -13,6 +13,9 @@ namespace AgendaApp.Dtos
         // Mi perfil
         public string? Phone { get; set; }
         public string? PhotoUrl { get; set; }
+        public string? Bio { get; set; }
+        public string? Nickname { get; set; }
+        public string? PublicTitle { get; set; }
         public bool IsWorker { get; set; }
         public bool IsPrincipal { get; set; }
         // Puede cambiar su nombre y su foto (el dueño siempre; el resto según Businesses.TeamEditsPublicProfile)

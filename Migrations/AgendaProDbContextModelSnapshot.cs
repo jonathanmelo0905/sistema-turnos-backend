@@ -3854,6 +3854,10 @@ namespace AgendaApp.Migrations
                     b.Property<bool>("Active")
                         .HasColumnType("tinyint(1)");
 
+                    b.Property<string>("Bio")
+                        .HasMaxLength(400)
+                        .HasColumnType("varchar(400)");
+
                     b.Property<Guid>("BusinessId")
                         .HasColumnType("char(36)");
 
@@ -3878,6 +3882,10 @@ namespace AgendaApp.Migrations
                         .HasMaxLength(150)
                         .HasColumnType("varchar(150)");
 
+                    b.Property<string>("Nickname")
+                        .HasMaxLength(30)
+                        .HasColumnType("varchar(30)");
+
                     b.Property<string>("PasswordHash")
                         .IsRequired()
                         .HasMaxLength(250)
@@ -3890,6 +3898,10 @@ namespace AgendaApp.Migrations
                     b.Property<string>("PhotoUrl")
                         .HasMaxLength(300)
                         .HasColumnType("varchar(300)");
+
+                    b.Property<string>("PublicTitle")
+                        .HasMaxLength(40)
+                        .HasColumnType("varchar(40)");
 
                     b.Property<string>("Role")
                         .IsRequired()

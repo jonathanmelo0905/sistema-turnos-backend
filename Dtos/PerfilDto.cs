@@ -15,6 +15,12 @@ namespace AgendaApp.Dtos
         // "" o null = sin correo (el propietario principal sí lo necesita)
         [StringLength(150)]
         public string? Email { get; set; }
+
+        // Perfil público (lo ven los clientes): null = no cambia; "" = lo quita. Mismo permiso que el nombre.
+        // La etiqueta de la tarjeta solo la usa el propietario principal.
+        public string? Bio { get; set; }
+        public string? Nickname { get; set; }
+        public string? PublicTitle { get; set; }
     }
 
     // POST api/me/password — cambia la propia contraseña; las demás sesiones se cierran

@@ -13,6 +13,10 @@ namespace AgendaApp.Dtos
         public bool? IsWorker { get; set; }
         // null = no cambia. false = sigue activo pero no sale en la página web ni recibe reservas en línea
         public bool? ShowOnWeb { get; set; }
+        // Perfil público: null = no cambia (al crear, sin dato); "" = lo quita. La etiqueta solo aplica al propietario principal.
+        public string? Bio { get; set; }
+        public string? Nickname { get; set; }
+        public string? PublicTitle { get; set; }
 
         // Opcional: el dueño asigna una contraseña nueva (mínimo 6 caracteres)
         public string? NewPassword { get; set; }

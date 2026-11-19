@@ -106,6 +106,28 @@ namespace AgendaApp.Dtos
         public string Name { get; set; } = null!;
         public string? PhotoUrl { get; set; }
         public List<Guid> ServiceIds { get; set; } = new();
+        // Perfil público: apodo (sin comillas, las pone la vista) y descripción
+        public string? Nickname { get; set; }
+        public string? Bio { get; set; }
+        // Propietario principal de la empresa (Business.OwnerUserId): su tarjeta se distingue y va primero.
+        // OwnerTitle es su etiqueta (null = la vista pone "Fundador(a)").
+        public bool IsOwner { get; set; }
+        public string? OwnerTitle { get; set; }
+        // Calificaciones visibles de quien atendió (Reviews.UserId)
+        public double RatingAverage { get; set; }
+        public int RatingCount { get; set; }
+    }
+
+    // GET public/businesses/{slug}/staff/{userId}: calificaciones de una persona para su ficha
+    // (la foto, el apodo, la descripción y los servicios ya vienen en PublicStaffDto)
+    public class PublicStaffDetailDto
+    {
+        public Guid UserId { get; set; }
+        public double RatingAverage { get; set; }
+        public int RatingCount { get; set; }
+        // Cuántas reseñas de 1, 2, 3, 4 y 5 estrellas (índice 0 = 1 estrella)
+        public int[] Distribution { get; set; } = new int[5];
+        public List<PublicReviewDto> Reviews { get; set; } = new();
     }
 
     // ---- Reserva como invitado ----

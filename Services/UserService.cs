@@ -33,6 +33,9 @@ namespace AgendaApp.Services
                     Email = u.Email,
                     Phone = u.Phone,
                     PhotoUrl = u.PhotoUrl,
+                    Bio = u.Bio,
+                    Nickname = u.Nickname,
+                    PublicTitle = u.PublicTitle,
                     Role = u.Role,
                     Active = u.Active,
                     IsPrincipal = u.Business.OwnerUserId == u.UserId,
@@ -65,6 +68,11 @@ namespace AgendaApp.Services
                     ? ServiceResult<UserResponseDto>.Conflict(invalido.Value.mensaje)
                     : ServiceResult<UserResponseDto>.BadRequest(invalido.Value.mensaje);
 
+            var bio = PerfilPublico.Normalizar(dto.Bio, null);
+            var apodo = PerfilPublico.Normalizar(dto.Nickname, null, esApodo: true);
+            if (PerfilPublico.Validar(bio, apodo, null) is string errorPerfil)
+                return ServiceResult<UserResponseDto>.BadRequest(errorPerfil);
+
             // Se puede crear de más, pero sin cupo en el plan queda desactivado
             var sinCupo = await _cupos.SinCupoAsync(dto.BusinessId, dto.IsWorker);
 
@@ -76,6 +84,8 @@ namespace AgendaApp.Services
                 Username = username,
                 Email = email,
                 Phone = string.IsNullOrWhiteSpace(dto.Phone) ? null : dto.Phone.Trim(),
+                Bio = bio,
+                Nickname = apodo,
                 PasswordHash = BCrypt.Net.BCrypt.HashPassword(dto.Password),
                 Role = dto.Role,
                 IsWorker = dto.IsWorker,
@@ -117,6 +127,13 @@ namespace AgendaApp.Services
             if (invalido != null)
                 return invalido.Value.conflicto ? ServiceResult.Conflict(invalido.Value.mensaje) : ServiceResult.BadRequest(invalido.Value.mensaje);
 
+            // La etiqueta de la tarjeta solo es del propietario principal (a los demás se les ignora)
+            var bio = PerfilPublico.Normalizar(dto.Bio, user.Bio);
+            var apodo = PerfilPublico.Normalizar(dto.Nickname, user.Nickname, esApodo: true);
+            var etiqueta = esPrincipal ? PerfilPublico.Normalizar(dto.PublicTitle, user.PublicTitle) : user.PublicTitle;
+            if (PerfilPublico.Validar(bio, apodo, etiqueta) is string errorPerfil)
+                return ServiceResult.BadRequest(errorPerfil);
+
             var roleChanged = user.Role != dto.Role;
             var deactivated = user.Active && !dto.Active;
 
@@ -139,6 +156,9 @@ namespace AgendaApp.Services
             user.Username = username;
             user.Email = email;
             user.Phone = string.IsNullOrWhiteSpace(dto.Phone) ? null : dto.Phone.Trim();
+            user.Bio = bio;
+            user.Nickname = apodo;
+            user.PublicTitle = etiqueta;
             var rolAnterior = user.Role;
             user.Role = dto.Role;
             user.Active = dto.Active;
@@ -242,6 +262,9 @@ namespace AgendaApp.Services
             Email = user.Email,
             Phone = user.Phone,
             PhotoUrl = user.PhotoUrl,
+            Bio = user.Bio,
+            Nickname = user.Nickname,
+            PublicTitle = user.PublicTitle,
             Role = user.Role,
             Active = user.Active,
             IsPrincipal = user.Business != null && user.Business.OwnerUserId == user.UserId,

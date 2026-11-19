@@ -37,6 +37,17 @@ namespace AgendaApp.Context
         [MaxLength(300)]
         public string? PhotoUrl { get; set; }
 
+        // Perfil público (página del negocio): descripción, apodo junto al nombre y, solo para el propietario
+        // principal, la etiqueta de su tarjeta (vacía = "Fundador(a)"). Ver PerfilPublico.
+        [MaxLength(PerfilPublico.MaxBio)]
+        public string? Bio { get; set; }
+
+        [MaxLength(PerfilPublico.MaxApodo)]
+        public string? Nickname { get; set; }
+
+        [MaxLength(PerfilPublico.MaxEtiqueta)]
+        public string? PublicTitle { get; set; }
+
         // Borrado lógico: un usuario inactivo no puede iniciar sesión ni recibir turnos.
         public bool Active { get; set; } = true;
 

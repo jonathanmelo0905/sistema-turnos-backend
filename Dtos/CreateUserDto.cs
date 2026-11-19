@@ -14,5 +14,9 @@ namespace AgendaApp.Dtos
         public string Role { get; set; } = AgendaApp.Context.Roles.Colaborador;
         // Trabajador (atiende) o administrativo; si no hay cupo en el plan, se crea desactivado
         public bool IsWorker { get; set; } = true;
+        // Perfil público: null = no cambia (al crear, sin dato); "" = lo quita. La etiqueta solo aplica al propietario principal.
+        public string? Bio { get; set; }
+        public string? Nickname { get; set; }
+        public string? PublicTitle { get; set; }
     }
 }
