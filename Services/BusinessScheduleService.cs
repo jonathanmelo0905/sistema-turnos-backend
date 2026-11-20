@@ -102,9 +102,12 @@ namespace AgendaApp.Services
                     });
             }
 
+            // Las jornadas de los trabajadores no pueden quedar por fuera del nuevo horario: se llevan a su límite
+            var ajustadas = await AjustarJornadasAsync(businessId, newSchedule);
+
             await _context.SaveChangesAsync();
 
-            _logger.LogInformation("Horario semanal del negocio {BusinessId} actualizado.", businessId);
+            _logger.LogInformation("Horario semanal del negocio {BusinessId} actualizado; {Ajustadas} jornada(s) de trabajadores ajustada(s).", businessId, ajustadas);
 
             return ServiceResult<BusinessScheduleResponseDto>.Ok(new BusinessScheduleResponseDto
             {
@@ -118,8 +121,89 @@ namespace AgendaApp.Services
                         OpenTime = d.OpenTime,
                         CloseTime = d.CloseTime
                     }).ToList(),
-                ClosedOnHolidays = business.ClosedOnHolidays
+                ClosedOnHolidays = business.ClosedOnHolidays,
+                AdjustedSchedules = ajustadas
             });
         }
+
+        // ---- Ajuste de las jornadas al horario de la empresa ----
+        // Mismas reglas que el editor de la jornada en el panel (jornada-semanal.component.ts):
+        // - Día que la empresa no atiende: el trabajador queda libre ese día.
+        // - Entrada y salida se llevan al mínimo o al máximo de la empresa; si la jornada queda vacía
+        //   (p. ej. 6 a 9 pm con cierre a las 5) toma el horario completo de la empresa.
+        // - La pausa queda estrictamente dentro de la jornada (regla de SchedulesService.ValidarDia), corrida sin
+        //   cambiar su duración; si ya no cabe, se quita.
+        // Devuelve cuántos días de trabajadores cambiaron (se guardan con el SaveChanges de quien llama).
+        private async Task<int> AjustarJornadasAsync(Guid businessId, List<BusinessSchedule> horario)
+        {
+            var empresa = horario.ToDictionary(h => h.DayOfWeek);
+            var jornadas = await _context.UserSchedules
+                .Where(s => s.IsAvailable && s.User.BusinessId == businessId)
+                .ToListAsync();
+
+            var ajustadas = 0;
+            foreach (var s in jornadas)
+                if (AjustarDia(s, empresa.GetValueOrDefault(s.DayOfWeek))) ajustadas++;
+            return ajustadas;
+        }
+
+        private static bool AjustarDia(UserSchedule s, BusinessSchedule? b)
+        {
+            var antes = (s.IsAvailable, s.StartTime, s.EndTime, s.BreakStart, s.BreakEnd);
+
+            if (b == null || !b.IsOpen || !TryTime(b.OpenTime, out var abre) || !TryTime(b.CloseTime, out var cierra) || abre >= cierra)
+            {
+                s.IsAvailable = false;
+                s.StartTime = s.EndTime = s.BreakStart = s.BreakEnd = null;
+                return true;
+            }
+
+            var ini = TryTime(s.StartTime, out var e) ? Limitar(e, abre, cierra) : abre;
+            var fin = TryTime(s.EndTime, out var sa) ? Limitar(sa, abre, cierra) : cierra;
+            if (ini >= fin) { ini = abre; fin = cierra; }
+            s.StartTime = Fmt(ini);
+            s.EndTime = Fmt(fin);
+
+            if (TryTime(s.BreakStart, out var p1) && TryTime(s.BreakEnd, out var p2) && p1 < p2)
+            {
+                if (p1 <= ini || p2 >= fin)
+                {
+                    var quince = TimeSpan.FromMinutes(15);
+                    var desde = ini + quince;
+                    var hasta = fin - quince;
+                    if (desde >= hasta)
+                    {
+                        s.BreakStart = s.BreakEnd = null;
+                    }
+                    else
+                    {
+                        var dur = p2 - p1;
+                        if (dur > hasta - desde) dur = hasta - desde;
+                        var nuevoInicio = Limitar(p1, desde, hasta - dur);
+                        s.BreakStart = Fmt(nuevoInicio);
+                        s.BreakEnd = Fmt(nuevoInicio + dur);
+                    }
+                }
+                else
+                {
+                    s.BreakStart = Fmt(p1);
+                    s.BreakEnd = Fmt(p2);
+                }
+            }
+            else
+            {
+                // Pausa incompleta o al revés: no es válida para la API, se quita
+                s.BreakStart = s.BreakEnd = null;
+            }
+
+            return antes != (s.IsAvailable, s.StartTime, s.EndTime, s.BreakStart, s.BreakEnd);
+        }
+
+        private static TimeSpan Limitar(TimeSpan v, TimeSpan min, TimeSpan max) => v < min ? min : v > max ? max : v;
+
+        private static bool TryTime(string? value, out TimeSpan time) =>
+            TimeSpan.TryParse(value, out time) && time >= TimeSpan.Zero && time < TimeSpan.FromDays(1);
+
+        private static string Fmt(TimeSpan t) => t.ToString(@"hh\:mm");
     }
 }

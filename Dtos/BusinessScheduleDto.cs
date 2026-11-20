@@ -38,6 +38,9 @@ namespace AgendaApp.Dtos
         public Guid BusinessId { get; set; }
         public List<BusinessScheduleDayDto> Days { get; set; } = new();
         public bool ClosedOnHolidays { get; set; }
+
+        // Al guardar: jornadas de trabajadores que se ajustaron al nuevo horario (0 al consultar)
+        public int AdjustedSchedules { get; set; }
     }
 
     public class HolidayDto
