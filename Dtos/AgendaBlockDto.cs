@@ -8,6 +8,7 @@ namespace AgendaApp.Dtos
         public const string Break = "Break";                 // pausa / almuerzo
         public const string Exception = "Exception";         // bloqueo puntual de ese día
         public const string TimeOff = "TimeOff";             // ausencia aprobada (Permiso, Vacaciones…)
+        public const string Extra = "Extra";                 // horas extra fuera del horario de la empresa (sí atiende)
     }
 
     public class AgendaBlockDto

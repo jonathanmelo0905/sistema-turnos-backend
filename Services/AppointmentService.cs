@@ -132,7 +132,8 @@ namespace AgendaApp.Services
             var start = dto.Start;
             var end = start.AddMinutes(service.DurationMin);
 
-            var validacion = await _availabilityService.IsUserAvailable(dto.UserId, start, end, dto.ServiceId);
+            // Desde la web no cuentan las horas extra de un día en que la empresa no atiende
+            var validacion = await _availabilityService.IsUserAvailable(dto.UserId, start, end, dto.ServiceId, publico: source == "Web");
             var outOfHours = false;
             if (!validacion.Status)
             {
@@ -258,10 +259,10 @@ namespace AgendaApp.Services
             var end = start + duration;
 
             var business = await _context.Businesses.AsNoTracking().FirstAsync(b => b.BusinessId == businessId);
-            var validacion = await _availabilityService.IsUserAvailable(newUserId, start, end, a.serviceId, id);
-            var outOfHours = false;
             // Guid.Empty = lo reprograma el cliente desde la web: solo horas dentro del horario
             var porCliente = byUserId == Guid.Empty;
+            var validacion = await _availabilityService.IsUserAvailable(newUserId, start, end, a.serviceId, id, publico: porCliente);
+            var outOfHours = false;
             if (!validacion.Status)
             {
                 if (validacion.Reason == AvailabilityReason.OutOfSchedule && business.AllowOutOfHoursBooking && !porCliente)

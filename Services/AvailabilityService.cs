@@ -23,7 +23,8 @@ namespace AgendaApp.Services
         /// <summary>
         /// ✅ Verifica si un colaborador (usuario) está disponible en un rango de tiempo específico.
         /// </summary>
-        public async Task<ResultadoService> IsUserAvailable(Guid userId, DateTime start, DateTime end, Guid serviceId, Guid? excludeAppointmentId = null)
+        /// <param name="publico">Reserva desde la web: las horas extra de un día en que la empresa no atiende no cuentan.</param>
+        public async Task<ResultadoService> IsUserAvailable(Guid userId, DateTime start, DateTime end, Guid serviceId, Guid? excludeAppointmentId = null, bool publico = false)
         {
             // 🧩 0️⃣ Validar que el servicio exista
             var service = await _context.Services
@@ -52,7 +53,7 @@ namespace AgendaApp.Services
                 return new ResultadoService { Status = false, Mensaje = "El colaborador tiene una ausencia aprobada en ese horario.", Reason = AvailabilityReason.TimeOff };
 
             // 🧩 1️⃣-3️⃣ Intersección empresa ∩ colaborador, menos almuerzo y excepciones (lógica compartida con GetAvailableSlotsAsync)
-            var dayIntervals = await GetDayIntervalsAsync(userId, user.BusinessId, start.Date);
+            var dayIntervals = await GetDayIntervalsAsync(userId, user.BusinessId, start.Date, publico);
 
             if (dayIntervals.Count == 0)
                 return new ResultadoService { Status = false, Mensaje = "El colaborador no tiene disponibilidad ese día (negocio cerrado, sin horario configurado, o excepción de día completo).", Reason = AvailabilityReason.OutOfSchedule };
@@ -152,7 +153,7 @@ namespace AgendaApp.Services
 
             for (var date = startDate; date <= endDate; date = date.AddDays(1))
             {
-                var dayIntervals = await GetDayIntervalsAsync(userId, user.BusinessId, date);
+                var dayIntervals = await GetDayIntervalsAsync(userId, user.BusinessId, date, publico);
 
                 // Restar citas existentes de ese día
                 var appointments = await _context.Appointments
@@ -259,7 +260,9 @@ namespace AgendaApp.Services
         /// menos el almuerzo del colaborador, aplicando luego las excepciones puntuales de ese día.
         /// Negocio sin BusinessSchedule configurado para ese día = cerrado (fail-safe).
         /// </summary>
-        private async Task<List<(TimeSpan Start, TimeSpan End)>> GetDayIntervalsAsync(Guid userId, Guid businessId, DateTime date)
+        /// Horas extra: se suman aunque salgan del horario de la empresa. Si la empresa no atiende ese día
+        /// (cerrado o festivo) solo cuentan para el panel (publico = false); la web no las ofrece.
+        private async Task<List<(TimeSpan Start, TimeSpan End)>> GetDayIntervalsAsync(Guid userId, Guid businessId, DateTime date, bool publico = false)
         {
             var dayOfWeek = (int)date.DayOfWeek;
             if (dayOfWeek == 0) dayOfWeek = 7;
@@ -268,18 +271,21 @@ namespace AgendaApp.Services
                 .AsNoTracking()
                 .FirstOrDefaultAsync(bs => bs.BusinessId == businessId && bs.DayOfWeek == dayOfWeek);
 
-            if (businessSchedule == null || !businessSchedule.IsOpen)
-                return new List<(TimeSpan, TimeSpan)>();
+            TimeSpan businessOpen = default, businessClose = default;
+            var empresaAbre = businessSchedule != null && businessSchedule.IsOpen
+                && TimeSpan.TryParse(businessSchedule.OpenTime, out businessOpen)
+                && TimeSpan.TryParse(businessSchedule.CloseTime, out businessClose)
+                && businessOpen < businessClose
+                && await FestivosEmpresa.CerradoAsync(_context, businessId, date) == null;
+            if (!empresaAbre)
+            {
+                // Día cerrado: la web no ofrece nada; el panel, solo las horas extra abiertas
+                if (publico) return new List<(TimeSpan, TimeSpan)>();
+                businessOpen = TimeSpan.Zero;
+                businessClose = TimeSpan.Zero;
+            }
 
-            if (await FestivosEmpresa.CerradoAsync(_context, businessId, date) != null)
-                return new List<(TimeSpan, TimeSpan)>();
-
-            if (!TimeSpan.TryParse(businessSchedule.OpenTime, out var businessOpen) ||
-                !TimeSpan.TryParse(businessSchedule.CloseTime, out var businessClose) ||
-                businessOpen >= businessClose)
-                return new List<(TimeSpan, TimeSpan)>();
-
-            var userSchedule = await _context.UserSchedules
+            var userSchedule = !empresaAbre ? null : await _context.UserSchedules
                 .AsNoTracking()
                 .FirstOrDefaultAsync(s => s.UserId == userId && s.DayOfWeek == dayOfWeek && s.IsAvailable);
 
@@ -327,12 +333,8 @@ namespace AgendaApp.Services
                 }
                 else
                 {
-                    // Disponibilidad extra: se suma, pero acotada al horario de la empresa (techo)
-                    var addStart = exStart > businessOpen ? exStart : businessOpen;
-                    var addEnd = exEnd < businessClose ? exEnd : businessClose;
-
-                    if (addStart < addEnd)
-                        intervals.Add((addStart, addEnd));
+                    // Horas extra: se suman completas, también fuera del horario de la empresa
+                    intervals.Add((exStart, exEnd));
                 }
             }
 
@@ -405,14 +407,43 @@ namespace AgendaApp.Services
             TimeSpan.TryParse(bs?.CloseTime, out var cierra);
             if (abierto && abre >= cierra) abierto = false;
 
+            // Horas extra de ese día (pueden salir del horario de la empresa)
+            var extrasDia = await _context.UserScheduleExceptions.AsNoTracking()
+                .Where(e => userIds.Contains(e.UserId) && e.Date == date && e.IsAvailable).ToListAsync();
+            List<(TimeSpan Start, TimeSpan End)> ExtrasDe(Guid u) => MergeIntervals(extrasDia
+                .Where(e => e.UserId == u && TimeSpan.TryParse(e.StartTime, out _) && TimeSpan.TryParse(e.EndTime, out _))
+                .Select(e => (TimeSpan.Parse(e.StartTime!), TimeSpan.Parse(e.EndTime!)))
+                .Where(x => x.Item1 < x.Item2).ToList());
+            string? NotaExtra(Guid u, TimeSpan ini, TimeSpan fin) => extrasDia.FirstOrDefault(e => e.UserId == u
+                && TimeSpan.TryParse(e.StartTime, out var x) && TimeSpan.TryParse(e.EndTime, out var y) && x < fin && y > ini)?.Reason;
+
+            // Partes de [desde, hasta) que no cubren las horas extra: ahí va "cerrado"; lo cubierto se marca "Horas extra"
+            void Cerrado(AgendaUserBlocksDto r, TimeSpan desde, TimeSpan hasta, string etiqueta, bool completo, List<(TimeSpan Start, TimeSpan End)> extras)
+            {
+                if (desde >= hasta) return;
+                var resto = new List<(TimeSpan Start, TimeSpan End)> { (desde, hasta) };
+                foreach (var x in extras) resto = SubtractInterval(resto, x.Start, x.End);
+                foreach (var c in resto) r.Blocks.Add(Bloque(c.Start, c.End, AgendaBlockKinds.Closed, etiqueta, completo: completo && extras.Count == 0));
+                foreach (var x in extras)
+                {
+                    var a = x.Start > desde ? x.Start : desde;
+                    var b = x.End < hasta ? x.End : hasta;
+                    if (a < b) r.Blocks.Add(Bloque(a, b, AgendaBlockKinds.Extra, "Horas extra", NotaExtra(r.UserId, a, b)));
+                }
+            }
+
             if (!abierto)
             {
+                // La empresa no atiende: quien tiene horas extra ese día atiende solo en ellas (se agenda desde el panel)
                 var label = cierraFestivos ? $"Festivo: {festivo!.Nombre}" : "La empresa no atiende";
-                return userIds.Select(u => new AgendaUserBlocksDto
+                var cerradoRes = new List<AgendaUserBlocksDto>();
+                foreach (var u in userIds)
                 {
-                    UserId = u,
-                    Blocks = { Bloque(dia, finDia, AgendaBlockKinds.Closed, label, completo: true) }
-                }).ToList();
+                    var r = new AgendaUserBlocksDto { UserId = u };
+                    Cerrado(r, dia, finDia, label, true, ExtrasDe(u));
+                    cerradoRes.Add(r);
+                }
+                return cerradoRes;
             }
 
             var horarios = await _context.UserSchedules.AsNoTracking()
@@ -431,8 +462,10 @@ namespace AgendaApp.Services
                 resultado.Add(r);
 
                 // Antes de abrir y después de cerrar la empresa (por si la agenda se amplía por un turno fuera de hora)
-                if (abre > dia) r.Blocks.Add(Bloque(dia, abre, AgendaBlockKinds.Closed, "Empresa cerrada"));
-                if (cierra < finDia) r.Blocks.Add(Bloque(cierra, finDia, AgendaBlockKinds.Closed, "Empresa cerrada"));
+                // Las horas extra fuera de ese horario quedan como "Horas extra" en vez de "Empresa cerrada"
+                var extrasU = ExtrasDe(userId);
+                Cerrado(r, dia, abre, "Empresa cerrada", false, extrasU);
+                Cerrado(r, cierra, finDia, "Empresa cerrada", false, extrasU);
 
                 // Ausencia aprobada de día completo: todo el horario de la empresa
                 var completa = ausencias.FirstOrDefault(t => t.UserId == userId && !t.IsPartial);

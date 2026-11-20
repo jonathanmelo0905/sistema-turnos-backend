@@ -1,4 +1,4 @@
-﻿namespace AgendaApp.Dtos
+namespace AgendaApp.Dtos
 {
     // DTO para mostrar una excepción
     public class UserScheduleExceptionResponseDto
@@ -10,5 +10,7 @@
         public string? StartTime { get; set; }
         public string? EndTime { get; set; }
         public string? Reason { get; set; }
+        // Horas extra en un día que la empresa no atiende (cerrado o festivo): solo se agendan desde el panel
+        public bool SoloPanel { get; set; }
     }
 }

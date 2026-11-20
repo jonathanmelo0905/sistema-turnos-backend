@@ -144,7 +144,7 @@ namespace AgendaApp.Services
 
         public async Task<List<UserScheduleExceptionResponseDto>> GetExceptionsAsync(Guid userId, DateTime from)
         {
-            return await _context.UserScheduleExceptions.AsNoTracking()
+            var lista = await _context.UserScheduleExceptions.AsNoTracking()
                 .Where(e => e.UserId == userId && e.Date >= from.Date)
                 .OrderBy(e => e.Date).ThenBy(e => e.StartTime)
                 .Select(e => new UserScheduleExceptionResponseDto
@@ -158,6 +158,25 @@ namespace AgendaApp.Services
                     Reason = e.Reason
                 })
                 .ToListAsync();
+
+            // Horas extra en días que la empresa no atiende: se marcan "solo panel"
+            var businessId = await _context.Users.AsNoTracking().Where(u => u.UserId == userId).Select(u => u.BusinessId).FirstOrDefaultAsync();
+            foreach (var e in lista.Where(e => e.IsAvailable))
+                e.SoloPanel = (await DiaEmpresaAsync(businessId, e.Date)).Cerrado;
+            return lista;
+        }
+
+        // Cómo atiende la empresa ese día: cerrado (sin horario, no abre o festivo cerrado) o su horario
+        private async Task<(bool Cerrado, TimeSpan Abre, TimeSpan Cierra)> DiaEmpresaAsync(Guid businessId, DateTime date)
+        {
+            var dow = (byte)(date.DayOfWeek == DayOfWeek.Sunday ? 7 : (int)date.DayOfWeek);
+            var b = await _context.BusinessSchedules.AsNoTracking()
+                .FirstOrDefaultAsync(x => x.BusinessId == businessId && x.DayOfWeek == dow);
+            if (b == null || !b.IsOpen || !TryTime(b.OpenTime, out var abre) || !TryTime(b.CloseTime, out var cierra) || abre >= cierra)
+                return (true, TimeSpan.Zero, TimeSpan.Zero);
+            if (await FestivosEmpresa.CerradoAsync(_context, businessId, date) != null)
+                return (true, TimeSpan.Zero, TimeSpan.Zero);
+            return (false, abre, cierra);
         }
 
         public async Task<ServiceResult<UserScheduleExceptionResponseDto>> AddExceptionAsync(Guid userId, Guid businessId, UserScheduleExceptionCreateDto dto)
@@ -169,25 +188,24 @@ namespace AgendaApp.Services
             if (!TryTime(dto.StartTime, out var ini) || !TryTime(dto.EndTime, out var fin) || ini >= fin)
                 return ServiceResult<UserScheduleExceptionResponseDto>.BadRequest("Indica un rango de horas válido.");
 
+            var soloPanel = false;
             if (dto.IsAvailable)
             {
-                // Horas extra: siempre dentro del horario de la empresa
+                // Horas extra: pueden salir del horario de la empresa. Si ese día la empresa no atiende
+                // (cerrado o festivo) se permiten igual, pero solo se agendan desde el panel.
                 var dow = (byte)(date.DayOfWeek == DayOfWeek.Sunday ? 7 : (int)date.DayOfWeek);
-                var b = await _context.BusinessSchedules.AsNoTracking()
-                    .FirstOrDefaultAsync(x => x.BusinessId == businessId && x.DayOfWeek == dow);
-                if (b == null || !b.IsOpen || !TryTime(b.OpenTime, out var abre) || !TryTime(b.CloseTime, out var cierra))
-                    return ServiceResult<UserScheduleExceptionResponseDto>.BadRequest("Ese día la empresa no atiende.");
-                if (ini < abre || fin > cierra)
-                    return ServiceResult<UserScheduleExceptionResponseDto>.BadRequest($"Las horas extra deben estar dentro del horario de la empresa ({Fmt(abre)}–{Fmt(cierra)}).");
+                var dia = await DiaEmpresaAsync(businessId, date);
+                soloPanel = dia.Cerrado;
 
-                // Solo donde no trabaja ya: jornada regular de ese día (sin el almuerzo) y horas extra abiertas antes
-                var ocupado = await JornadaDelDiaAsync(userId, date, dow, abre, cierra);
+                // Solo donde no trabaja ya: jornada regular de ese día (sin el almuerzo; no cuenta si la empresa
+                // no atiende) y horas extra abiertas antes
+                var ocupado = await JornadaDelDiaAsync(userId, date, dow, dia.Abre, dia.Cierra, soloExtras: dia.Cerrado);
                 if (ocupado.Any(o => ini < o.Fin && fin > o.Inicio))
                 {
-                    var libres = Restar(new() { (abre, cierra) }, ocupado);
+                    var libres = Restar(new() { (TimeSpan.Zero, new TimeSpan(23, 59, 0)) }, ocupado).Where(l => l.Fin - l.Inicio >= TimeSpan.FromMinutes(15)).ToList();
                     var jornada = string.Join(" y ", ocupado.Select(o => $"{Fmt(o.Inicio)}–{Fmt(o.Fin)}"));
                     return ServiceResult<UserScheduleExceptionResponseDto>.BadRequest(libres.Count == 0
-                        ? $"Ese día ya trabajas todo el horario de la empresa ({Fmt(abre)}–{Fmt(cierra)}): no hay horas extra que abrir."
+                        ? "Ese día ya trabajas todo el día: no hay horas extra que abrir."
                         : $"Ese día ya trabajas {jornada}. Puedes abrir horas extra en: {string.Join(", ", libres.Select(l => $"{Fmt(l.Inicio)}–{Fmt(l.Fin)}"))}.");
                 }
             }
@@ -215,22 +233,22 @@ namespace AgendaApp.Services
                 IsAvailable = exception.IsAvailable,
                 StartTime = exception.StartTime,
                 EndTime = exception.EndTime,
-                Reason = exception.Reason
+                Reason = exception.Reason,
+                SoloPanel = soloPanel
             });
         }
 
-        // Horas en que la persona ya trabaja ese día, acotadas al horario de la empresa: su jornada semanal menos
-        // el almuerzo (vacía si ese día está libre) más las horas extra ya abiertas para esa fecha.
-        private async Task<List<(TimeSpan Inicio, TimeSpan Fin)>> JornadaDelDiaAsync(Guid userId, DateTime date, byte dow, TimeSpan abre, TimeSpan cierra)
+        // Horas en que la persona ya trabaja ese día, acotadas al horario de la empresa: su jornada semanal (con
+        // el almuerzo, que no se abre como hora extra) (vacía si ese día está libre) más las horas extra ya abiertas para esa fecha.
+        private async Task<List<(TimeSpan Inicio, TimeSpan Fin)>> JornadaDelDiaAsync(Guid userId, DateTime date, byte dow, TimeSpan abre, TimeSpan cierra, bool soloExtras = false)
         {
             var ocupado = new List<(TimeSpan Inicio, TimeSpan Fin)>();
-            var u = await _context.UserSchedules.AsNoTracking()
+            var u = soloExtras ? null : await _context.UserSchedules.AsNoTracking()
                 .FirstOrDefaultAsync(x => x.UserId == userId && x.DayOfWeek == dow && x.IsAvailable);
             if (u != null && TryTime(u.StartTime, out var e) && TryTime(u.EndTime, out var sa) && e < sa)
             {
+                // La pausa (almuerzo) es parte de la jornada: ahí no se abren horas extra
                 var jornada = new List<(TimeSpan, TimeSpan)> { (e > abre ? e : abre, sa < cierra ? sa : cierra) };
-                if (TryTime(u.BreakStart, out var p1) && TryTime(u.BreakEnd, out var p2) && p1 < p2)
-                    jornada = Restar(jornada, new() { (p1, p2) });
                 ocupado.AddRange(jornada.Where(j => j.Item1 < j.Item2));
             }
 
