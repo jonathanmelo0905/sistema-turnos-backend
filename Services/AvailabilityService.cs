@@ -114,6 +114,7 @@ namespace AgendaApp.Services
                 return ServiceResult<AvailabilityResponseDto>.NotFound("Esta persona no recibe reservas en línea.");
 
             int? durationMin = null;
+            var duracionesPersona = new List<int>();
 
             if (serviceId.HasValue)
             {
@@ -128,6 +129,12 @@ namespace AgendaApp.Services
                     return ServiceResult<AvailabilityResponseDto>.BadRequest("El colaborador no presta este servicio.");
 
                 durationMin = service.DurationMin;
+
+                // Con qué servicios se puede llenar lo que sobre (horario inteligente)
+                duracionesPersona = await _context.UserServices
+                    .Where(us => us.UserId == userId && us.Service.Active)
+                    .Select(us => us.Service.DurationMin).Distinct().ToListAsync();
+                if (!duracionesPersona.Contains(service.DurationMin)) duracionesPersona.Add(service.DurationMin);
             }
 
             if (excludeAppointmentId.HasValue &&
@@ -135,7 +142,7 @@ namespace AgendaApp.Services
                 excludeAppointmentId = null;
 
             var politica = await _context.Businesses.AsNoTracking().Where(b => b.BusinessId == user.BusinessId)
-                .Select(b => new { b.MinAdvanceMinutes, b.BufferMinutes, b.MaxDaysAhead }).FirstAsync();
+                .Select(b => new { b.MinAdvanceMinutes, b.BufferMinutes, b.MaxDaysAhead, b.SmartSlots }).FirstAsync();
             var margen = TimeSpan.FromMinutes(politica.BufferMinutes);
             // Primer inicio que puede tomar el cliente y último día que puede reservar
             var desde = publico ? DateTime.Now.AddMinutes(politica.MinAdvanceMinutes) : DateTime.Now;
@@ -172,10 +179,14 @@ namespace AgendaApp.Services
 
                 // Lo que ya pasó (o no cumple la antelación mínima) no se ofrece; tampoco los días
                 // más allá del límite de la empresa
+                TimeSpan? corteAhora = null;
                 if (date < desde.Date || date > ultimoDia)
                     dayIntervals.Clear();
                 else if (date == desde.Date)
-                    dayIntervals = SubtractInterval(dayIntervals, TimeSpan.Zero, RoundUp(desde.TimeOfDay));
+                {
+                    corteAhora = RoundUp(desde.TimeOfDay);
+                    dayIntervals = SubtractInterval(dayIntervals, TimeSpan.Zero, corteAhora.Value);
+                }
 
                 // Filtrar por duración del servicio (si aplica)
                 if (durationMin.HasValue)
@@ -192,10 +203,17 @@ namespace AgendaApp.Services
 
                 if (durationMin.HasValue)
                 {
-                    var dur = TimeSpan.FromMinutes(durationMin.Value);
-                    foreach (var (ini, fin) in dayIntervals)
-                        for (var t = RoundUp(ini); t + dur <= fin; t += TimeSpan.FromMinutes(SlotStepMin))
-                            day.Starts.Add(date + t);
+                    // Horario inteligente: la web (con la opción encendida) no ofrece las horas que dejan
+                    // huecos muertos y marca las recomendadas; apagada, la web ofrece todas como antes
+                    // (sin recomendadas). El panel ve todas y siempre con las recomendadas marcadas.
+                    var huecos = dayIntervals.Select(i => new HorarioInteligente.Hueco(i.Start, i.End, i.Start == corteAhora));
+                    var inteligente = !publico || politica.SmartSlots;
+                    foreach (var (t, nivel) in HorarioInteligente.Clasificar(huecos, durationMin.Value, duracionesPersona, politica.BufferMinutes))
+                    {
+                        if (nivel == HorarioInteligente.Nivel.Muerta && publico && politica.SmartSlots) continue;
+                        day.Starts.Add(date + t);
+                        if (nivel == HorarioInteligente.Nivel.Recomendada && inteligente) day.Recommended.Add(date + t);
+                    }
 
                     if (valle != null)
                         foreach (var s in day.Starts)
@@ -235,6 +253,7 @@ namespace AgendaApp.Services
                     UserId = u.UserId,
                     Name = u.Name,
                     Starts = d?.Starts ?? new List<DateTime>(),
+                    Recommended = d?.Recommended ?? new List<DateTime>(),
                     TimeOff = d?.TimeOff,
                     Valley = d?.Valley ?? new List<ValleyQuoteDto>()
                 });

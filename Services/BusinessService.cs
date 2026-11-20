@@ -93,6 +93,7 @@ namespace AgendaApp.Services
             business.MinAdvanceMinutes = dto.MinAdvanceMinutes;
             business.BufferMinutes = dto.BufferMinutes;
             business.MaxDaysAhead = dto.MaxDaysAhead;
+            if (dto.SmartSlots.HasValue) business.SmartSlots = dto.SmartSlots.Value;
             business.ValleyOnReschedule = dto.ValleyOnReschedule;
             if (dto.AutoReminder24h.HasValue) business.AutoReminder24h = dto.AutoReminder24h.Value;
             if (dto.AutoReminder2h.HasValue) business.AutoReminder2h = dto.AutoReminder2h.Value;
@@ -161,6 +162,7 @@ namespace AgendaApp.Services
             MinAdvanceMinutes = business.MinAdvanceMinutes,
             BufferMinutes = business.BufferMinutes,
             MaxDaysAhead = business.MaxDaysAhead,
+            SmartSlots = business.SmartSlots,
             ValleyOnReschedule = business.ValleyOnReschedule,
             AutoReminder24h = business.AutoReminder24h,
             AutoReminder2h = business.AutoReminder2h,

@@ -51,6 +51,9 @@ namespace AgendaApp.Dtos
         [Range(1, 90)]
         public int MaxDaysAhead { get; set; } = 8;
 
+        // null = no cambia (pantallas que no lo envían)
+        public bool? SmartSlots { get; set; }
+
         public bool ValleyOnReschedule { get; set; }
 
         // Recordatorio automático por correo al cliente (Fase 10 T2). null = se conserva el valor actual

@@ -14,6 +14,9 @@ namespace AgendaApp.Dtos
         // Horas de inicio reservables (cada SlotStepMin) cuando se consulta con un servicio
         public List<DateTime> Starts { get; set; } = new();
 
+        // Horario inteligente: las de Starts que llenan mejor la agenda (se ofrecen primero)
+        public List<DateTime> Recommended { get; set; } = new();
+
         // Ausencia aprobada que afecta el día (para mostrarla en la agenda)
         public string? TimeOff { get; set; }
 
@@ -26,6 +29,7 @@ namespace AgendaApp.Dtos
         public Guid UserId { get; set; }
         public string Name { get; set; } = null!;
         public List<DateTime> Starts { get; set; } = new();
+        public List<DateTime> Recommended { get; set; } = new();
         public string? TimeOff { get; set; }
         public List<ValleyQuoteDto> Valley { get; set; } = new();
     }

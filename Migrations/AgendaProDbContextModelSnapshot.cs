@@ -864,6 +864,9 @@ namespace AgendaApp.Migrations
                         .HasMaxLength(80)
                         .HasColumnType("varchar(80)");
 
+                    b.Property<bool>("SmartSlots")
+                        .HasColumnType("tinyint(1)");
+
                     b.Property<string>("Stage")
                         .IsRequired()
                         .HasMaxLength(20)
