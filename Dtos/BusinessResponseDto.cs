@@ -25,7 +25,7 @@ namespace AgendaApp.Dtos
         public int MinAdvanceMinutes { get; set; }
         public int BufferMinutes { get; set; }
         public int MaxDaysAhead { get; set; }
-        public bool SmartSlots { get; set; }
+        public int SlotIntervalMin { get; set; }
         public bool ValleyOnReschedule { get; set; }
         public bool AutoReminder24h { get; set; }
         public bool AutoReminder2h { get; set; }

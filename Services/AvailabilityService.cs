@@ -142,7 +142,7 @@ namespace AgendaApp.Services
                 excludeAppointmentId = null;
 
             var politica = await _context.Businesses.AsNoTracking().Where(b => b.BusinessId == user.BusinessId)
-                .Select(b => new { b.MinAdvanceMinutes, b.BufferMinutes, b.MaxDaysAhead, b.SmartSlots }).FirstAsync();
+                .Select(b => new { b.MinAdvanceMinutes, b.BufferMinutes, b.MaxDaysAhead, b.SlotIntervalMin }).FirstAsync();
             var margen = TimeSpan.FromMinutes(politica.BufferMinutes);
             // Primer inicio que puede tomar el cliente y último día que puede reservar
             var desde = publico ? DateTime.Now.AddMinutes(politica.MinAdvanceMinutes) : DateTime.Now;
@@ -199,17 +199,11 @@ namespace AgendaApp.Services
 
                 if (durationMin.HasValue)
                 {
-                    // Horario inteligente: la web (con la opción encendida) ofrece las horas en fila según la
-                    // duración del servicio (recomendadas) y la fila del servicio más corto ("Ver más"); apagada,
-                    // todas como antes (sin recomendadas). El panel ve todas con las recomendadas marcadas.
-                    var huecos = dayIntervals.Select(i => new HorarioInteligente.Hueco(i.Start, i.End));
-                    var inteligente = !publico || politica.SmartSlots;
-                    foreach (var (t, nivel) in HorarioInteligente.Clasificar(huecos, durationMin.Value, duracionesPersona, politica.BufferMinutes))
-                    {
-                        if (nivel == HorarioInteligente.Nivel.Muerta && publico && politica.SmartSlots) continue;
+                    // La web ofrece las horas en fila con el intervalo de la empresa (Automático: según el servicio
+                    // más corto de la persona más el margen); el panel, cada 15 min
+                    var paso = publico ? IntervaloReservas.PasoWeb(politica.SlotIntervalMin, duracionesPersona, politica.BufferMinutes) : SlotStepMin;
+                    foreach (var t in IntervaloReservas.Inicios(dayIntervals, durationMin.Value, paso))
                         day.Starts.Add(date + t);
-                        if (nivel == HorarioInteligente.Nivel.Recomendada && inteligente) day.Recommended.Add(date + t);
-                    }
 
                     if (valle != null)
                         foreach (var s in day.Starts)
@@ -249,7 +243,6 @@ namespace AgendaApp.Services
                     UserId = u.UserId,
                     Name = u.Name,
                     Starts = d?.Starts ?? new List<DateTime>(),
-                    Recommended = d?.Recommended ?? new List<DateTime>(),
                     TimeOff = d?.TimeOff,
                     Valley = d?.Valley ?? new List<ValleyQuoteDto>()
                 });

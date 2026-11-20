@@ -52,7 +52,7 @@ namespace AgendaApp.Dtos
         public int MaxDaysAhead { get; set; } = 8;
 
         // null = no cambia (pantallas que no lo envían)
-        public bool? SmartSlots { get; set; }
+        public int? SlotIntervalMin { get; set; }
 
         public bool ValleyOnReschedule { get; set; }
 

@@ -78,6 +78,9 @@ namespace AgendaApp.Services
             if (await _context.Businesses.AnyAsync(b => b.Email == dto.Email && b.BusinessId != businessId))
                 return ServiceResult<BusinessResponseDto>.Conflict("Ya existe otra empresa con ese correo.");
 
+            if (dto.SlotIntervalMin is int intervalo && !IntervaloReservas.Permitidos.Contains(intervalo))
+                return ServiceResult<BusinessResponseDto>.BadRequest("El intervalo de horas debe ser Automático, 15, 30 o 60 minutos.");
+
             business.Name = dto.Name.Trim();
             business.Email = dto.Email.Trim();
             business.Phone = Clean(dto.Phone);
@@ -93,7 +96,7 @@ namespace AgendaApp.Services
             business.MinAdvanceMinutes = dto.MinAdvanceMinutes;
             business.BufferMinutes = dto.BufferMinutes;
             business.MaxDaysAhead = dto.MaxDaysAhead;
-            if (dto.SmartSlots.HasValue) business.SmartSlots = dto.SmartSlots.Value;
+            if (dto.SlotIntervalMin.HasValue) business.SlotIntervalMin = dto.SlotIntervalMin.Value;
             business.ValleyOnReschedule = dto.ValleyOnReschedule;
             if (dto.AutoReminder24h.HasValue) business.AutoReminder24h = dto.AutoReminder24h.Value;
             if (dto.AutoReminder2h.HasValue) business.AutoReminder2h = dto.AutoReminder2h.Value;
@@ -162,7 +165,7 @@ namespace AgendaApp.Services
             MinAdvanceMinutes = business.MinAdvanceMinutes,
             BufferMinutes = business.BufferMinutes,
             MaxDaysAhead = business.MaxDaysAhead,
-            SmartSlots = business.SmartSlots,
+            SlotIntervalMin = business.SlotIntervalMin,
             ValleyOnReschedule = business.ValleyOnReschedule,
             AutoReminder24h = business.AutoReminder24h,
             AutoReminder2h = business.AutoReminder2h,

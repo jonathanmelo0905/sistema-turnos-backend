@@ -38,9 +38,9 @@ namespace AgendaApp.Context
 
         public int MaxDaysAhead { get; set; } = 8;
 
-        // Horario inteligente: la web ofrece primero las horas que llenan mejor la agenda y no ofrece
-        // las que dejan huecos donde no cabe ningún servicio (AvailabilityService + HorarioInteligente)
-        public bool SmartSlots { get; set; } = true;
+        // Cada cuántos minutos ofrece la web las horas (IntervaloReservas): 0 = Automático (según el
+        // servicio más corto de cada persona más el margen), 15, 30 o 60. El panel siempre cada 15.
+        public int SlotIntervalMin { get; set; } = 0;
 
         // Al reprogramar: true = se recotiza con Horas Valle; false = precio de lista
         public bool ValleyOnReschedule { get; set; } = false;

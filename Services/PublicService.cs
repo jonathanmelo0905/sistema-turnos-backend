@@ -389,9 +389,6 @@ namespace AgendaApp.Services
                 var opciones = await _availability.GetServiceAvailabilityAsync(b.BusinessId, dto.ServiceId, dto.Start.Date, publico: true);
                 var libres = opciones.Data?.Where(p => p.Starts.Any(s => s == dto.Start)).Select(p => p.UserId).ToList() ?? new();
                 if (libres.Count == 0) return ServiceResult<PublicBookResultDto>.Conflict("Esa hora ya no está disponible. Elige otra.");
-                // Horario inteligente: primero quien la tiene recomendada (le llena mejor la agenda)
-                var recomendada = opciones.Data!.Where(p => p.Recommended.Any(s => s == dto.Start)).Select(p => p.UserId).ToList();
-                if (recomendada.Count > 0) libres = recomendada;
 
                 var dia = dto.Start.Date;
                 userId = await _context.Users.Where(u => libres.Contains(u.UserId))
@@ -904,7 +901,7 @@ namespace AgendaApp.Services
                     if (dias >= tipico - MargenRetoque)
                     {
                         var huecos = await _availability.GetAvailableSlotsAsync(ultimo.UserId, ultimo.serviceId, DateTime.Today, DateTime.Today.AddDays(13), publico: true);
-                        var siguiente = huecos.Data?.Days.SelectMany(OfrecidasPrimero).OrderBy(s => s).FirstOrDefault();
+                        var siguiente = huecos.Data?.Days.SelectMany(d => d.Starts).OrderBy(s => s).FirstOrDefault();
                         dto.Retouch = new PublicInsightRetouchDto
                         {
                             ServiceId = ultimo.serviceId, ServiceName = ultimo.ServiceName, UserId = ultimo.UserId,
@@ -926,7 +923,7 @@ namespace AgendaApp.Services
             if (fav != null && dto.Retouch?.UserId != fav.UserId)
             {
                 var huecos = await _availability.GetAvailableSlotsAsync(fav.UserId, fav.Servicio!.serviceId, DateTime.Today, DateTime.Today.AddDays(6), publico: true);
-                var inicios = huecos.Data?.Days.SelectMany(OfrecidasPrimero).OrderBy(s => s).ToList() ?? new();
+                var inicios = huecos.Data?.Days.SelectMany(d => d.Starts).OrderBy(s => s).ToList() ?? new();
                 dto.Favorite = new PublicInsightFavoriteDto
                 {
                     UserId = fav.UserId, StaffName = fav.StaffName, PhotoUrl = fav.PhotoUrl, Visits = fav.Visitas,
@@ -948,10 +945,6 @@ namespace AgendaApp.Services
             return ServiceResult<PublicInsightsDto>.Ok(dto);
         }
 
-        // Para sugerir una hora: las recomendadas del día (horario inteligente) y, si no hay, todas
-        private static IEnumerable<DateTime> OfrecidasPrimero(AvailabilityDayDto d) =>
-            d.Recommended.Count > 0 ? d.Recommended : d.Starts;
-
         private async Task<PublicSuggestionDto?> SuggestAsync(Guid businessId, Guid clientId)
         {
             var ultimo = await _context.Appointments.AsNoTracking()
@@ -964,7 +957,7 @@ namespace AgendaApp.Services
             if (ultimo == null) return null;
 
             var huecos = await _availability.GetAvailableSlotsAsync(ultimo.UserId, ultimo.serviceId, DateTime.Today, DateTime.Today.AddDays(13), publico: true);
-            var proximo = huecos.Data?.Days.SelectMany(OfrecidasPrimero).OrderBy(s => s).FirstOrDefault();
+            var proximo = huecos.Data?.Days.SelectMany(d => d.Starts).OrderBy(s => s).FirstOrDefault();
 
             return new PublicSuggestionDto
             {

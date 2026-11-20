@@ -860,12 +860,12 @@ namespace AgendaApp.Migrations
                         .HasColumnType("tinyint(1)")
                         .HasDefaultValue(false);
 
+                    b.Property<int>("SlotIntervalMin")
+                        .HasColumnType("int");
+
                     b.Property<string>("Slug")
                         .HasMaxLength(80)
                         .HasColumnType("varchar(80)");
-
-                    b.Property<bool>("SmartSlots")
-                        .HasColumnType("tinyint(1)");
 
                     b.Property<string>("Stage")
                         .IsRequired()
