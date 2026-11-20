@@ -86,7 +86,8 @@ namespace AgendaApp.Services
         public async Task EnviarAsync(string to, string subject, string html, string? fromName, string? replyTo, string? remitente = null, CancellationToken ct = default)
         {
             var smtp = _config.GetSection("Smtp");
-            var from = smtp["From"] ?? "no-responder@turnos.local";
+            // Vacío cuenta como sin configurar (appsettings.json trae "From": "")
+            var from = string.IsNullOrWhiteSpace(smtp["From"]) ? "no-responder@turnos.local" : smtp["From"]!;
             // Correos de la plataforma (aprobaciones, contraseñas, planes…): su propia dirección y, si no se
             // indicó a quién responder, Smtp:ReplyToPlataforma. Sin configurar, salen como los de citas.
             if (remitente == EmailSenders.Plataforma)
