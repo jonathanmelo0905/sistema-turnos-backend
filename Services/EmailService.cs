@@ -99,15 +99,21 @@ namespace AgendaApp.Services
             // Servidor de pruebas con datos copiados de producción: si Correo:RedirigirA tiene una dirección,
             // todo correo va solo a ella (el destinatario real queda en el asunto) y nunca a los clientes reales
             var redirigirA = _config["Correo:RedirigirA"];
-            if (!string.IsNullOrWhiteSpace(redirigirA))
+            var redirigido = !string.IsNullOrWhiteSpace(redirigirA);
+            if (redirigido)
             {
                 subject = $"[Pruebas, era para {to}] {subject}";
-                to = redirigirA;
+                to = redirigirA!;
             }
 
             var msg = new MimeMessage();
             msg.From.Add(new MailboxAddress(fromName ?? "Azuenda", from));
             msg.To.Add(MailboxAddress.Parse(to));
+            // Copia oculta de los correos de la plataforma (Smtp:BccPlataforma, vacía = sin copia).
+            // Nunca con Correo:RedirigirA: en pruebas todo va solo a esa dirección
+            var bcc = smtp["BccPlataforma"];
+            if (remitente == EmailSenders.Plataforma && !redirigido && !string.IsNullOrWhiteSpace(bcc))
+                msg.Bcc.Add(MailboxAddress.Parse(bcc.Trim()));
             // Las respuestas del cliente le llegan a la empresa, no al remitente del sistema
             if (!string.IsNullOrWhiteSpace(replyTo)) msg.ReplyTo.Add(MailboxAddress.Parse(replyTo));
             msg.Subject = subject;
