@@ -179,14 +179,10 @@ namespace AgendaApp.Services
 
                 // Lo que ya pasó (o no cumple la antelación mínima) no se ofrece; tampoco los días
                 // más allá del límite de la empresa
-                TimeSpan? corteAhora = null;
                 if (date < desde.Date || date > ultimoDia)
                     dayIntervals.Clear();
                 else if (date == desde.Date)
-                {
-                    corteAhora = RoundUp(desde.TimeOfDay);
-                    dayIntervals = SubtractInterval(dayIntervals, TimeSpan.Zero, corteAhora.Value);
-                }
+                    dayIntervals = SubtractInterval(dayIntervals, TimeSpan.Zero, RoundUp(desde.TimeOfDay));
 
                 // Filtrar por duración del servicio (si aplica)
                 if (durationMin.HasValue)
@@ -203,10 +199,10 @@ namespace AgendaApp.Services
 
                 if (durationMin.HasValue)
                 {
-                    // Horario inteligente: la web (con la opción encendida) no ofrece las horas que dejan
-                    // huecos muertos y marca las recomendadas; apagada, la web ofrece todas como antes
-                    // (sin recomendadas). El panel ve todas y siempre con las recomendadas marcadas.
-                    var huecos = dayIntervals.Select(i => new HorarioInteligente.Hueco(i.Start, i.End, i.Start == corteAhora));
+                    // Horario inteligente: la web (con la opción encendida) ofrece las horas en fila según la
+                    // duración del servicio (recomendadas) y la fila del servicio más corto ("Ver más"); apagada,
+                    // todas como antes (sin recomendadas). El panel ve todas con las recomendadas marcadas.
+                    var huecos = dayIntervals.Select(i => new HorarioInteligente.Hueco(i.Start, i.End));
                     var inteligente = !publico || politica.SmartSlots;
                     foreach (var (t, nivel) in HorarioInteligente.Clasificar(huecos, durationMin.Value, duracionesPersona, politica.BufferMinutes))
                     {
