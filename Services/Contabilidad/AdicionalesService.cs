@@ -129,7 +129,13 @@ namespace AgendaApp.Services.Contabilidad
             if (a.Price == null) return (PrecioHistorico.NoDisponible, ServiceErrorType.Conflict);
             var bloqueo = await _periodos.BloqueoAsync(businessId, a.DateTimeStart)
                           ?? await _periodos.BloqueoAsync(businessId, FechaColombia.Hoy, "Hoy");
-            return bloqueo != null ? (bloqueo, ServiceErrorType.Conflict) : null;
+            if (bloqueo != null) return (bloqueo, ServiceErrorType.Conflict);
+            // Turno pagado completo: los adicionales quedan fijos (con un pago parcial se siguen editando).
+            // Para sumar algo más se anula el cobro y se vuelve a cobrar todo (REGLAS-CONTABLES §5, regla 4).
+            var pagado = await PagadoAsync(a.AppointmentId);
+            if (pagado > 0 && pagado >= (a.Price ?? 0) + await ExtrasVigentesAsync(a.AppointmentId))
+                return ("El turno ya está pagado completo: los adicionales quedan fijos. Para sumar algo más, anula primero el cobro.", ServiceErrorType.Conflict);
+            return null;
         }
 
         private static ServiceResult<AdicionalesTurnoDto> Error((string Mensaje, ServiceErrorType Tipo) e) =>
