@@ -11,6 +11,7 @@ using Microsoft.AspNetCore.Mvc;
 namespace AgendaApp.Controllers
 {
     // Contabilidad (docs/CONTABILIDAD.md). Ver: accounting.view o accounting.manage. Gestionar: accounting.manage.
+    // Registrar gastos: accounting.manage o expenses.register (este, solo de hoy y corrige solo los suyos de hoy).
     // Anular un cierre: solo el dueño. Cobrar un turno: quien lo atiende, quien gestiona el equipo o la contabilidad.
     // "Mis pagos" (me/payslips): cada persona ve solo sus comprobantes, sin permiso.
     [ApiController]
@@ -45,6 +46,8 @@ namespace AgendaApp.Controllers
 
         private ObjectResult Prohibido(string mensaje) => StatusCode(StatusCodes.Status403Forbidden, new { message = mensaje });
         private ObjectResult SinVer() => Prohibido("No tienes permiso para ver la contabilidad. Pídeselo al dueño en Equipo › Permisos.");
+        private Task<bool> RegistraGastos() => _tenant.HasPermissionAsync(PermissionCodes.ExpensesRegister);
+        private ObjectResult SinGastos() => Prohibido("No tienes permiso para registrar gastos. Pídeselo al dueño en Equipo › Permisos.");
         private ObjectResult SinGestionar() => Prohibido("No tienes permiso para gestionar la contabilidad. Pídeselo al dueño en Equipo › Permisos.");
 
         private ActionResult Responder<T>(ServiceResult<T> r) => r.ErrorType switch
@@ -70,14 +73,20 @@ namespace AgendaApp.Controllers
         [HttpGet("settings")]
         public async Task<ActionResult> GetSettings()
         {
-            // Quien solo opera la caja (cash.operate) entra a Contabilidad, pero solo a la pestaña Caja
+            // Quien solo opera la caja (cash.operate) o solo registra gastos (expenses.register) entra a Contabilidad, pero solo
+            // a la pestaña Caja o Gastos
             var ver = await PuedeVer();
-            if (!ver && !await _tenant.HasPermissionAsync(PermissionCodes.CashOperate)) return SinVer();
+            var gestiona = await PuedeGestionar();
+            var operaCaja = await _tenant.HasPermissionAsync(PermissionCodes.CashOperate);
+            var registraGastos = await RegistraGastos();
+            if (!ver && !operaCaja && !registraGastos) return SinVer();
             return Ok(new
             {
                 settings = await _conta.AjustesAsync(B),
                 canView = ver,
-                canManage = await PuedeGestionar(),
+                canManage = gestiona,
+                canOperateCash = gestiona || operaCaja,
+                canRegisterExpenses = gestiona || registraGastos,
                 canVoidClosures = _tenant.IsOwner,
                 methods = PaymentMethods.Todos,
                 today = FechaColombia.Hoy,
@@ -96,6 +105,16 @@ namespace AgendaApp.Controllers
         }
 
         // ── Resumen
+
+        // Caja fuerte T4: "¿Dónde está el dinero?" (resultado del periodo, efectivo y medios digitales). Ver la contabilidad.
+        [HttpGet("money-flow")]
+        public async Task<ActionResult<FlujoDineroDto>> MoneyFlow([FromQuery] DateTime? from, [FromQuery] DateTime? to, [FromServices] IFlujoDinero flujo)
+        {
+            if (!await PuedeVer()) return SinVer();
+            var (d, h) = Rango(from, to);
+            if ((h - d).TotalDays > 366) d = h.AddDays(-366);
+            return Ok(await flujo.CalcularAsync(B, d, h));
+        }
 
         [HttpGet("summary")]
         public async Task<ActionResult<ResumenContableDto>> Summary([FromQuery] DateTime? from, [FromQuery] DateTime? to)
@@ -182,7 +201,7 @@ namespace AgendaApp.Controllers
         [HttpGet("expense-categories")]
         public async Task<ActionResult> Categories()
         {
-            if (!await PuedeVer()) return SinVer();
+            if (!await PuedeVer() && !await RegistraGastos()) return SinVer();
             return Ok(await _conta.CategoriasAsync(B));
         }
 
@@ -203,31 +222,59 @@ namespace AgendaApp.Controllers
         [HttpGet("expenses")]
         public async Task<ActionResult> Expenses([FromQuery] DateTime? from, [FromQuery] DateTime? to)
         {
-            if (!await PuedeVer()) return SinVer();
+            // Con ver la contabilidad, todos; con solo registrar gastos, los que registró él
+            var ver = await PuedeVer();
+            if (!ver && !await RegistraGastos()) return SinVer();
             var (d, h) = Rango(from, to);
             if ((h - d).TotalDays > 366) d = h.AddDays(-366);
-            return Ok(await _conta.GastosAsync(B, d, h));
+            var lista = await _conta.GastosAsync(B, d, h, ver ? null : U);
+            foreach (var g in lista) g.Mine = g.RecordedByUserId == U;
+            return Ok(lista);
+        }
+
+        // Quien solo registra gastos (expenses.register, sin accounting.manage): fecha de hoy y, al editar o anular, solo
+        // los que registró él mismo y de hoy. Devuelve el error o null si puede seguir.
+        private async Task<ActionResult?> ReglaGastoPropioAsync(Guid? id, DateTime? fecha)
+        {
+            if (await PuedeGestionar()) return null;
+            if (!await RegistraGastos()) return SinGastos();
+            var hoy = FechaColombia.Hoy;
+            if (fecha != null && fecha.Value.Date != hoy)
+                return BadRequest("Solo puedes registrar gastos con la fecha de hoy. Uno de otro día lo registra quien gestiona la contabilidad.");
+            if (id == null) return null;
+            var e = await _db.Expenses.AsNoTracking().Where(x => x.ExpenseId == id && x.BusinessId == B)
+                .Select(x => new { x.RecordedByUserId, x.Date }).FirstOrDefaultAsync();
+            if (e == null) return NotFound("Gasto no encontrado.");
+            if (e.RecordedByUserId != U || e.Date.Date != hoy)
+                return Prohibido("Solo puedes corregir o anular los gastos que registraste hoy. Los demás los corrige quien gestiona la contabilidad.");
+            return null;
+        }
+
+        private ActionResult ResponderGasto(ServiceResult<GastoDto> r)
+        {
+            if (r.Data != null) r.Data.Mine = r.Data.RecordedByUserId == U;
+            return Responder(r);
         }
 
         [HttpPost("expenses"), Idempotente]
         public async Task<ActionResult> CreateExpense([FromBody] GastoGuardarDto dto)
         {
-            if (!await PuedeGestionar()) return SinGestionar();
-            return Responder(await _conta.GuardarGastoAsync(B, null, U, dto));
+            if (await ReglaGastoPropioAsync(null, dto.Date) is { } no) return no;
+            return ResponderGasto(await _conta.GuardarGastoAsync(B, null, U, dto));
         }
 
         [HttpPut("expenses/{id:guid}")]
         public async Task<ActionResult> UpdateExpense(Guid id, [FromBody] GastoGuardarDto dto)
         {
-            if (!await PuedeGestionar()) return SinGestionar();
-            return Responder(await _conta.GuardarGastoAsync(B, id, U, dto));
+            if (await ReglaGastoPropioAsync(id, dto.Date) is { } no) return no;
+            return ResponderGasto(await _conta.GuardarGastoAsync(B, id, U, dto));
         }
 
         [HttpPost("expenses/{id:guid}/void")]
         public async Task<ActionResult> VoidExpense(Guid id, [FromBody] AnularDto dto)
         {
-            if (!await PuedeGestionar()) return SinGestionar();
-            return Responder(await _conta.AnularGastoAsync(B, id, U, dto.Reason));
+            if (await ReglaGastoPropioAsync(id, null) is { } no) return no;
+            return ResponderGasto(await _conta.AnularGastoAsync(B, id, U, dto.Reason));
         }
 
         // ── Caja

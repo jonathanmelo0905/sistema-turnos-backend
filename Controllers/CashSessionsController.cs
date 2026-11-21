@@ -47,6 +47,33 @@ namespace AgendaApp.Controllers
             _ => BadRequest(r.Error)
         };
 
+        // ── Caja fuerte T2: responsable con entrega y aceptación
+        [HttpGet("safe/custody")]
+        public async Task<ActionResult> Custody()
+        {
+            if (!await PuedeVer()) return SinVer();
+            return Ok(await _caja.CustodiaAsync(B, U, _tenant.IsOwner, await PuedeOperar()));
+        }
+
+        [HttpPost("safe/custody/offer"), Idempotente]
+        public async Task<ActionResult> OfferCustody([FromBody] OfrecerCustodiaDto dto)
+        {
+            if (!await PuedeOperar()) return SinOperar();
+            return Responder(await _caja.OfrecerCustodiaAsync(B, U, _tenant.IsOwner, dto));
+        }
+
+        [HttpPost("safe/custody/{id:guid}/accept")]
+        public async Task<ActionResult> AcceptCustody(Guid id, [FromBody] DecidirCustodiaDto? dto) =>
+            Responder(await _caja.DecidirCustodiaAsync(B, id, U, _tenant.IsOwner, SafeCustodyStatus.Accepted, dto?.Note));
+
+        [HttpPost("safe/custody/{id:guid}/reject")]
+        public async Task<ActionResult> RejectCustody(Guid id, [FromBody] DecidirCustodiaDto? dto) =>
+            Responder(await _caja.DecidirCustodiaAsync(B, id, U, _tenant.IsOwner, SafeCustodyStatus.Rejected, dto?.Note));
+
+        [HttpPost("safe/custody/{id:guid}/cancel")]
+        public async Task<ActionResult> CancelCustody(Guid id, [FromBody] DecidirCustodiaDto? dto) =>
+            Responder(await _caja.DecidirCustodiaAsync(B, id, U, _tenant.IsOwner, SafeCustodyStatus.Cancelled, dto?.Note));
+
         [HttpGet("current")]
         public async Task<ActionResult> Current()
         {
@@ -76,7 +103,7 @@ namespace AgendaApp.Controllers
         public async Task<ActionResult> Open([FromBody] AbrirCajaDto dto)
         {
             if (!await PuedeOperar()) return SinOperar();
-            return Responder(await _caja.AbrirAsync(B, U, dto));
+            return Responder(await _caja.AbrirAsync(B, U, dto, _tenant.IsOwner));
         }
 
         [HttpPost("{id:guid}/handover"), Idempotente]
@@ -134,14 +161,14 @@ namespace AgendaApp.Controllers
             var hasta = (to ?? FechaColombia.Hoy).Date;
             var desde = (from ?? hasta.AddDays(-30)).Date;
             if ((hasta - desde).TotalDays > 366) desde = hasta.AddDays(-366);
-            return Ok(await _caja.CajaFuerteAsync(B, desde, hasta, await PuedeOperar()));
+            return Ok(await _caja.CajaFuerteAsync(B, desde, hasta, await PuedeOperar(), U, _tenant.IsOwner));
         }
 
         [HttpPost("safe/deposits"), Idempotente]
         public async Task<ActionResult> Deposit([FromBody] ConsignacionDto dto)
         {
             if (!await PuedeOperar()) return SinOperar();
-            return Responder(await _caja.ConsignarAsync(B, U, dto));
+            return Responder(await _caja.ConsignarAsync(B, U, dto, _tenant.IsOwner));
         }
 
         [HttpPost("safe/deposits/{id:guid}/void")]

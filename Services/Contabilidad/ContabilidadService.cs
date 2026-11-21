@@ -24,7 +24,8 @@ namespace AgendaApp.Services.Contabilidad
 
         Task<List<CategoriaGastoDto>> CategoriasAsync(Guid businessId);
         Task<ServiceResult<CategoriaGastoDto>> GuardarCategoriaAsync(Guid businessId, Guid? id, Guid byUserId, CategoriaGastoGuardarDto dto);
-        Task<List<GastoDto>> GastosAsync(Guid businessId, DateTime from, DateTime to);
+        // soloDe: quien solo registra gastos (expenses.register) ve únicamente los que registró él
+        Task<List<GastoDto>> GastosAsync(Guid businessId, DateTime from, DateTime to, Guid? soloDe = null);
         Task<ServiceResult<GastoDto>> GuardarGastoAsync(Guid businessId, Guid? id, Guid byUserId, GastoGuardarDto dto);
         Task<ServiceResult<GastoDto>> AnularGastoAsync(Guid businessId, Guid id, Guid byUserId, string motivo);
 
@@ -712,7 +713,7 @@ namespace AgendaApp.Services.Contabilidad
         {
             ExpenseId = e.ExpenseId, Date = e.Date, CategoryId = e.CategoryId, CategoryName = e.Category.Name, CategoryIcon = e.Category.Icon,
             Concept = e.Concept, Supplier = e.Supplier, Amount = e.Amount, Method = e.Method, Reference = e.Reference, Note = e.Note,
-            CreatedAt = e.CreatedAt, VoidedAt = e.VoidedAt, VoidReason = e.VoidReason,
+            CreatedAt = e.CreatedAt, VoidedAt = e.VoidedAt, VoidReason = e.VoidReason, RecordedByUserId = e.RecordedByUserId,
             RecordedByName = _context.Users.Where(u => u.UserId == e.RecordedByUserId).Select(u => u.Name).FirstOrDefault(),
             ClosedNumber = _context.PayClosures.Where(c => c.BusinessId == e.BusinessId && c.VoidedAt == null && c.ReplacedByClosureId == null && c.From <= e.Date && c.To >= e.Date)
                 .Select(c => (int?)c.Number).FirstOrDefault(),
@@ -721,11 +722,12 @@ namespace AgendaApp.Services.Contabilidad
             Adjusted = _context.FinancialAdjustments.Where(a => a.SourceId == e.ExpenseId && a.VoidedAt == null).Sum(a => (decimal?)a.Amount) ?? 0
         });
 
-        public async Task<List<GastoDto>> GastosAsync(Guid businessId, DateTime from, DateTime to)
+        public async Task<List<GastoDto>> GastosAsync(Guid businessId, DateTime from, DateTime to, Guid? soloDe = null)
         {
             var desde = from.Date; var hasta = to.Date;
             var lista = await ProyectarGastos(_context.Expenses.AsNoTracking()
                     .Where(e => e.BusinessId == businessId && e.Date >= desde && e.Date <= hasta)
+                    .Where(e => soloDe == null || e.RecordedByUserId == soloDe)
                     .OrderByDescending(e => e.Date).ThenByDescending(e => e.CreatedAt))
                 .ToListAsync();
             foreach (var g in lista) g.ClosedIn = Codigo(g.ClosedNumber);

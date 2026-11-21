@@ -69,6 +69,8 @@ namespace AgendaApp.Context
         public DbSet<CashHandover> CashHandovers { get; set; }
         public DbSet<CashMovement> CashMovements { get; set; }
         public DbSet<SafeDeposit> SafeDeposits { get; set; }
+        public DbSet<TrustedRecipient> TrustedRecipients { get; set; }
+        public DbSet<SafeCustodyHandover> SafeCustodyHandovers { get; set; }
         public DbSet<FinancialAdjustment> FinancialAdjustments { get; set; }
         public DbSet<BusinessCommissionBase> BusinessCommissionBases { get; set; }
         public DbSet<WorkerAdvanceApplication> WorkerAdvanceApplications { get; set; }
@@ -453,11 +455,26 @@ namespace AgendaApp.Context
             modelBuilder.Entity<CashHandover>().HasIndex(x => x.CashSessionId).HasDatabaseName("IX_CashHandovers_Session");
             Col<CashMovement>(x => x.MovementId); Col<CashMovement>(x => x.CashSessionId); Col<CashMovement>(x => x.BusinessId);
             ColN<CashMovement>(x => x.RecordedByUserId); ColN<CashMovement>(x => x.VoidedByUserId);
+            // Caja fuerte T1: destinatario de la entrega; la cédula cifrada no cabe en 20
+            ColN<CashMovement>(x => x.RecipientUserId); ColN<CashMovement>(x => x.RecipientId);
+            modelBuilder.Entity<CashMovement>().Property(x => x.RecipientDocument).HasMaxLength(512).HasConversion(DatoPersonal.Convertidor);
+            Col<TrustedRecipient>(x => x.RecipientId); Col<TrustedRecipient>(x => x.BusinessId);
+            ColN<TrustedRecipient>(x => x.CreatedByUserId); ColN<TrustedRecipient>(x => x.UpdatedByUserId);
+            modelBuilder.Entity<TrustedRecipient>().Property(x => x.DocumentNumber).HasMaxLength(512).HasConversion(DatoPersonal.Convertidor);
+            modelBuilder.Entity<TrustedRecipient>().HasIndex(x => x.BusinessId).HasDatabaseName("IX_TrustedRecipients_Business");
+            // Caja fuerte T2: responsable con entrega y aceptación
+            Col<SafeCustodyHandover>(x => x.HandoverId); Col<SafeCustodyHandover>(x => x.BusinessId); Col<SafeCustodyHandover>(x => x.ToUserId);
+            Col<SafeCustodyHandover>(x => x.RequestedByUserId); ColN<SafeCustodyHandover>(x => x.FromUserId); ColN<SafeCustodyHandover>(x => x.DecidedByUserId);
+            modelBuilder.Entity<SafeCustodyHandover>().HasIndex(x => new { x.BusinessId, x.Status }).HasDatabaseName("IX_SafeCustody_Business_Status");
             modelBuilder.Entity<CashMovement>().HasIndex(x => x.CashSessionId).HasDatabaseName("IX_CashMovements_Session");
             modelBuilder.Entity<CashMovement>().Property(x => x.Nature).HasDefaultValue(CashNatures.Other);
             modelBuilder.Entity<CashMovement>().HasIndex(x => new { x.BusinessId, x.Place }).HasDatabaseName("IX_CashMovements_Business_Place");
             Col<SafeDeposit>(x => x.DepositId); Col<SafeDeposit>(x => x.BusinessId);
             ColN<SafeDeposit>(x => x.RecordedByUserId); ColN<SafeDeposit>(x => x.VoidedByUserId);
+            // Caja fuerte T3: tipo de salida y destinatario (los registros anteriores son consignaciones)
+            modelBuilder.Entity<SafeDeposit>().Property(x => x.Kind).HasDefaultValue(SafeOutKinds.Bank);
+            ColN<SafeDeposit>(x => x.RecipientUserId); ColN<SafeDeposit>(x => x.RecipientId);
+            modelBuilder.Entity<SafeDeposit>().Property(x => x.RecipientDocument).HasMaxLength(512).HasConversion(DatoPersonal.Convertidor);
             ColN<AppointmentPayment>(x => x.TipApprovedByUserId);
             ColN<AppointmentPayment>(x => x.RegularizationApprovedByUserId); ColN<AppointmentPayment>(x => x.CountedInSessionId);
             ColN<Appointment>(x => x.ChargeDecidedByUserId);

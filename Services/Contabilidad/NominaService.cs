@@ -41,7 +41,7 @@ namespace AgendaApp.Services.Contabilidad
 
         private static object Foto(WorkerPayout p) => new
         {
-            p.UserId, p.ClosureWorkerId, p.Amount, p.Method, p.Reference, PaidOn = p.PaidOn.ToString("yyyy-MM-dd"), p.IsRetroactive, p.CashSessionId
+            p.UserId, p.ClosureWorkerId, p.Amount, p.Method, p.Reference, PaidOn = p.PaidOn.ToString("yyyy-MM-dd"), p.IsRetroactive, p.CashSessionId, p.Source
         };
 
         private async Task<decimal> PagadoAsync(Guid closureWorkerId) =>
@@ -77,7 +77,7 @@ namespace AgendaApp.Services.Contabilidad
                 PayoutId = x.p.PayoutId, ClosureWorkerId = x.p.ClosureWorkerId,
                 PayslipCode = x.Liq == null ? null : $"CIE-{x.Liq.Number:0000}-{x.Liq.Seq:00}",
                 Amount = x.p.Amount, Method = x.p.Method, Reference = x.p.Reference, PaidOn = x.p.PaidOn, Note = x.p.Note,
-                IsRetroactive = x.p.IsRetroactive, CashSession = x.Caja == null ? null : $"CAJ-{x.Caja:0000}", RecordedByName = x.Por,
+                IsRetroactive = x.p.IsRetroactive, CashSession = x.Caja == null ? null : $"CAJ-{x.Caja:0000}", Source = x.p.Source, RecordedByName = x.Por,
                 CreatedAt = x.p.CreatedAt, VoidedAt = x.p.VoidedAt, VoidReason = x.p.VoidReason
             }).ToList();
         }
@@ -88,15 +88,22 @@ namespace AgendaApp.Services.Contabilidad
         {
             var metodo = Metodo(dto.Method);
             if (metodo == null) return ServiceResult<EstadoPagoDto>.BadRequest("Medio de pago no válido.");
+            // De dónde salió la plata (REGLAS §8.3): la dueña (por defecto: de lo que recibió en el cuadre, no toca la caja),
+            // la caja de hoy (solo efectivo) o las cuentas de la empresa (nunca efectivo)
+            var origen = string.IsNullOrWhiteSpace(dto.Source) ? PayoutSources.Owner : dto.Source.Trim();
+            if (!PayoutSources.Todos.Contains(origen)) return ServiceResult<EstadoPagoDto>.BadRequest("Origen del pago no válido: la dueña, la caja o las cuentas de la empresa.");
+            if (origen == PayoutSources.Cash && metodo != Efectivo) return ServiceResult<EstadoPagoDto>.BadRequest("De la caja solo se paga en efectivo.");
+            if (origen == PayoutSources.Accounts && metodo == Efectivo) return ServiceResult<EstadoPagoDto>.BadRequest("Desde las cuentas de la empresa no se paga en efectivo: elige transferencia, Nequi u otro medio.");
+            var deCaja = origen == PayoutSources.Cash;
             var hoy = FechaColombia.Hoy;
-            // El efectivo sale de la caja de hoy; con otro medio se puede registrar un pago de un día anterior
-            var fecha = metodo == Efectivo ? hoy : (dto.Date?.Date ?? hoy);
+            // Lo que sale de la caja es de hoy; lo demás se puede registrar con un día anterior
+            var fecha = deCaja ? hoy : (dto.Date?.Date ?? hoy);
             if (fecha > hoy) return ServiceResult<EstadoPagoDto>.BadRequest("La fecha del pago no puede ser futura.");
 
             // 🔒 Protocolo de bloqueo (REGLAS-CONTABLES §10.1): empresa → caja → liquidación. Un pago a la vez por liquidación
             // (dos a la vez no pasan lo pendiente) y el efectivo nunca entra en una caja que se está cerrando (AZ-018).
             await using var b = await _bloqueo.EntrarAsync(businessId);
-            var abierta = metodo == Efectivo ? await _bloqueo.CajaAbiertaAsync(businessId) : null;
+            var abierta = deCaja ? await _bloqueo.CajaAbiertaAsync(businessId) : null;
             await _bloqueo.FilaAsync(
                 $"SELECT ClosureWorkerId FROM PayClosureWorkers WHERE ClosureWorkerId = {closureWorkerId} AND BusinessId = {businessId} FOR UPDATE");
             var w = await _context.PayClosureWorkers.AsNoTracking().Include(x => x.Closure)
@@ -113,11 +120,11 @@ namespace AgendaApp.Services.Contabilidad
                     : $"El pago supera lo pendiente ({Pesos(pendiente)}).");
 
             Guid? sesion = null;
-            if (metodo == Efectivo)
+            if (deCaja)
             {
                 if (abierta != null) sesion = abierta.CashSessionId;
                 else if (await _caja.RequiereCajaAsync(businessId))
-                    return ServiceResult<EstadoPagoDto>.Conflict("No hay caja abierta: el pago en efectivo sale de la caja. Ábrela o paga con otro medio.");
+                    return ServiceResult<EstadoPagoDto>.Conflict("No hay caja abierta: el pago \"de la caja\" sale de ella. Ábrela, o registra que lo pagó la dueña.");
                 else if (await _context.CashDays.AnyAsync(c => c.BusinessId == businessId && c.Date == hoy))
                     return ServiceResult<EstadoPagoDto>.Conflict("La caja de hoy ya se cuadró: registra el pago con otro medio.");
             }
@@ -132,7 +139,7 @@ namespace AgendaApp.Services.Contabilidad
             {
                 PayoutId = pagoId, BusinessId = businessId, UserId = w.UserId, ClosureWorkerId = closureWorkerId, Amount = monto,
                 Method = metodo, Reference = Limpio(dto.Reference), PaidOn = fecha, Note = Limpio(dto.Note), CashSessionId = sesion,
-                RecordedByUserId = byUserId, CreatedAt = DateTime.UtcNow
+                Source = origen, RecordedByUserId = byUserId, CreatedAt = DateTime.UtcNow
             };
             _context.WorkerPayouts.Add(p);
             _audit.Registrar(businessId, byUserId, AuditEntities.Payout, p.PayoutId, AuditActions.Create, monto, null, Foto(p), $"{w.Closure.Code}-{w.Seq:00}");
@@ -168,8 +175,12 @@ namespace AgendaApp.Services.Contabilidad
         {
             var metodo = Metodo(dto.Method);
             if (metodo == null) return ServiceResult<List<EstadoPagoDto>>.BadRequest("Medio de pago no válido.");
-            if (metodo == Efectivo)
-                return ServiceResult<List<EstadoPagoDto>>.BadRequest("Lo pagado en efectivo se registra persona por persona, porque sale de la caja.");
+            // Nunca pasa por la caja: lo pagó la dueña (por defecto, cualquier medio) o salió de las cuentas (no en efectivo)
+            var origen = string.IsNullOrWhiteSpace(dto.Source) ? PayoutSources.Owner : dto.Source.Trim();
+            if (origen is not (PayoutSources.Owner or PayoutSources.Accounts))
+                return ServiceResult<List<EstadoPagoDto>>.BadRequest("Marcar pagadas no pasa por la caja: elige que lo pagó la dueña o que salió de las cuentas de la empresa.");
+            if (origen == PayoutSources.Accounts && metodo == Efectivo)
+                return ServiceResult<List<EstadoPagoDto>>.BadRequest("Desde las cuentas de la empresa no se paga en efectivo.");
             var fecha = dto.Date.Date;
             if (fecha > FechaColombia.Hoy) return ServiceResult<List<EstadoPagoDto>>.BadRequest("La fecha del pago no puede ser futura.");
 
@@ -193,7 +204,7 @@ namespace AgendaApp.Services.Contabilidad
                 var p = new WorkerPayout
                 {
                     PayoutId = Guid.NewGuid(), BusinessId = businessId, UserId = w.UserId, ClosureWorkerId = w.ClosureWorkerId, Amount = pendiente,
-                    Method = metodo, PaidOn = fecha, Note = Limpio(dto.Note) ?? "Registro retroactivo", IsRetroactive = true,
+                    Method = metodo, PaidOn = fecha, Note = Limpio(dto.Note) ?? "Registro retroactivo", IsRetroactive = true, Source = origen,
                     RecordedByUserId = byUserId, CreatedAt = DateTime.UtcNow
                 };
                 _context.WorkerPayouts.Add(p);

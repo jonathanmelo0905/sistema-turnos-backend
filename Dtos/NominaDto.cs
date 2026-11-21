@@ -7,6 +7,8 @@ namespace AgendaApp.Dtos
     public class PagoNominaCrearDto
     {
         public bool CoverShortfall { get; set; }
+        // De dónde salió la plata: Owner (la dueña; por defecto), Cash (la caja de hoy) o Accounts (las cuentas de la empresa)
+        [MaxLength(10)] public string? Source { get; set; }
         [PesosEnteros] [Range(1, 1_000_000_000, ErrorMessage = "El monto debe ser mayor a cero.")] public decimal Amount { get; set; }
         [Required(ErrorMessage = "Elige el medio de pago.")] public string Method { get; set; } = null!;
         // En efectivo siempre es hoy (sale de la caja abierta); con otro medio puede ser un día anterior
@@ -18,6 +20,8 @@ namespace AgendaApp.Dtos
     public class MarcarPagadasDto
     {
         [Required(ErrorMessage = "Elige el medio con el que se pagó.")] public string Method { get; set; } = null!;
+        // Owner (la dueña; por defecto) o Accounts (las cuentas de la empresa): marcar pagadas nunca pasa por la caja
+        [MaxLength(10)] public string? Source { get; set; }
         [Required(ErrorMessage = "Elige la fecha en que se pagó.")] public DateTime Date { get; set; }
         [MaxLength(300)] public string? Note { get; set; }
     }
@@ -34,6 +38,7 @@ namespace AgendaApp.Dtos
         public string? Note { get; set; }
         public bool IsRetroactive { get; set; }
         public string? CashSession { get; set; }
+        public string Source { get; set; } = "";
         public string? RecordedByName { get; set; }
         public DateTime CreatedAt { get; set; }
         public DateTime? VoidedAt { get; set; }

@@ -28,6 +28,42 @@ namespace AgendaApp.Dtos
         [MaxLength(10)] public string? Place { get; set; }
         [MaxLength(120)] public string? ReceiverName { get; set; }
         [MaxLength(80)] public string? Reference { get; set; }
+        // Caja fuerte T1: a quién se entrega (traslado a persona que sale). El motivo (Reason) explica por qué y quién autorizó.
+        public DestinatarioDto? Recipient { get; set; }
+    }
+
+    // Caja fuerte T1: a quién se entrega efectivo. Una de tres: un usuario del equipo (dueño o encargado), una persona de
+    // confianza guardada o una persona nueva con nombre, teléfono y cédula (con SaveAsTrusted queda en la lista).
+    public class DestinatarioDto
+    {
+        public Guid? UserId { get; set; }
+        public Guid? RecipientId { get; set; }
+        [MaxLength(120)] public string? Name { get; set; }
+        [MaxLength(20)] public string? Phone { get; set; }
+        [MaxLength(20)] public string? Document { get; set; }
+        [MaxLength(60)] public string? Relation { get; set; }
+        public bool SaveAsTrusted { get; set; }
+    }
+
+    // Persona de confianza (Caja fuerte T1). La cédula sale enmascarada (••••1234)
+    public class PersonaConfianzaDto
+    {
+        public Guid RecipientId { get; set; }
+        public string Name { get; set; } = "";
+        public string? Relation { get; set; }
+        public string Phone { get; set; } = "";
+        public string? Document { get; set; }
+        public bool Active { get; set; }
+    }
+
+    public class PersonaConfianzaGuardarDto
+    {
+        [Required(ErrorMessage = "Escribe el nombre."), MaxLength(120)] public string Name { get; set; } = "";
+        [MaxLength(60)] public string? Relation { get; set; }
+        [Required(ErrorMessage = "Escribe el teléfono."), MaxLength(20)] public string Phone { get; set; } = "";
+        // Enmascarada (••••1234) = no cambia
+        [Required(ErrorMessage = "Escribe la cédula."), MaxLength(20)] public string Document { get; set; } = "";
+        public bool Active { get; set; } = true;
     }
 
     // Lo que sale de la caja al cerrar: un traslado (caja fuerte, banco o persona) o un retiro del dueño
@@ -37,6 +73,9 @@ namespace AgendaApp.Dtos
         [MaxLength(10)] public string? Place { get; set; }
         [MaxLength(120)] public string? ReceiverName { get; set; }
         [MaxLength(80)] public string? Reference { get; set; }
+        // Caja fuerte T1: entrega a una persona: a quién y por qué (quién lo autorizó), obligatorio
+        public DestinatarioDto? Recipient { get; set; }
+        [MaxLength(200)] public string? Note { get; set; }
     }
 
     public class ReportadoMedioDto
@@ -89,6 +128,10 @@ namespace AgendaApp.Dtos
         public string? ReceiverName { get; set; }
         public string? Reference { get; set; }
         public bool AtClose { get; set; }
+        // Caja fuerte T1: entrega a una persona: de dónde salió (Equipo | Confianza | Otra), teléfono y cédula enmascarada
+        public string? RecipientKind { get; set; }
+        public string? RecipientPhone { get; set; }
+        public string? RecipientDocument { get; set; }
         // Cobros (T6): la propina se entregó en el momento (no está en la caja) y alerta de pago parcial con propina entregada
         public bool TipDelivered { get; set; }
         public bool TipAlert { get; set; }
@@ -184,6 +227,8 @@ namespace AgendaApp.Dtos
         public List<SesionCajaResumenDto> Recent { get; set; } = new();
         // Equipo activo, para elegir responsable o a quién se entrega en un relevo
         public List<PersonaCajaDto> Team { get; set; } = new();
+        // Caja fuerte T2: quién responde por la caja fuerte (lo que se traslada allí queda a su cargo)
+        public string? SafeCustodianName { get; set; }
     }
 
     public class PersonaCajaDto
@@ -194,24 +239,28 @@ namespace AgendaApp.Dtos
 
     // Caja fuerte y "pendiente de consignar" (T5): lo que entró a la caja fuerte desde las cajas, menos lo que volvió
     // a una caja, menos lo consignado en el banco.
+    // Salida de la caja fuerte (Caja fuerte T3). Kind: Bank (n.º de consignación), Person (a quién y por qué) u
+    // OwnerWithdrawal (qué dueño). Sin Kind es una consignación, como antes.
     public class ConsignacionDto
     {
         [PesosEnteros] [Range(1, 1_000_000_000, ErrorMessage = "El monto debe ser mayor a cero.")] public decimal Amount { get; set; }
-        [Required(ErrorMessage = "Escribe el número de la consignación."), MinLength(3, ErrorMessage = "Escribe el número de la consignación."), MaxLength(80)]
-        public string Reference { get; set; } = "";
+        [MaxLength(80)] public string? Reference { get; set; }
         [MaxLength(300)] public string? Note { get; set; }
+        [MaxLength(16)] public string? Kind { get; set; }
+        public DestinatarioDto? Recipient { get; set; }
     }
 
     public class MovimientoCajaFuerteDto
     {
         public Guid Id { get; set; }
-        public string Kind { get; set; } = "";               // Entra (desde una caja) | Sale (a una caja) | Consignacion
+        public string Kind { get; set; } = "";               // Entra (desde una caja) | Sale (a una caja) | Consignacion | Entrega | Retiro
         public DateTime At { get; set; }
         public DateTime Date { get; set; }
         public decimal Amount { get; set; }                  // con signo: + entra a la caja fuerte, − sale
         public string? SessionCode { get; set; }
         public Guid? CashSessionId { get; set; }
         public string? ReceiverName { get; set; }
+        public string? RecipientDocument { get; set; }       // Caja fuerte T3: cédula enmascarada de quien recibió
         public string? Reference { get; set; }
         public string? Note { get; set; }
         public string? RecordedByName { get; set; }
@@ -222,13 +271,68 @@ namespace AgendaApp.Dtos
 
     public class CajaFuerteDto
     {
-        public decimal Pending { get; set; }                 // pendiente de consignar (al día de hoy, todo el historial)
+        public decimal Pending { get; set; }                 // lo que hay en la caja fuerte (al día de hoy, todo el historial)
         public decimal InRange { get; set; }                 // en el rango: entró a la caja fuerte
         public decimal OutRange { get; set; }                // en el rango: volvió a una caja
         public decimal DepositedRange { get; set; }          // en el rango: consignado
         public decimal ToBankDirect { get; set; }            // en el rango: consignado directo desde una caja
+        public decimal DeliveredRange { get; set; }          // Caja fuerte T3, en el rango: entregado a personas
+        public decimal WithdrawnRange { get; set; }          // Caja fuerte T3, en el rango: retiros del dueño
         public bool CanOperate { get; set; }
+        // Caja fuerte T3: quien mira puede sacar dinero (es la responsable o el dueño; sin responsable, quien opera la caja)
+        public bool CanTakeOut { get; set; }
         public List<MovimientoCajaFuerteDto> Items { get; set; } = new();
+    }
+
+    // Caja fuerte T2: responsable actual, entrega pendiente y traza de responsables
+    public class CustodiaCajaFuerteDto
+    {
+        public decimal InSafe { get; set; }
+        public ResponsableCajaFuerteDto? Current { get; set; }
+        public EntregaCustodiaDto? Pending { get; set; }
+        public List<EntregaCustodiaDto> History { get; set; } = new();
+        public bool CanOffer { get; set; }      // quien mira puede pasarla (la tiene, es dueño o no la tiene nadie)
+        public bool CanDecide { get; set; }     // la entrega pendiente es para quien mira
+        public bool CanCancel { get; set; }     // quien mira la ofreció o es dueño
+        public List<PersonaCajaDto> Candidates { get; set; } = new();
+    }
+
+    public class ResponsableCajaFuerteDto
+    {
+        public Guid UserId { get; set; }
+        public string Name { get; set; } = "";
+        public DateTime Since { get; set; }
+    }
+
+    public class EntregaCustodiaDto
+    {
+        public Guid Id { get; set; }
+        public Guid? FromUserId { get; set; }
+        public string? FromName { get; set; }
+        public Guid ToUserId { get; set; }
+        public string ToName { get; set; } = "";
+        public decimal Expected { get; set; }
+        public decimal Counted { get; set; }
+        public decimal Difference { get; set; }
+        public string? Note { get; set; }
+        public string Status { get; set; } = "";
+        public DateTime RequestedAt { get; set; }
+        public string? RequestedByName { get; set; }
+        public DateTime? DecidedAt { get; set; }
+        public string? DecisionNote { get; set; }
+        public DateTime? Until { get; set; }    // aceptadas: hasta cuándo la tuvo (la siguiente aceptada); null = la tiene hoy
+    }
+
+    public class OfrecerCustodiaDto
+    {
+        [Required(ErrorMessage = "Elige a quién le pasas la caja fuerte.")] public Guid ToUserId { get; set; }
+        [PesosEnteros] [Range(0, 1_000_000_000, ErrorMessage = "Lo contado no es válido.")] public decimal Counted { get; set; }
+        [MaxLength(300)] public string? Note { get; set; }
+    }
+
+    public class DecidirCustodiaDto
+    {
+        [MaxLength(300)] public string? Note { get; set; }
     }
 
     // T8: modo contingencia de caja

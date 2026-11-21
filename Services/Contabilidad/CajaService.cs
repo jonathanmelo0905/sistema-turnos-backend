@@ -1,6 +1,7 @@
 using System.Text.Json;
 using AgendaApp.Context;
 using AgendaApp.Dtos;
+using AgendaApp.Services;
 using AgendaApp.Services.Auditoria;
 using Microsoft.EntityFrameworkCore;
 
@@ -24,7 +25,8 @@ namespace AgendaApp.Services.Contabilidad
         Task<EstadoCajaDto> EstadoAsync(Guid businessId, bool puedeOperar, bool esDueno);
         Task<SesionCajaDto?> DetalleAsync(Guid businessId, Guid id);
         Task<List<SesionCajaResumenDto>> ListarAsync(Guid businessId, DateTime from, DateTime to);
-        Task<ServiceResult<SesionCajaDto>> AbrirAsync(Guid businessId, Guid byUserId, AbrirCajaDto dto);
+        // esDueno: solo el dueño elige a otra persona como responsable; los demás abren a su nombre
+        Task<ServiceResult<SesionCajaDto>> AbrirAsync(Guid businessId, Guid byUserId, AbrirCajaDto dto, bool esDueno);
         Task<ServiceResult<SesionCajaDto>> RelevarAsync(Guid businessId, Guid id, Guid byUserId, RelevoCajaDto dto);
         Task<ServiceResult<SesionCajaDto>> MovimientoAsync(Guid businessId, Guid id, Guid byUserId, MovimientoCajaDto dto);
         // Una salida que dejaría la caja en negativo: sin "cubrir" dice cuánto falta; con "cubrir" registra antes el aporte del dueño
@@ -39,7 +41,14 @@ namespace AgendaApp.Services.Contabilidad
 
         // Caja fuerte y pendiente de consignar (T5)
         Task<CajaFuerteDto> CajaFuerteAsync(Guid businessId, DateTime from, DateTime to, bool puedeOperar);
-        Task<ServiceResult<CajaFuerteDto>> ConsignarAsync(Guid businessId, Guid byUserId, ConsignacionDto dto);
+        Task<CajaFuerteDto> CajaFuerteAsync(Guid businessId, DateTime from, DateTime to, bool puedeOperar, Guid callerId, bool esDueno);
+        // Caja fuerte T2: responsable (ver, ofrecer, aceptar, rechazar o cancelar la entrega)
+        Task<CustodiaCajaFuerteDto> CustodiaAsync(Guid businessId, Guid callerId, bool esDueno, bool puedeOperar);
+        Task<ServiceResult<CustodiaCajaFuerteDto>> OfrecerCustodiaAsync(Guid businessId, Guid byUserId, bool esDueno, OfrecerCustodiaDto dto);
+        Task<ServiceResult<CustodiaCajaFuerteDto>> DecidirCustodiaAsync(Guid businessId, Guid id, Guid byUserId, bool esDueno, string decision, string? nota);
+        Task<string?> NombreResponsableCajaFuerteAsync(Guid businessId);
+        // Caja fuerte T3: consignar, entregar a una persona o retiro del dueño (esDueno: el dueño puede aunque no la tenga a cargo)
+        Task<ServiceResult<CajaFuerteDto>> ConsignarAsync(Guid businessId, Guid byUserId, ConsignacionDto dto, bool esDueno = true);
         Task<ServiceResult<CajaFuerteDto>> AnularConsignacionAsync(Guid businessId, Guid id, Guid byUserId, string motivo);
     }
 
@@ -56,9 +65,14 @@ namespace AgendaApp.Services.Contabilidad
         private readonly IPeriodosCerrados _periodos;
         private readonly IAuditoria _audit;
         private readonly IBloqueoContable _bloqueo;
+        private readonly IDestinatarios _destinatarios;
+        private readonly INotificationService _notificaciones;
 
-        public CajaService(AgendaProDbContext context, IPeriodosCerrados periodos, IAuditoria audit, IBloqueoContable bloqueo)
+        public CajaService(AgendaProDbContext context, IPeriodosCerrados periodos, IAuditoria audit, IBloqueoContable bloqueo, IDestinatarios destinatarios,
+            INotificationService notificaciones)
         {
+            _notificaciones = notificaciones;
+            _destinatarios = destinatarios;
             _bloqueo = bloqueo;
             _context = context;
             _periodos = periodos;
@@ -381,14 +395,17 @@ namespace AgendaApp.Services.Contabilidad
             Title = CashNatures.Nombre(m.Nature, m.Type), Detail = DetalleManual(m), Method = Efectivo,
             Amount = m.Type == CashMovementTypes.In ? m.Amount : -m.Amount, Voided = m.VoidedAt != null, VoidReason = m.VoidReason,
             RecordedByName = n(m.RecordedByUserId), CanVoid = abierta && !m.AtClose && m.VoidedAt == null,
-            Nature = m.Nature, Place = m.Place, ReceiverName = m.ReceiverName, Reference = m.Reference, AtClose = m.AtClose
+            Nature = m.Nature, Place = m.Place, ReceiverName = m.ReceiverName, Reference = m.Reference, AtClose = m.AtClose,
+            RecipientKind = TiposDestinatario.De(m.RecipientUserId, m.RecipientId, m.RecipientDocument), RecipientPhone = m.RecipientPhone,
+            RecipientDocument = DatoPersonal.Enmascarar(m.RecipientDocument)
         };
 
         // "Banco · Ref. 123 · Juan · motivo"
         private static string DetalleManual(CashMovement m) => string.Join(" · ", new[]
         {
             m.Place == null ? null : (m.Type == CashMovementTypes.In ? "Desde " : "A ") + CashPlaces.Nombre(m.Place).ToLowerInvariant(),
-            m.ReceiverName, m.Reference == null || Guid.TryParse(m.Reference, out _) ? null : "Ref. " + m.Reference, m.Reason   // un Guid es la salida de un aporte automático (H-35): el motivo ya la nombra
+            m.ReceiverName, m.RecipientDocument == null ? null : "CC " + DatoPersonal.Enmascarar(m.RecipientDocument),
+            m.Reference == null || Guid.TryParse(m.Reference, out _) ? null : "Ref. " + m.Reference, m.Reason   // un Guid es la salida de un aporte automático (H-35): el motivo ya la nombra
         }.Where(x => !string.IsNullOrWhiteSpace(x)));
 
         public Task<EstadoCajaDto> EstadoAsync(Guid businessId, bool puedeOperar) => EstadoAsync(businessId, puedeOperar, false);
@@ -413,8 +430,8 @@ namespace AgendaApp.Services.Contabilidad
                 WithoutCashCount = await _context.AppointmentPayments.CountAsync(p => p.BusinessId == businessId && p.WithoutCash && p.CashSessionId == null && p.VoidedAt == null),
                 WithoutCashAmount = await _context.AppointmentPayments.Where(p => p.BusinessId == businessId && p.WithoutCash && p.CashSessionId == null && p.VoidedAt == null).SumAsync(p => (decimal?)(p.Amount + p.Tip)) ?? 0,
                 Recent = await ListarAsync(businessId, hoy.AddDays(-30), hoy),
-                Team = await _context.Users.AsNoTracking()
-                    .Where(u => u.BusinessId == businessId && u.Active && u.Role != Roles.PlatformAdmin)
+                SafeCustodianName = await NombreResponsableCajaFuerteAsync(businessId),
+                Team = await PuedenTenerCaja(businessId).AsNoTracking()
                     .OrderBy(u => u.Name).Select(u => new PersonaCajaDto { UserId = u.UserId, Name = u.Name }).ToListAsync()
             };
         }
@@ -456,8 +473,15 @@ namespace AgendaApp.Services.Contabilidad
 
         // ──────────────────────────────────────────── Operaciones
 
-        private async Task<bool> EsDelEquipoAsync(Guid businessId, Guid userId) =>
-            await _context.Users.AnyAsync(u => u.UserId == userId && u.BusinessId == businessId && u.Active && u.Role != Roles.PlatformAdmin);
+        // Quién puede responder por la caja (2026-11-21): alguien activo del equipo que sea dueño, opere la caja o gestione
+        // la contabilidad. Es la lista del panel (Team) y la regla al abrir y al relevar.
+        private IQueryable<User> PuedenTenerCaja(Guid businessId) => _context.Users.Where(u =>
+            u.BusinessId == businessId && u.Active && u.Role != Roles.PlatformAdmin
+            && (u.Role == Roles.Owner || u.UserPermissions.Any(p => p.Permission.Code == PermissionCodes.CashOperate
+                                                                  || p.Permission.Code == PermissionCodes.AccountingManage)));
+
+        private Task<bool> PuedeTenerCajaAsync(Guid businessId, Guid userId) =>
+            PuedenTenerCaja(businessId).AnyAsync(u => u.UserId == userId);
 
         private async Task<CashSession?> AbiertaBloqueadaAsync(Guid businessId, Guid id)
         {
@@ -468,12 +492,14 @@ namespace AgendaApp.Services.Contabilidad
             return filas.FirstOrDefault();
         }
 
-        public async Task<ServiceResult<SesionCajaDto>> AbrirAsync(Guid businessId, Guid byUserId, AbrirCajaDto dto)
+        public async Task<ServiceResult<SesionCajaDto>> AbrirAsync(Guid businessId, Guid byUserId, AbrirCajaDto dto, bool esDueno)
         {
             var hoy = FechaColombia.Hoy;
             var responsable = dto.ResponsibleUserId ?? byUserId;
-            if (!await EsDelEquipoAsync(businessId, responsable))
-                return ServiceResult<SesionCajaDto>.BadRequest("El responsable debe ser alguien activo del equipo.");
+            if (!esDueno && responsable != byUserId)
+                return ServiceResult<SesionCajaDto>.BadRequest("Al abrir la caja, la responsable eres tú. Solo el dueño la abre a nombre de otra persona.");
+            if (!await PuedeTenerCajaAsync(businessId, responsable))
+                return ServiceResult<SesionCajaDto>.BadRequest("El responsable debe ser alguien activo del equipo con permiso para operar la caja.");
 
             // 🔒 Protocolo de bloqueo (REGLAS-CONTABLES §10.1): empresa → periodo. Una sola apertura a la vez y nunca
             // dentro de un periodo que se está cerrando (P-21).
@@ -523,8 +549,8 @@ namespace AgendaApp.Services.Contabilidad
             if (await _bloqueo.PeriodoAsync(businessId, (s.BusinessDate, "Esa caja"), (FechaColombia.Hoy, "Hoy")) is { } periodo)
                 return ServiceResult<SesionCajaDto>.Conflict(periodo);
             if (dto.ToUserId == s.ResponsibleUserId) return ServiceResult<SesionCajaDto>.BadRequest("Esa persona ya es la responsable de la caja.");
-            if (!await EsDelEquipoAsync(businessId, dto.ToUserId))
-                return ServiceResult<SesionCajaDto>.BadRequest("Quien recibe debe ser alguien activo del equipo.");
+            if (!await PuedeTenerCajaAsync(businessId, dto.ToUserId))
+                return ServiceResult<SesionCajaDto>.BadRequest("Quien recibe debe ser alguien activo del equipo con permiso para operar la caja.");
 
             var actual = await ArmarAsync(s, await NombresAsync(businessId));
             var contado = Dinero.Redondear(dto.Counted);
@@ -560,8 +586,10 @@ namespace AgendaApp.Services.Contabilidad
             if (naturaleza != CashNatures.CashTransfer) return null;
             if (lugar == null) return sale ? "Di a dónde va el efectivo: caja fuerte, banco o persona." : "Di de dónde viene el efectivo: caja fuerte, banco o persona.";
             if (lugar == CashPlaces.Bank && sale && referencia == null) return "Escribe el número de la consignación.";
-            if (lugar == CashPlaces.Safe && receptor == null) return sale ? "Escribe quién guarda el efectivo en la caja fuerte." : "Escribe quién saca el efectivo de la caja fuerte.";
-            if (lugar == CashPlaces.Person && receptor == null) return sale ? "Escribe quién recibe el efectivo." : "Escribe quién trae el efectivo.";
+            if (lugar == CashPlaces.Safe && receptor == null)
+                return sale ? "La caja fuerte no tiene responsable: asígnala en Caja › Caja fuerte o escribe quién guarda el efectivo." : "Escribe quién saca el efectivo de la caja fuerte.";
+            // Caja fuerte T1: entregar a una persona se valida con el destinatario (IDestinatarios) y la nota
+            if (lugar == CashPlaces.Person && !sale && receptor == null) return "Escribe quién trae el efectivo.";
             return null;
         }
 
@@ -616,6 +644,8 @@ namespace AgendaApp.Services.Contabilidad
             var naturaleza = Limpio(dto.Nature) ?? CashNatures.Other;
             var lugar = naturaleza == CashNatures.CashTransfer ? Limpio(dto.Place) : null;
             var receptor = Limpio(dto.ReceiverName);
+            // Caja fuerte T2: lo que va a (o sale de) la caja fuerte queda a cargo de su responsable
+            if (lugar == CashPlaces.Safe && receptor == null) receptor = await NombreResponsableCajaFuerteAsync(businessId);
             var referencia = Limpio(dto.Reference);
             if (ValidarNaturaleza(dto.Type, naturaleza, lugar, receptor, referencia) is { } malo) return ServiceResult<SesionCajaDto>.BadRequest(malo);
             // 🔒 Protocolo de bloqueo: empresa → sesión → periodo (el día de la caja y hoy)
@@ -626,6 +656,14 @@ namespace AgendaApp.Services.Contabilidad
             if (await _bloqueo.PeriodoAsync(businessId, (s.BusinessDate, "Esa caja"), (FechaColombia.Hoy, "Hoy")) is { } periodo)
                 return ServiceResult<SesionCajaDto>.Conflict(periodo);
             var monto = Dinero.Redondear(dto.Amount);
+            // Caja fuerte T1: entregar a una persona exige a quién (identificado) y por qué
+            Destinatario? quien = null;
+            if (dto.Type == CashMovementTypes.Out && lugar == CashPlaces.Person)
+            {
+                if (!Destinatarios.NotaDeEntrega(dto.Reason)) return ServiceResult<SesionCajaDto>.BadRequest(Destinatarios.PideNota);
+                (quien, var errorQuien) = await _destinatarios.ResolverAsync(businessId, dto.Recipient, byUserId);
+                if (errorQuien != null) return ServiceResult<SesionCajaDto>.BadRequest(errorQuien);
+            }
             if (dto.Type == CashMovementTypes.Out)
             {
                 var esperado = (await ArmarAsync(s, await NombresAsync(businessId))).Expected;
@@ -636,11 +674,12 @@ namespace AgendaApp.Services.Contabilidad
             {
                 MovementId = Guid.NewGuid(), CashSessionId = id, BusinessId = businessId, Type = dto.Type, Amount = monto,
                 Reason = dto.Reason.Trim(), At = DateTime.UtcNow, RecordedByUserId = byUserId,
-                Nature = naturaleza, Place = lugar, ReceiverName = receptor, Reference = referencia
+                Nature = naturaleza, Place = lugar, ReceiverName = quien?.Name ?? receptor, Reference = referencia,
+                RecipientUserId = quien?.UserId, RecipientId = quien?.RecipientId, RecipientPhone = quien?.Phone, RecipientDocument = quien?.Document
             };
             _context.CashMovements.Add(m);
             _audit.Registrar(businessId, byUserId, AuditEntities.CashMovement, m.MovementId, AuditActions.Create, monto, null,
-                new { s.Code, m.Type, m.Amount, m.Reason, m.Nature, m.Place, m.ReceiverName, m.Reference });
+                new { s.Code, m.Type, m.Amount, m.Reason, m.Nature, m.Place, m.ReceiverName, m.Reference, m.RecipientUserId, m.RecipientId });
             await AgendaApp.Middleware.PuntoDePrueba.EsperarAsync();
             await _context.SaveChangesAsync();
             await b.ConfirmarAsync();
@@ -707,13 +746,27 @@ namespace AgendaApp.Services.Contabilidad
                 if (nat is not (CashNatures.CashTransfer or CashNatures.OwnerWithdrawal))
                     return ServiceResult<SesionCajaDto>.BadRequest("Lo que sale al cerrar es un traslado (caja fuerte, banco o persona) o un retiro del dueño.");
                 var lugar = nat == CashNatures.CashTransfer ? Limpio(t.Place) : null;
+                // Caja fuerte T2: lo que va a la caja fuerte queda a cargo de su responsable
+                if (lugar == CashPlaces.Safe && Limpio(t.ReceiverName) == null) t.ReceiverName = await NombreResponsableCajaFuerteAsync(businessId);
                 if (ValidarNaturaleza(CashMovementTypes.Out, nat, lugar, Limpio(t.ReceiverName), Limpio(t.Reference)) is { } malo)
                     return ServiceResult<SesionCajaDto>.BadRequest(malo);
+                // Caja fuerte T1: entregar a una persona al cerrar exige a quién (identificado) y por qué
+                Destinatario? quien = null;
+                if (lugar == CashPlaces.Person)
+                {
+                    if (!Destinatarios.NotaDeEntrega(t.Note)) return ServiceResult<SesionCajaDto>.BadRequest(Destinatarios.PideNota);
+                    (quien, var errorQuien) = await _destinatarios.ResolverAsync(businessId, t.Recipient, byUserId);
+                    if (errorQuien != null) return ServiceResult<SesionCajaDto>.BadRequest(errorQuien);
+                }
+                var porque = Limpio(t.Note);
+                var motivo = porque == null ? $"Al cerrar {s.Code}" : $"Al cerrar {s.Code}: {porque}";
                 traslado = new CashMovement
                 {
                     MovementId = Guid.NewGuid(), CashSessionId = id, BusinessId = businessId, Type = CashMovementTypes.Out, Amount = saleAlCerrar,
-                    Reason = $"Al cerrar {s.Code}", At = DateTime.UtcNow, RecordedByUserId = byUserId, AtClose = true,
-                    Nature = nat, Place = lugar, ReceiverName = Limpio(t.ReceiverName), Reference = Limpio(t.Reference)
+                    Reason = motivo.Length <= 200 ? motivo : motivo[..200],
+                    At = DateTime.UtcNow, RecordedByUserId = byUserId, AtClose = true,
+                    Nature = nat, Place = lugar, ReceiverName = quien?.Name ?? Limpio(t.ReceiverName), Reference = Limpio(t.Reference),
+                    RecipientUserId = quien?.UserId, RecipientId = quien?.RecipientId, RecipientPhone = quien?.Phone, RecipientDocument = quien?.Document
                 };
             }
             var reportados = dto.Reported.Where(r => !string.IsNullOrWhiteSpace(r.Method) && r.Method != Efectivo)
@@ -738,7 +791,8 @@ namespace AgendaApp.Services.Contabilidad
             {
                 _context.CashMovements.Add(traslado);
                 _audit.Registrar(businessId, byUserId, AuditEntities.CashMovement, traslado.MovementId, AuditActions.Create, saleAlCerrar, null,
-                    new { s.Code, traslado.Type, traslado.Amount, traslado.Reason, traslado.Nature, traslado.Place, traslado.ReceiverName, traslado.Reference, traslado.AtClose });
+                    new { s.Code, traslado.Type, traslado.Amount, traslado.Reason, traslado.Nature, traslado.Place, traslado.ReceiverName, traslado.Reference, traslado.AtClose,
+                        traslado.RecipientUserId, traslado.RecipientId });
             }
             // T9: el acta completa queda en la foto (cifras, medios con lo reportado, movimientos, relevos y el traslado)
             var nombresCierre = await NombresAsync(businessId);
@@ -799,11 +853,155 @@ namespace AgendaApp.Services.Contabilidad
             }).ToList();
         }
 
-        // ──────────────────────────────────────────── Caja fuerte y pendiente de consignar (T5)
-        // Pendiente = traslados de las cajas a la caja fuerte − lo que volvió de la caja fuerte a una caja − consignaciones.
-        // Es todo el historial (no depende del rango); el rango solo filtra la lista y los subtotales.
+        // ──────────────────────────────────────────── Responsable de la caja fuerte (Caja fuerte T2)
+        // La responsable es la de la última entrega aceptada. Pasarla: quien la tiene o el dueño la ofrece (si no la tiene
+        // nadie, también quien opera la caja) a otra persona habilitada con el conteo; quien recibe acepta o rechaza.
 
-        private async Task<decimal> PendienteConsignarAsync(Guid businessId)
+        private Task<SafeCustodyHandover?> UltimaAceptadaAsync(Guid businessId) =>
+            _context.SafeCustodyHandovers.AsNoTracking()
+                .Where(h => h.BusinessId == businessId && h.Status == SafeCustodyStatus.Accepted)
+                .OrderByDescending(h => h.DecidedAt).FirstOrDefaultAsync();
+
+        public async Task<string?> NombreResponsableCajaFuerteAsync(Guid businessId)
+        {
+            var h = await UltimaAceptadaAsync(businessId);
+            return h == null ? null : await _context.Users.AsNoTracking().Where(u => u.UserId == h.ToUserId).Select(u => u.Name).FirstOrDefaultAsync();
+        }
+
+        private static string Link => "contabilidad?pestana=caja";
+
+        public async Task<CustodiaCajaFuerteDto> CustodiaAsync(Guid businessId, Guid callerId, bool esDueno, bool puedeOperar)
+        {
+            var nombres = await NombresAsync(businessId);
+            string N(Guid? u) => u is Guid g ? nombres.GetValueOrDefault(g) ?? "Alguien" : "";
+            var filas = await _context.SafeCustodyHandovers.AsNoTracking().Where(h => h.BusinessId == businessId)
+                .OrderByDescending(h => h.RequestedAt).ToListAsync();
+            var aceptadas = filas.Where(h => h.Status == SafeCustodyStatus.Accepted).OrderBy(h => h.DecidedAt).ToList();
+            var actual = aceptadas.LastOrDefault();
+            var pendiente = filas.FirstOrDefault(h => h.Status == SafeCustodyStatus.Pending);
+            EntregaCustodiaDto Dto(SafeCustodyHandover h)
+            {
+                var i = aceptadas.IndexOf(h);
+                return new EntregaCustodiaDto
+                {
+                    Id = h.HandoverId, FromUserId = h.FromUserId, FromName = h.FromUserId == null ? null : N(h.FromUserId), ToUserId = h.ToUserId,
+                    ToName = N(h.ToUserId), Expected = h.Expected, Counted = h.Counted, Difference = h.Difference, Note = h.Note, Status = h.Status,
+                    RequestedAt = h.RequestedAt, RequestedByName = N(h.RequestedByUserId), DecidedAt = h.DecidedAt, DecisionNote = h.DecisionNote,
+                    Until = i >= 0 && i + 1 < aceptadas.Count ? aceptadas[i + 1].DecidedAt : null
+                };
+            }
+            var puedeOfrecer = puedeOperar && pendiente == null && (esDueno || actual == null || actual.ToUserId == callerId);
+            return new CustodiaCajaFuerteDto
+            {
+                InSafe = await PendienteConsignarAsync(businessId),
+                Current = actual == null ? null : new ResponsableCajaFuerteDto { UserId = actual.ToUserId, Name = N(actual.ToUserId), Since = actual.DecidedAt!.Value },
+                Pending = pendiente == null ? null : Dto(pendiente),
+                History = filas.Select(Dto).ToList(),
+                CanOffer = puedeOfrecer,
+                CanDecide = pendiente != null && pendiente.ToUserId == callerId,
+                CanCancel = pendiente != null && (esDueno || pendiente.RequestedByUserId == callerId),
+                Candidates = await PuedenTenerCaja(businessId).AsNoTracking().Where(u => actual == null || u.UserId != actual.ToUserId)
+                    .OrderBy(u => u.Name).Select(u => new PersonaCajaDto { UserId = u.UserId, Name = u.Name }).ToListAsync()
+            };
+        }
+
+        public async Task<ServiceResult<CustodiaCajaFuerteDto>> OfrecerCustodiaAsync(Guid businessId, Guid byUserId, bool esDueno, OfrecerCustodiaDto dto)
+        {
+            // 🔒 Protocolo de bloqueo: empresa (una sola entrega pendiente a la vez y el conteo contra lo que hay)
+            await using var b = await _bloqueo.EntrarAsync(businessId);
+            if (await _context.SafeCustodyHandovers.AnyAsync(h => h.BusinessId == businessId && h.Status == SafeCustodyStatus.Pending))
+                return ServiceResult<CustodiaCajaFuerteDto>.Conflict("Ya hay una entrega de la caja fuerte esperando respuesta: que la acepten o cancélala primero.");
+            var actual = await UltimaAceptadaAsync(businessId);
+            if (!esDueno && actual != null && actual.ToUserId != byUserId)
+                return ServiceResult<CustodiaCajaFuerteDto>.Unauthorized("La caja fuerte la pasa quien la tiene a cargo o el dueño.");
+            if (actual != null && actual.ToUserId == dto.ToUserId)
+                return ServiceResult<CustodiaCajaFuerteDto>.BadRequest("Esa persona ya tiene la caja fuerte a cargo.");
+            if (!await PuedeTenerCajaAsync(businessId, dto.ToUserId))
+                return ServiceResult<CustodiaCajaFuerteDto>.BadRequest("Quien recibe debe ser alguien activo del equipo con permiso para operar la caja.");
+
+            var esperado = await PendienteConsignarAsync(businessId);
+            var contado = Dinero.Redondear(dto.Counted);
+            var diferencia = contado - esperado;
+            if (diferencia != 0 && !NotaDeDiferencia(dto.Note))
+                return ServiceResult<CustodiaCajaFuerteDto>.BadRequest(
+                    $"{(diferencia > 0 ? $"Sobran {Pesos(diferencia)}" : $"Faltan {Pesos(-diferencia)}")} frente a lo que debería haber en la caja fuerte ({Pesos(esperado)}). {ExplicaDiferencia}");
+
+            var h = new SafeCustodyHandover
+            {
+                HandoverId = Guid.NewGuid(), BusinessId = businessId, FromUserId = actual?.ToUserId, ToUserId = dto.ToUserId,
+                Expected = esperado, Counted = contado, Difference = diferencia, Note = Limpio(dto.Note), Status = SafeCustodyStatus.Pending,
+                RequestedAt = DateTime.UtcNow, RequestedByUserId = byUserId
+            };
+            _context.SafeCustodyHandovers.Add(h);
+            _audit.Registrar(businessId, byUserId, AuditEntities.SafeCustody, h.HandoverId, AuditActions.Handover, contado, null,
+                new { h.FromUserId, h.ToUserId, h.Expected, h.Counted, h.Difference, h.Status }, h.Note);
+            var nombres = await NombresAsync(businessId);
+            await _notificaciones.NotifyAsync(businessId, new[] { dto.ToUserId }, NotificationTypes.SafeCustodyOffered,
+                "Te pasan la caja fuerte", $"{nombres.GetValueOrDefault(byUserId) ?? "Alguien"} te entrega la caja fuerte con {Pesos(contado)}. Cuéntala y acéptala o recházala.",
+                Link, null, byUserId);
+            await AgendaApp.Middleware.PuntoDePrueba.EsperarAsync();
+            await _context.SaveChangesAsync();
+            await b.ConfirmarAsync();
+            return ServiceResult<CustodiaCajaFuerteDto>.Ok(await CustodiaAsync(businessId, byUserId, esDueno, true));
+        }
+
+        // Aceptar (acepto lo contado) o rechazar (con motivo) la entrega que es para mí; cancelar la que ofrecí (o el dueño)
+        public async Task<ServiceResult<CustodiaCajaFuerteDto>> DecidirCustodiaAsync(Guid businessId, Guid id, Guid byUserId, bool esDueno, string decision, string? nota)
+        {
+            await using var b = await _bloqueo.EntrarAsync(businessId);
+            var h = await _context.SafeCustodyHandovers.FirstOrDefaultAsync(x => x.HandoverId == id && x.BusinessId == businessId);
+            if (h == null) return ServiceResult<CustodiaCajaFuerteDto>.NotFound("Entrega no encontrada.");
+            if (h.Status != SafeCustodyStatus.Pending) return ServiceResult<CustodiaCajaFuerteDto>.Conflict("Esa entrega ya tuvo respuesta.");
+            nota = Limpio(nota);
+            switch (decision)
+            {
+                case SafeCustodyStatus.Accepted:
+                case SafeCustodyStatus.Rejected:
+                    if (h.ToUserId != byUserId) return ServiceResult<CustodiaCajaFuerteDto>.Unauthorized("Solo quien recibe la caja fuerte la acepta o la rechaza.");
+                    if (decision == SafeCustodyStatus.Rejected && (nota?.Length ?? 0) < 10)
+                        return ServiceResult<CustodiaCajaFuerteDto>.BadRequest("Escribe por qué no la recibes (al menos 10 caracteres), por ejemplo: «No cuadra lo contado, faltan billetes».");
+                    // Al aceptar, lo que hay pudo cambiar desde que se ofreció: se acepta lo contado
+                    if (decision == SafeCustodyStatus.Accepted && !await PuedeTenerCajaAsync(businessId, byUserId))
+                        return ServiceResult<CustodiaCajaFuerteDto>.BadRequest("Ya no tienes permiso para operar la caja: pídele al dueño el permiso antes de aceptar.");
+                    break;
+                case SafeCustodyStatus.Cancelled:
+                    if (!esDueno && h.RequestedByUserId != byUserId)
+                        return ServiceResult<CustodiaCajaFuerteDto>.Unauthorized("La cancela quien la ofreció o el dueño.");
+                    break;
+                default:
+                    return ServiceResult<CustodiaCajaFuerteDto>.BadRequest("Decisión no válida.");
+            }
+            var antes = new { h.Status };
+            h.Status = decision;
+            h.DecidedAt = DateTime.UtcNow;
+            h.DecidedByUserId = byUserId;
+            h.DecisionNote = nota;
+            _audit.Registrar(businessId, byUserId, AuditEntities.SafeCustody, h.HandoverId,
+                decision == SafeCustodyStatus.Cancelled ? AuditActions.Void : AuditActions.Decide, h.Counted, antes,
+                new { h.FromUserId, h.ToUserId, h.Counted, h.Status }, nota);
+            if (decision != SafeCustodyStatus.Cancelled)
+            {
+                var nombres = await NombresAsync(businessId);
+                var quien = nombres.GetValueOrDefault(byUserId) ?? "Alguien";
+                await _notificaciones.NotifyAsync(businessId, new[] { h.RequestedByUserId }, NotificationTypes.SafeCustodyDecided,
+                    decision == SafeCustodyStatus.Accepted ? $"{quien} recibió la caja fuerte" : $"{quien} no recibió la caja fuerte",
+                    decision == SafeCustodyStatus.Accepted ? $"Desde ahora la caja fuerte ({Pesos(h.Counted)}) está a su cargo." : $"Motivo: {nota}",
+                    Link, null, byUserId);
+            }
+            await AgendaApp.Middleware.PuntoDePrueba.EsperarAsync();
+            await _context.SaveChangesAsync();
+            await b.ConfirmarAsync();
+            return ServiceResult<CustodiaCajaFuerteDto>.Ok(await CustodiaAsync(businessId, byUserId, esDueno, true));
+        }
+
+        // ──────────────────────────────────────────── Caja fuerte (T5; salidas en Caja fuerte T3)
+        // En la caja fuerte = traslados de las cajas a la caja fuerte − lo que volvió a una caja − salidas (consignaciones,
+        // entregas a personas y retiros del dueño). Es todo el historial (no depende del rango); el rango solo filtra la lista
+        // y los subtotales.
+
+        private Task<decimal> PendienteConsignarAsync(Guid businessId) => EnCajaFuerteAsync(businessId);
+
+        private async Task<decimal> EnCajaFuerteAsync(Guid businessId)
         {
             var mov = await _context.CashMovements.AsNoTracking()
                 .Where(m => m.BusinessId == businessId && m.Place == CashPlaces.Safe && m.VoidedAt == null)
@@ -813,7 +1011,19 @@ namespace AgendaApp.Services.Contabilidad
             return mov - consignado;
         }
 
-        public async Task<CajaFuerteDto> CajaFuerteAsync(Guid businessId, DateTime from, DateTime to, bool puedeOperar)
+        public Task<CajaFuerteDto> CajaFuerteAsync(Guid businessId, DateTime from, DateTime to, bool puedeOperar) =>
+            CajaFuerteAsync(businessId, from, to, puedeOperar, Guid.Empty, false);
+
+        // Saca dinero la responsable o el dueño; si no la tiene nadie, quien opera la caja
+        private async Task<bool> PuedeSacarAsync(Guid businessId, Guid callerId, bool esDueno, bool puedeOperar)
+        {
+            if (!puedeOperar) return false;
+            if (esDueno) return true;
+            var actual = await UltimaAceptadaAsync(businessId);
+            return actual == null || actual.ToUserId == callerId;
+        }
+
+        public async Task<CajaFuerteDto> CajaFuerteAsync(Guid businessId, DateTime from, DateTime to, bool puedeOperar, Guid callerId, bool esDueno)
         {
             var desde = from.Date; var hasta = to.Date;
             var nombres = await NombresAsync(businessId);
@@ -836,7 +1046,9 @@ namespace AgendaApp.Services.Contabilidad
                 RecordedByName = N(r.m.RecordedByUserId), Voided = r.m.VoidedAt != null, VoidReason = r.m.VoidReason
             }).Concat(deps.Select(d => new MovimientoCajaFuerteDto
             {
-                Id = d.DepositId, Kind = "Consignacion", At = d.RecordedAt, Date = d.Date, Amount = -d.Amount, Reference = d.Reference,
+                Id = d.DepositId, Kind = d.Kind switch { SafeOutKinds.Person => "Entrega", SafeOutKinds.OwnerWithdrawal => "Retiro", _ => "Consignacion" },
+                At = d.RecordedAt, Date = d.Date, Amount = -d.Amount, Reference = d.Reference, ReceiverName = d.ReceiverName,
+                RecipientDocument = DatoPersonal.Enmascarar(d.RecipientDocument),
                 Note = d.Note, RecordedByName = N(d.RecordedByUserId), Voided = d.VoidedAt != null, VoidReason = d.VoidReason,
                 CanVoid = puedeOperar && d.VoidedAt == null
             })).OrderByDescending(i => i.At).ToList();
@@ -847,35 +1059,67 @@ namespace AgendaApp.Services.Contabilidad
                 Pending = await PendienteConsignarAsync(businessId),
                 InRange = vig.Where(r => r.m.Type == CashMovementTypes.Out).Sum(r => r.m.Amount),
                 OutRange = vig.Where(r => r.m.Type == CashMovementTypes.In).Sum(r => r.m.Amount),
-                DepositedRange = deps.Where(d => d.VoidedAt == null).Sum(d => d.Amount),
+                DepositedRange = deps.Where(d => d.VoidedAt == null && d.Kind == SafeOutKinds.Bank).Sum(d => d.Amount),
+                DeliveredRange = deps.Where(d => d.VoidedAt == null && d.Kind == SafeOutKinds.Person).Sum(d => d.Amount),
+                WithdrawnRange = deps.Where(d => d.VoidedAt == null && d.Kind == SafeOutKinds.OwnerWithdrawal).Sum(d => d.Amount),
+                CanTakeOut = await PuedeSacarAsync(businessId, callerId, esDueno, puedeOperar),
                 ToBankDirect = movs.Where(r => r.m.Place == CashPlaces.Bank && r.m.Type == CashMovementTypes.Out && r.m.VoidedAt == null).Sum(r => r.m.Amount),
                 CanOperate = puedeOperar,
                 Items = items
             };
         }
 
-        public async Task<ServiceResult<CajaFuerteDto>> ConsignarAsync(Guid businessId, Guid byUserId, ConsignacionDto dto)
+        public async Task<ServiceResult<CajaFuerteDto>> ConsignarAsync(Guid businessId, Guid byUserId, ConsignacionDto dto, bool esDueno = true)
         {
             var hoy = FechaColombia.Hoy;
-            // 🔒 Protocolo de bloqueo: empresa → periodo (hoy). Con la empresa bloqueada, el pendiente no cambia mientras tanto.
+            var tipo = Limpio(dto.Kind) ?? SafeOutKinds.Bank;
+            if (!SafeOutKinds.Todos.Contains(tipo)) return ServiceResult<CajaFuerteDto>.BadRequest("Salida no válida: consignar, entregar a una persona o retiro del dueño.");
+            var referencia = Limpio(dto.Reference);
+            var nota = Limpio(dto.Note);
+            if (tipo == SafeOutKinds.Bank && (referencia?.Length ?? 0) < 3) return ServiceResult<CajaFuerteDto>.BadRequest("Escribe el número de la consignación.");
+            if (tipo == SafeOutKinds.Person && !Destinatarios.NotaDeEntrega(nota)) return ServiceResult<CajaFuerteDto>.BadRequest(Destinatarios.PideNota);
+
+            // 🔒 Protocolo de bloqueo: empresa → periodo (hoy). Con la empresa bloqueada, lo que hay no cambia mientras tanto.
             await using var b = await _bloqueo.EntrarAsync(businessId, (hoy, "Hoy"));
             if (b.Bloqueado) return ServiceResult<CajaFuerteDto>.Conflict(b.Error!);
+            if (!await PuedeSacarAsync(businessId, byUserId, esDueno, true))
+                return ServiceResult<CajaFuerteDto>.Unauthorized("Saca dinero de la caja fuerte quien la tiene a cargo o el dueño.");
             var monto = Dinero.Redondear(dto.Amount);
-            var pendiente = await PendienteConsignarAsync(businessId);
-            if (monto > pendiente)
-                return ServiceResult<CajaFuerteDto>.BadRequest($"En la caja fuerte hay {Pesos(pendiente)} pendientes de consignar.");
+            var hay = await EnCajaFuerteAsync(businessId);
+            if (monto > hay)
+                return ServiceResult<CajaFuerteDto>.BadRequest($"En la caja fuerte hay {Pesos(hay)}.");
+
+            // A quién: una persona (equipo, de confianza u otra, identificada) o, en un retiro, un dueño del equipo
+            Destinatario? quien = null;
+            if (tipo == SafeOutKinds.Person)
+            {
+                (quien, var error) = await _destinatarios.ResolverAsync(businessId, dto.Recipient, byUserId);
+                if (error != null) return ServiceResult<CajaFuerteDto>.BadRequest(error);
+            }
+            else if (tipo == SafeOutKinds.OwnerWithdrawal)
+            {
+                var dueno = dto.Recipient?.UserId is Guid u
+                    ? await _context.Users.AsNoTracking().Where(x => x.UserId == u && x.BusinessId == businessId && x.Active && x.Role == Roles.Owner)
+                        .Select(x => new { x.UserId, x.Name }).FirstOrDefaultAsync()
+                    : null;
+                if (dueno == null) return ServiceResult<CajaFuerteDto>.BadRequest("Elige qué dueño hace el retiro.");
+                quien = new Destinatario(dueno.Name, dueno.UserId, null, null, null);
+            }
+
             var d = new SafeDeposit
             {
-                DepositId = Guid.NewGuid(), BusinessId = businessId, Date = hoy, Amount = monto, Reference = dto.Reference.Trim(),
-                Note = Limpio(dto.Note), RecordedAt = DateTime.UtcNow, RecordedByUserId = byUserId
+                DepositId = Guid.NewGuid(), BusinessId = businessId, Date = hoy, Amount = monto, Kind = tipo, Reference = referencia,
+                Note = nota, RecordedAt = DateTime.UtcNow, RecordedByUserId = byUserId,
+                ReceiverName = quien?.Name, RecipientUserId = quien?.UserId, RecipientId = quien?.RecipientId,
+                RecipientPhone = quien?.Phone, RecipientDocument = quien?.Document
             };
             _context.SafeDeposits.Add(d);
             _audit.Registrar(businessId, byUserId, AuditEntities.SafeDeposit, d.DepositId, AuditActions.Create, monto, null,
-                new { Date = hoy.ToString("yyyy-MM-dd"), d.Amount, d.Reference, d.Note, PendingBefore = pendiente });
+                new { Date = hoy.ToString("yyyy-MM-dd"), d.Kind, d.Amount, d.Reference, d.Note, d.ReceiverName, d.RecipientUserId, d.RecipientId, InSafeBefore = hay });
             await AgendaApp.Middleware.PuntoDePrueba.EsperarAsync();
             await _context.SaveChangesAsync();
             await b.ConfirmarAsync();
-            return ServiceResult<CajaFuerteDto>.Ok(await CajaFuerteAsync(businessId, hoy.AddDays(-30), hoy, true));
+            return ServiceResult<CajaFuerteDto>.Ok(await CajaFuerteAsync(businessId, hoy.AddDays(-30), hoy, true, byUserId, esDueno));
         }
 
         public async Task<ServiceResult<CajaFuerteDto>> AnularConsignacionAsync(Guid businessId, Guid id, Guid byUserId, string motivo)
@@ -884,15 +1128,15 @@ namespace AgendaApp.Services.Contabilidad
             // 🔒 Protocolo de bloqueo: empresa → periodo (el día de la consignación y hoy) → registro
             await using var b = await _bloqueo.EntrarAsync(businessId);
             var d = await _context.SafeDeposits.FirstOrDefaultAsync(x => x.DepositId == id && x.BusinessId == businessId);
-            if (d == null) return ServiceResult<CajaFuerteDto>.NotFound("Consignación no encontrada.");
+            if (d == null) return ServiceResult<CajaFuerteDto>.NotFound("Salida de la caja fuerte no encontrada.");
             if (await _bloqueo.PeriodoAsync(businessId, (d.Date, "Esa consignación"), (hoy, "Hoy")) is { } periodo)
                 return ServiceResult<CajaFuerteDto>.Conflict(periodo);
-            if (d.VoidedAt != null) return ServiceResult<CajaFuerteDto>.Conflict("Esa consignación ya estaba anulada.");
+            if (d.VoidedAt != null) return ServiceResult<CajaFuerteDto>.Conflict("Esa salida ya estaba anulada.");
             d.VoidedAt = DateTime.UtcNow;
             d.VoidReason = motivo.Trim();
             d.VoidedByUserId = byUserId;
             _audit.Registrar(businessId, byUserId, AuditEntities.SafeDeposit, d.DepositId, AuditActions.Void, d.Amount,
-                new { Date = d.Date.ToString("yyyy-MM-dd"), d.Amount, d.Reference }, null, d.VoidReason);
+                new { Date = d.Date.ToString("yyyy-MM-dd"), d.Kind, d.Amount, d.Reference, d.ReceiverName }, null, d.VoidReason);
             await AgendaApp.Middleware.PuntoDePrueba.EsperarAsync();
             await _context.SaveChangesAsync();
             await b.ConfirmarAsync();

@@ -209,6 +209,9 @@ namespace AgendaApp.Dtos
         public string? Reference { get; set; }
         public string? Note { get; set; }
         public string? RecordedByName { get; set; }
+        [System.Text.Json.Serialization.JsonIgnore] public Guid? RecordedByUserId { get; set; }
+        // Lo registró quien pregunta (quien solo registra gastos edita o anula solo los suyos de hoy)
+        public bool Mine { get; set; }
         public DateTime CreatedAt { get; set; }
         public DateTime? VoidedAt { get; set; }
         public string? VoidReason { get; set; }
@@ -599,6 +602,18 @@ namespace AgendaApp.Dtos
         public DateTime? MinDate { get; set; }
         // Ajustes posteriores de cierres anteriores que entran en este
         public int LaterAdjustments { get; set; }
+        // Cierre como cuadre (2026-11-21): la caja abierta, lo que queda en la caja fuerte al final del periodo (debe ser 0
+        // para cerrar) y la base que quedó en la última caja cerrada
+        public CuadreEfectivoDto Cash { get; set; } = new();
+    }
+
+    public class CuadreEfectivoDto
+    {
+        public Guid? OpenSessionId { get; set; }
+        public string? OpenSessionCode { get; set; }
+        public decimal SafeBalance { get; set; }
+        public string? SafeCustodian { get; set; }
+        public decimal CashRetained { get; set; }
     }
 
     public class AjustePosteriorCrearDto
@@ -683,6 +698,8 @@ namespace AgendaApp.Dtos
         public List<AjustePosteriorDto> LaterAdjustments { get; set; } = new();
         // T15: cierres anulados antes que cubrían parte de este periodo (estuvo cerrado y se reabrió)
         public List<CierreReabiertoDto> Reopened { get; set; } = new();
+        // Caja fuerte T4: "¿Dónde está el dinero?" del periodo, tal como estaba al cerrar (null en cierres anteriores)
+        public FlujoDineroDto? MoneyFlow { get; set; }
     }
 
     public class AnularCierreDto
@@ -840,5 +857,62 @@ namespace AgendaApp.Dtos
         public DateTime? VoidedAt { get; set; }
         public string? VoidReason { get; set; }
         public bool CanVoid { get; set; }
+    }
+
+    // ── Caja fuerte T4: "¿Dónde está el dinero?" de un periodo (FlujoDineroService)
+    public class FlujoDineroDto
+    {
+        public DateTime From { get; set; }
+        public DateTime To { get; set; }
+        public ResultadoFlujoDto Result { get; set; } = new();
+        // Efectivo: lo que entró, lo que salió para operar y a dónde fue el resto
+        public List<LineaFlujoDto> CashIn { get; set; } = new();
+        public List<LineaFlujoDto> CashOperating { get; set; } = new();
+        public decimal Deposited { get; set; }
+        public List<EntregaPersonaDto> Delivered { get; set; } = new();
+        public List<EntregaPersonaDto> OwnerWithdrawals { get; set; } = new();
+        public decimal OtherOut { get; set; }
+        public decimal CountDifferences { get; set; }      // sobrantes (+) y faltantes (−) de los arqueos
+        public decimal OpeningDifferences { get; set; }    // bases distintas de lo que quedó (incluye la primera base)
+        public decimal AfterCloseChanges { get; set; }     // cambios en cajas cerradas después de su acta (debería ser 0)
+        public decimal CashStart { get; set; }
+        public decimal CashEnd { get; set; }
+        public decimal SafeStart { get; set; }
+        public decimal SafeEnd { get; set; }
+        public string? SafeCustodian { get; set; }
+        public bool HasOpenCash { get; set; }
+        public int Sessions { get; set; }
+        // Lo que el cuadre no explica (debería ser 0; si no, se muestra)
+        public decimal Gap { get; set; }
+        // Medios digitales (por fecha real)
+        public List<LineaFlujoDto> DigitalIn { get; set; } = new();
+        public decimal DigitalExpenses { get; set; }
+        public decimal DigitalTeam { get; set; }
+        public List<string> Notes { get; set; } = new();
+    }
+
+    public class ResultadoFlujoDto
+    {
+        public decimal ServicesCollected { get; set; }
+        public decimal Expenses { get; set; }
+        public decimal TeamCost { get; set; }
+        public decimal OperatingResult { get; set; }
+        public decimal Receivables { get; set; }
+        public decimal WithoutCash { get; set; }
+    }
+
+    public class LineaFlujoDto
+    {
+        public string Concept { get; set; } = "";
+        public decimal Amount { get; set; }
+    }
+
+    public class EntregaPersonaDto
+    {
+        public string Name { get; set; } = "";
+        public string? Kind { get; set; }        // Equipo | Confianza | Otra (null: registros anteriores con solo el nombre)
+        public string? Document { get; set; }    // enmascarada
+        public decimal Amount { get; set; }
+        public int Count { get; set; }
     }
 }

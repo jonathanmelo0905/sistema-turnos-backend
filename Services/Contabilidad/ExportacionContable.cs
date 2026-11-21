@@ -24,7 +24,7 @@ namespace AgendaApp.Services.Contabilidad
 
     public class ExportacionContable : IExportacionContable
     {
-        public const string VersionEsquema = "1.4";
+        public const string VersionEsquema = "1.5";
         public const int MaxDias = 366;
         private static readonly CultureInfo Inv = CultureInfo.InvariantCulture;
 
@@ -386,7 +386,7 @@ namespace AgendaApp.Services.Contabilidad
                 {
                     p.PayoutId, p.ClosureWorkerId, Numero = _db.PayClosureWorkers.Where(w => w.ClosureWorkerId == p.ClosureWorkerId).Select(w => w.Closure.Number).FirstOrDefault(),
                     Seq = _db.PayClosureWorkers.Where(w => w.ClosureWorkerId == p.ClosureWorkerId).Select(w => w.Seq).FirstOrDefault(),
-                    p.UserId, p.PaidOn, p.CreatedAt, p.Amount, p.Method, p.Reference, p.IsRetroactive, p.CashSessionId, p.Note, p.RecordedByUserId, p.VoidedAt, p.VoidReason
+                    p.UserId, p.PaidOn, p.CreatedAt, p.Amount, p.Method, p.Reference, p.IsRetroactive, p.CashSessionId, p.Note, p.RecordedByUserId, p.VoidedAt, p.VoidReason, p.Source
                 }).ToListAsync();
             archivos.Add(Tabla("pagos_personal.csv", "Pagos de las liquidaciones por fecha del pago.", pagos,
                 new("pago_id", "Identificador", x => x.PayoutId),
@@ -401,6 +401,7 @@ namespace AgendaApp.Services.Contabilidad
                 new("referencia", "Referencia", x => x.Reference),
                 new("retroactivo", "Pago hecho antes de usar Azuenda, registrado después", x => SiNo(x.IsRetroactive)),
                 new("sesion_caja", "Caja de la que salió (efectivo de hoy)", x => Caja(x.CashSessionId)),
+                new("origen", "De dónde salió la plata: la dueña (de lo que recibió en el cuadre), la caja o las cuentas de la empresa", x => PayoutSources.Nombre(x.Source)),
                 new("nota", "Nota", x => x.Note),
                 new("registrado_por", "Quien lo registró", x => Nombre(x.RecordedByUserId)),
                 new("estado", "vigente o anulado", x => Estado(x.VoidedAt)),
@@ -461,14 +462,16 @@ namespace AgendaApp.Services.Contabilidad
             var consignaciones = await _db.SafeDeposits.AsNoTracking().Where(d => d.BusinessId == businessId && d.Date >= from && d.Date <= to).OrderBy(d => d.Date).ToListAsync();
             var filasMov = movimientos.Select(m => new FilaMov(m.MovementId, Caja(m.CashSessionId), Utc(m.At), m.Type, m.Nature, m.Amount, m.Place, m.ReceiverName,
                     m.Reference, m.Reason, m.AtClose, Nombre(m.RecordedByUserId), Estado(m.VoidedAt), m.VoidReason))
-                .Concat(consignaciones.Select(d => new FilaMov(d.DepositId, null, Fecha(d.Date), "Out", "Consignación (caja fuerte → banco)", d.Amount, "Banco", null,
+                .Concat(consignaciones.Select(d => new FilaMov(d.DepositId, null, Fecha(d.Date), "Out",
+                    d.Kind switch { SafeOutKinds.Person => "Entrega desde la caja fuerte (traslado a persona)", SafeOutKinds.OwnerWithdrawal => "Retiro del dueño desde la caja fuerte", _ => "Consignación (caja fuerte → banco)" },
+                    d.Amount, d.Kind switch { SafeOutKinds.Person => "Persona", SafeOutKinds.OwnerWithdrawal => null, _ => "Banco" }, d.ReceiverName,
                     d.Reference, d.Note ?? "", false, Nombre(d.RecordedByUserId), Estado(d.VoidedAt), d.VoidReason)));
-            archivos.Add(Tabla("movimientos_caja.csv", "Movimientos manuales de las cajas del periodo, lo que salió al cerrar y las consignaciones de la caja fuerte.", filasMov,
+            archivos.Add(Tabla("movimientos_caja.csv", "Movimientos manuales de las cajas del periodo, lo que salió al cerrar y las salidas de la caja fuerte (consignaciones, entregas a personas y retiros del dueño).", filasMov,
                 new("movimiento_id", "Identificador", x => x.Id),
-                new("caja", "Caja (vacío en las consignaciones)", x => x.Caja),
-                new("fecha", "Hora (UTC) del movimiento o fecha de la consignación", x => x.Fecha),
+                new("caja", "Caja (vacío en las salidas de la caja fuerte)", x => x.Caja),
+                new("fecha", "Hora (UTC) del movimiento o fecha de la salida de la caja fuerte", x => x.Fecha),
                 new("tipo", "Entra o Sale", x => Es_(x.Tipo)),
-                new("naturaleza", "Traslado de efectivo, aporte o retiro del dueño, otro o consignación", x => Es_(x.Naturaleza)),
+                new("naturaleza", "Traslado de efectivo, aporte o retiro del dueño, otro, consignación, entrega o retiro desde la caja fuerte", x => Es_(x.Naturaleza)),
                 new("valor", "Valor", x => x.Valor),
                 new("lugar", "A dónde fue (caja fuerte, banco, una persona)", x => Es_(x.Lugar)),
                 new("recibe", "Quién recibió", x => x.Recibe),

@@ -655,6 +655,28 @@ namespace AgendaApp.Services.Contabilidad
         public Task<ServiceResult<CierreVistaDto>> VistaPreviaAsync(Guid businessId, CierrePedidoDto pedido) =>
             VistaPreviaInternaAsync(businessId, pedido, null);
 
+        // Cierre como cuadre (REGLAS §6.7, 2026-11-21): lo que hay en la caja fuerte al final del día `hasta` (traslados por el
+        // día de su caja − salidas por su fecha) y quién la tiene a cargo. El cierre exige que quede en cero.
+        private async Task<(decimal Saldo, string? Responsable)> CajaFuerteAlAsync(Guid businessId, DateTime hasta)
+        {
+            var traslados = await _context.CashMovements.AsNoTracking()
+                .Where(m => m.BusinessId == businessId && m.Place == CashPlaces.Safe && m.VoidedAt == null)
+                .Join(_context.CashSessions, m => m.CashSessionId, x => x.CashSessionId, (m, x) => new { m.Type, m.Amount, x.BusinessDate })
+                .Where(r => r.BusinessDate <= hasta)
+                .SumAsync(r => r.Type == CashMovementTypes.Out ? r.Amount : -r.Amount);
+            var salidas = await _context.SafeDeposits.AsNoTracking()
+                .Where(d => d.BusinessId == businessId && d.VoidedAt == null && d.Date <= hasta).SumAsync(d => (decimal?)d.Amount) ?? 0;
+            var responsable = await _context.SafeCustodyHandovers.AsNoTracking()
+                .Where(h => h.BusinessId == businessId && h.Status == SafeCustodyStatus.Accepted).OrderByDescending(h => h.DecidedAt)
+                .Join(_context.Users, h => h.ToUserId, u => u.UserId, (h, u) => u.Name).FirstOrDefaultAsync();
+            return (traslados - salidas, responsable);
+        }
+
+        private static string AvisoCajaFuerte(decimal saldo, string? responsable, DateTime to) =>
+            $"En la caja fuerte quedan {CalculoPago.Pesos(saldo)}{(responsable == null ? "" : $" (a cargo de {responsable})")}. " +
+            "Entrégalos, consígnalos o retíralos antes de cerrar: el cierre es el cuadre y la caja fuerte queda en cero." +
+            (to < FechaColombia.Hoy ? " La entrega queda con fecha de hoy: incluye hoy en el cierre." : "");
+
         private async Task<ServiceResult<CierreVistaDto>> VistaPreviaInternaAsync(Guid businessId, CierrePedidoDto pedido, Guid? reemplaza)
         {
             var error = await ValidarPedidoAsync(businessId, pedido, false);
@@ -683,12 +705,19 @@ namespace AgendaApp.Services.Contabilidad
             if (abiertos > 0)
                 avisos.Add($"{abiertos} turno(s) del periodo siguen sin finalizar (pendientes, confirmados o en atención). Al cerrar ya no podrán finalizarse ni cobrarse.");
             if (tot.UnpaidAppointments > 0)
-                avisos.Add($"{tot.UnpaidAppointments} turno(s) finalizados no tienen cobro registrado ({CalculoPago.Pesos(tot.UnpaidAmount)} por cobrar). El pago al equipo se calcula igual, pero los servicios cobrados serán menores.");
+                avisos.Add($"{tot.UnpaidAppointments} servicio(s) atendidos quedan por cobrar ({CalculoPago.Pesos(tot.UnpaidAmount)}): no entran en lo cobrado del periodo y se cobran el día que el cliente pague. " +
+                    "Su comisión sigue la base del negocio: sobre lo cobrado, se paga cuando el cliente pague; sobre lo atendido, en este cierre.");
             var cajaAbierta = await _context.CashSessions.AsNoTracking()
                 .Where(s => s.BusinessId == businessId && s.Status == CashSessionStatus.Open && s.BusinessDate <= to)
-                .Select(s => (int?)s.Number).FirstOrDefaultAsync();
+                .Select(s => new { s.CashSessionId, s.Number }).FirstOrDefaultAsync();
             if (cajaAbierta != null)
-                avisos.Add($"La caja CAJ-{cajaAbierta:0000} sigue abierta: ciérrala para que su efectivo quede contado antes del cierre.");
+                avisos.Add($"La caja CAJ-{cajaAbierta.Number:0000} sigue abierta: ciérrala para que su efectivo quede contado antes del cierre.");
+            // Cierre como cuadre: la caja fuerte debe quedar en cero al final del periodo
+            var (fuerte, responsable) = await CajaFuerteAlAsync(businessId, to);
+            if (fuerte > 0) avisos.Add(AvisoCajaFuerte(fuerte, responsable, to));
+            var ultimaCerrada = await _context.CashSessions.AsNoTracking()
+                .Where(s => s.BusinessId == businessId && s.Status == CashSessionStatus.Closed && s.BusinessDate <= to)
+                .OrderByDescending(s => s.Number).Select(s => s.RetainedForNext).FirstOrDefaultAsync();
             foreach (var e in equipo.Where(e => !e.Configured && e.Services > 0))
                 avisos.Add($"{e.Name} no tiene esquema de pago: aparece con su producción, pero sin pago calculado.");
 
@@ -706,7 +735,12 @@ namespace AgendaApp.Services.Contabilidad
                 NextCode = $"CIE-{siguiente:0000}",
                 Historical = historico,
                 MinDate = await PrimerTurnoAsync(businessId),
-                LaterAdjustments = posteriores.Count
+                LaterAdjustments = posteriores.Count,
+                Cash = new CuadreEfectivoDto
+                {
+                    OpenSessionId = cajaAbierta?.CashSessionId, OpenSessionCode = cajaAbierta == null ? null : $"CAJ-{cajaAbierta.Number:0000}",
+                    SafeBalance = fuerte, SafeCustodian = responsable, CashRetained = cajaAbierta == null ? ultimaCerrada ?? 0 : 0
+                }
             });
         }
 
@@ -732,6 +766,10 @@ namespace AgendaApp.Services.Contabilidad
             if (caja != null)
                 return ServiceResult<CierreDetalleDto>.Conflict(
                     $"La caja CAJ-{caja.Number:0000} (del {caja.BusinessDate:dd/MM/yyyy}) sigue abierta. Ciérrala antes de cerrar el periodo: lo que entre a esa caja quedaría fuera del cierre.");
+
+            // Cierre como cuadre (REGLAS §6.7): no se cierra con dinero en la caja fuerte al final del periodo
+            var (enFuerte, aCargo) = await CajaFuerteAlAsync(businessId, to);
+            if (enFuerte > 0) return ServiceResult<CierreDetalleDto>.Conflict(AvisoCajaFuerte(enFuerte, aCargo, to));
 
             // T8 (P-53): el cierre advierte si quedan cobros sin caja por regularizar en el rango; para cerrar igual, se confirma
             var sinCaja = await _context.AppointmentPayments.AsNoTracking()
@@ -784,7 +822,8 @@ namespace AgendaApp.Services.Contabilidad
                 Profit = tot.Profit,
                 Appointments = tot.Appointments,
                 UnpaidAppointments = tot.UnpaidAppointments,
-                SummaryJson = JsonSerializer.Serialize(new Resumen(tot, desglose), CalculoPago.Json),
+                SummaryJson = JsonSerializer.Serialize(new Resumen(tot, desglose,
+                    await new FlujoDineroService(_context, this).CalcularAsync(businessId, from, to, tot)), CalculoPago.Json),
                 CreatedByUserId = byUserId,
                 CreatedAt = DateTime.UtcNow,
                 IsHistorical = historico,
@@ -1001,7 +1040,8 @@ namespace AgendaApp.Services.Contabilidad
             return ServiceResult<CierreDetalleDto>.Ok((await DetalleAsync(businessId, nuevo.ClosureId))!);
         }
 
-        private record Resumen(TotalesCierreDto Totals, DesgloseCierreDto Breakdown);
+        // Caja fuerte T4: el cierre guarda también "¿Dónde está el dinero?" del periodo (los cierres anteriores no lo traen)
+        private record Resumen(TotalesCierreDto Totals, DesgloseCierreDto Breakdown, FlujoDineroDto? MoneyFlow = null);
 
         // Lo pagado (vigente) de cada liquidación
         private async Task<Dictionary<Guid, decimal>> PagadoAsync(IEnumerable<Guid> closureWorkerIds)
@@ -1123,6 +1163,7 @@ namespace AgendaApp.Services.Contabilidad
                 Business = await EmpresaDocAsync(businessId),
                 Totals = resumen?.Totals ?? new TotalesCierreDto(),
                 Breakdown = resumen?.Breakdown ?? new DesgloseCierreDto(),
+                MoneyFlow = resumen?.MoneyFlow,
                 WorkerList = c.Workers.OrderBy(w => w.Seq).Select(w => Liquidacion(c, w, fotos.GetValueOrDefault(w.UserId))).ToList()
             };
             var pagos = await PagosDeAsync(businessId, c.Workers.Select(w => w.ClosureWorkerId));

@@ -1,4 +1,4 @@
-# Guía para el contador · Azuenda · versión 1.4
+# Guía para el contador · Azuenda · versión 1.5
 
 Esta guía acompaña cada exportación contable de Azuenda. Explica de dónde sale cada cifra y qué información trae el paquete, para que el contador del negocio la aproveche.
 
@@ -160,6 +160,7 @@ Azuenda no hace lo siguiente. Si el negocio lo necesita, debe resolverlo con su 
 | Versión de la guía | Esquema de exportación | Fecha | Cambio |
 |---|---|---|---|
 | 1 | 1.0 | 2026-11-15 | Primera versión, tras tres rondas de auditoría contable externa |
+| 1.5 | 1.5 | 2026-11-21 | `pagos_personal.csv` con `origen` (la dueña, la caja o las cuentas de la empresa); `movimientos_caja.csv` trae también las entregas a personas y los retiros del dueño desde la caja fuerte |
 | 1.4 | 1.3 | 2026-11-16 | `sesiones_caja.csv` con `salidas_efectivo_despues_del_cierre`; el aporte automático del dueño se anula con la salida que lo originó |
 | 1.3 | 1.2 | 2026-11-16 | Verificación de cierre de los auditores: `liquidaciones_personal.csv` con `esquema_detalle`, `calculo_base` y `calculo_variable`; valores en español en todos los archivos (antes: Closed, Held, Mixed…); propina "Pagada en la liquidación"; origen de la base de la primera caja; "datos personales limitados"; límite 19 (faltantes de caja); la caja nunca queda en negativo: lo que falta se registra como aporte del dueño |
 | 1.2 | 1.1 | 2026-11-15 | Segunda revisión del contador: total de cartera pendiente; `costo_equipo_periodo.csv` con el cálculo del costo estimado por persona; campo de estado de cada archivo para filtrar; autorización registrada en anulaciones y rectificativos; explicación obligatoria de las diferencias de caja y origen de la base; propinas (Ley 1935) a la vista en el punto 2 |

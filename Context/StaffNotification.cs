@@ -53,5 +53,8 @@ namespace AgendaApp.Context
         public const string PayslipReplaced = "PayslipReplaced";
         // Contacto protegido: alguien del equipo pide que avisen al cliente de un turno
         public const string ContactRequested = "ContactRequested";
+        // Caja fuerte T2: te ofrecen la caja fuerte (aceptar o rechazar) y la respuesta a quien la ofreció
+        public const string SafeCustodyOffered = "SafeCustodyOffered";
+        public const string SafeCustodyDecided = "SafeCustodyDecided";
     }
 }

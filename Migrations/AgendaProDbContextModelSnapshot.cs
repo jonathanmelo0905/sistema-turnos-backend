@@ -1336,6 +1336,26 @@ namespace AgendaApp.Migrations
                         .HasMaxLength(120)
                         .HasColumnType("varchar(120)");
 
+                    b.Property<string>("RecipientDocument")
+                        .HasMaxLength(512)
+                        .HasColumnType("varchar(512)");
+
+                    b.Property<Guid?>("RecipientId")
+                        .HasColumnType("char(36)")
+                        .UseCollation("utf8mb4_0900_ai_ci");
+
+                    MySqlPropertyBuilderExtensions.HasCharSet(b.Property<Guid?>("RecipientId"), "utf8mb4");
+
+                    b.Property<string>("RecipientPhone")
+                        .HasMaxLength(20)
+                        .HasColumnType("varchar(20)");
+
+                    b.Property<Guid?>("RecipientUserId")
+                        .HasColumnType("char(36)")
+                        .UseCollation("utf8mb4_0900_ai_ci");
+
+                    MySqlPropertyBuilderExtensions.HasCharSet(b.Property<Guid?>("RecipientUserId"), "utf8mb4");
+
                     b.Property<Guid?>("RecordedByUserId")
                         .HasColumnType("char(36)")
                         .UseCollation("utf8mb4_0900_ai_ci");
@@ -2971,6 +2991,12 @@ namespace AgendaApp.Migrations
                             PermissionId = 18,
                             Code = "giftcards.manage",
                             Description = "Gestionar tarjetas de regalo (crear, entregar y anular)"
+                        },
+                        new
+                        {
+                            PermissionId = 19,
+                            Code = "expenses.register",
+                            Description = "Registrar gastos (pagos de la caja o de la empresa, con fecha de hoy)"
                         });
                 });
 
@@ -3393,6 +3419,81 @@ namespace AgendaApp.Migrations
                     b.ToTable("Reviews");
                 });
 
+            modelBuilder.Entity("AgendaApp.Context.SafeCustodyHandover", b =>
+                {
+                    b.Property<Guid>("HandoverId")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("char(36)")
+                        .UseCollation("utf8mb4_0900_ai_ci");
+
+                    MySqlPropertyBuilderExtensions.HasCharSet(b.Property<Guid>("HandoverId"), "utf8mb4");
+
+                    b.Property<Guid>("BusinessId")
+                        .HasColumnType("char(36)")
+                        .UseCollation("utf8mb4_0900_ai_ci");
+
+                    MySqlPropertyBuilderExtensions.HasCharSet(b.Property<Guid>("BusinessId"), "utf8mb4");
+
+                    b.Property<decimal>("Counted")
+                        .HasColumnType("decimal(12,2)");
+
+                    b.Property<DateTime?>("DecidedAt")
+                        .HasColumnType("datetime(6)");
+
+                    b.Property<Guid?>("DecidedByUserId")
+                        .HasColumnType("char(36)")
+                        .UseCollation("utf8mb4_0900_ai_ci");
+
+                    MySqlPropertyBuilderExtensions.HasCharSet(b.Property<Guid?>("DecidedByUserId"), "utf8mb4");
+
+                    b.Property<string>("DecisionNote")
+                        .HasMaxLength(300)
+                        .HasColumnType("varchar(300)");
+
+                    b.Property<decimal>("Difference")
+                        .HasColumnType("decimal(12,2)");
+
+                    b.Property<decimal>("Expected")
+                        .HasColumnType("decimal(12,2)");
+
+                    b.Property<Guid?>("FromUserId")
+                        .HasColumnType("char(36)")
+                        .UseCollation("utf8mb4_0900_ai_ci");
+
+                    MySqlPropertyBuilderExtensions.HasCharSet(b.Property<Guid?>("FromUserId"), "utf8mb4");
+
+                    b.Property<string>("Note")
+                        .HasMaxLength(300)
+                        .HasColumnType("varchar(300)");
+
+                    b.Property<DateTime>("RequestedAt")
+                        .HasColumnType("datetime(6)");
+
+                    b.Property<Guid>("RequestedByUserId")
+                        .HasColumnType("char(36)")
+                        .UseCollation("utf8mb4_0900_ai_ci");
+
+                    MySqlPropertyBuilderExtensions.HasCharSet(b.Property<Guid>("RequestedByUserId"), "utf8mb4");
+
+                    b.Property<string>("Status")
+                        .IsRequired()
+                        .HasMaxLength(10)
+                        .HasColumnType("varchar(10)");
+
+                    b.Property<Guid>("ToUserId")
+                        .HasColumnType("char(36)")
+                        .UseCollation("utf8mb4_0900_ai_ci");
+
+                    MySqlPropertyBuilderExtensions.HasCharSet(b.Property<Guid>("ToUserId"), "utf8mb4");
+
+                    b.HasKey("HandoverId");
+
+                    b.HasIndex("BusinessId", "Status")
+                        .HasDatabaseName("IX_SafeCustody_Business_Status");
+
+                    b.ToTable("SafeCustodyHandovers");
+                });
+
             modelBuilder.Entity("AgendaApp.Context.SafeDeposit", b =>
                 {
                     b.Property<Guid>("DepositId")
@@ -3414,9 +3515,40 @@ namespace AgendaApp.Migrations
                     b.Property<DateTime>("Date")
                         .HasColumnType("datetime(6)");
 
+                    b.Property<string>("Kind")
+                        .IsRequired()
+                        .ValueGeneratedOnAdd()
+                        .HasMaxLength(16)
+                        .HasColumnType("varchar(16)")
+                        .HasDefaultValue("Bank");
+
                     b.Property<string>("Note")
                         .HasMaxLength(300)
                         .HasColumnType("varchar(300)");
+
+                    b.Property<string>("ReceiverName")
+                        .HasMaxLength(120)
+                        .HasColumnType("varchar(120)");
+
+                    b.Property<string>("RecipientDocument")
+                        .HasMaxLength(512)
+                        .HasColumnType("varchar(512)");
+
+                    b.Property<Guid?>("RecipientId")
+                        .HasColumnType("char(36)")
+                        .UseCollation("utf8mb4_0900_ai_ci");
+
+                    MySqlPropertyBuilderExtensions.HasCharSet(b.Property<Guid?>("RecipientId"), "utf8mb4");
+
+                    b.Property<string>("RecipientPhone")
+                        .HasMaxLength(20)
+                        .HasColumnType("varchar(20)");
+
+                    b.Property<Guid?>("RecipientUserId")
+                        .HasColumnType("char(36)")
+                        .UseCollation("utf8mb4_0900_ai_ci");
+
+                    MySqlPropertyBuilderExtensions.HasCharSet(b.Property<Guid?>("RecipientUserId"), "utf8mb4");
 
                     b.Property<DateTime>("RecordedAt")
                         .HasColumnType("datetime(6)");
@@ -3428,7 +3560,6 @@ namespace AgendaApp.Migrations
                     MySqlPropertyBuilderExtensions.HasCharSet(b.Property<Guid?>("RecordedByUserId"), "utf8mb4");
 
                     b.Property<string>("Reference")
-                        .IsRequired()
                         .HasMaxLength(80)
                         .HasColumnType("varchar(80)");
 
@@ -3846,6 +3977,69 @@ namespace AgendaApp.Migrations
                         .HasDatabaseName("IX_TimeOff_User_Status_Start");
 
                     b.ToTable("TimeOffRequests");
+                });
+
+            modelBuilder.Entity("AgendaApp.Context.TrustedRecipient", b =>
+                {
+                    b.Property<Guid>("RecipientId")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("char(36)")
+                        .UseCollation("utf8mb4_0900_ai_ci");
+
+                    MySqlPropertyBuilderExtensions.HasCharSet(b.Property<Guid>("RecipientId"), "utf8mb4");
+
+                    b.Property<bool>("Active")
+                        .HasColumnType("tinyint(1)");
+
+                    b.Property<Guid>("BusinessId")
+                        .HasColumnType("char(36)")
+                        .UseCollation("utf8mb4_0900_ai_ci");
+
+                    MySqlPropertyBuilderExtensions.HasCharSet(b.Property<Guid>("BusinessId"), "utf8mb4");
+
+                    b.Property<DateTime>("CreatedAt")
+                        .HasColumnType("datetime(6)");
+
+                    b.Property<Guid?>("CreatedByUserId")
+                        .HasColumnType("char(36)")
+                        .UseCollation("utf8mb4_0900_ai_ci");
+
+                    MySqlPropertyBuilderExtensions.HasCharSet(b.Property<Guid?>("CreatedByUserId"), "utf8mb4");
+
+                    b.Property<string>("DocumentNumber")
+                        .IsRequired()
+                        .HasMaxLength(512)
+                        .HasColumnType("varchar(512)");
+
+                    b.Property<string>("Name")
+                        .IsRequired()
+                        .HasMaxLength(120)
+                        .HasColumnType("varchar(120)");
+
+                    b.Property<string>("Phone")
+                        .IsRequired()
+                        .HasMaxLength(20)
+                        .HasColumnType("varchar(20)");
+
+                    b.Property<string>("Relation")
+                        .HasMaxLength(60)
+                        .HasColumnType("varchar(60)");
+
+                    b.Property<DateTime?>("UpdatedAt")
+                        .HasColumnType("datetime(6)");
+
+                    b.Property<Guid?>("UpdatedByUserId")
+                        .HasColumnType("char(36)")
+                        .UseCollation("utf8mb4_0900_ai_ci");
+
+                    MySqlPropertyBuilderExtensions.HasCharSet(b.Property<Guid?>("UpdatedByUserId"), "utf8mb4");
+
+                    b.HasKey("RecipientId");
+
+                    b.HasIndex("BusinessId")
+                        .HasDatabaseName("IX_TrustedRecipients_Business");
+
+                    b.ToTable("TrustedRecipients");
                 });
 
             modelBuilder.Entity("AgendaApp.Context.User", b =>
@@ -4391,6 +4585,11 @@ namespace AgendaApp.Migrations
                     b.Property<string>("Reference")
                         .HasMaxLength(80)
                         .HasColumnType("varchar(80)");
+
+                    b.Property<string>("Source")
+                        .IsRequired()
+                        .HasMaxLength(10)
+                        .HasColumnType("varchar(10)");
 
                     b.Property<Guid>("UserId")
                         .HasColumnType("char(36)")

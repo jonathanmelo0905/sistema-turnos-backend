@@ -100,6 +100,8 @@ builder.Services.AddScoped<IStatsService, StatsService>();
 builder.Services.AddScoped<AgendaApp.Services.Auditoria.IAuditoria, AgendaApp.Services.Auditoria.Auditoria>();
 builder.Services.AddScoped<AgendaApp.Services.Contabilidad.INominaService, AgendaApp.Services.Contabilidad.NominaService>();
 builder.Services.AddScoped<AgendaApp.Services.Contabilidad.ICajaService, AgendaApp.Services.Contabilidad.CajaService>();
+builder.Services.AddScoped<AgendaApp.Services.Contabilidad.IDestinatarios, AgendaApp.Services.Contabilidad.Destinatarios>();
+builder.Services.AddScoped<AgendaApp.Services.Contabilidad.IFlujoDinero, AgendaApp.Services.Contabilidad.FlujoDineroService>();
 builder.Services.AddScoped<AgendaApp.Services.Contabilidad.IAjustesService, AgendaApp.Services.Contabilidad.AjustesService>();
 builder.Services.AddScoped<AgendaApp.Services.Contabilidad.IPeriodosCerrados, AgendaApp.Services.Contabilidad.PeriodosCerrados>();
 builder.Services.AddScoped<AgendaApp.Services.Contabilidad.IBloqueoContable, AgendaApp.Services.Contabilidad.BloqueoContable>();
@@ -284,6 +286,18 @@ if (args.Contains("limpiar-local") && app.Environment.IsDevelopment())
     using var scope = app.Services.CreateScope();
     Environment.ExitCode = await LimpiezaLocal.RunAsync(scope.ServiceProvider.GetRequiredService<AgendaProDbContext>(),
         scope.ServiceProvider.GetRequiredService<ILoggerFactory>().CreateLogger("Limpieza"), args);
+    return;
+}
+
+// Solo desarrollo: "dotnet run -- seed-contable [yyyy-MM-dd]" llena la Barbería Demo recién creada con un periodo contable
+// coherente hasta hoy, sin cierres, con la caja de hoy abierta (Services/DemoContableSeeder.cs)
+if (args.Contains("seed-contable") && app.Environment.IsDevelopment())
+{
+    using var scope = app.Services.CreateScope();
+    var texto = args.ElementAtOrDefault(Array.IndexOf(args, "seed-contable") + 1);
+    DateTime? desde = DateTime.TryParse(texto, out var f) ? f.Date : null;
+    await DemoContableSeeder.RunAsync(scope.ServiceProvider.GetRequiredService<AgendaProDbContext>(),
+        scope.ServiceProvider.GetRequiredService<ILoggerFactory>().CreateLogger("Seed"), desde);
     return;
 }
 

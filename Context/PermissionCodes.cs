@@ -33,17 +33,24 @@ namespace AgendaApp.Context
         // accounting.manage; devolver, anular una venta y decidir un vencimiento, accounting.manage.
         public const string GiftCardsManage = "giftcards.manage";
 
+        // Gastos (2026-11-20): registrar gastos (de la caja o pagados por la empresa) sin el resto de la contabilidad.
+        // Solo con fecha de hoy; editar o anular, solo los que registró él mismo y de hoy. Las categorías y lo demás
+        // siguen en accounting.manage.
+        public const string ExpensesRegister = "expenses.register";
+
         // Permisos que recibe por defecto quien queda como Encargado (el dueño puede quitarle alguno en Equipo › Permisos).
-        // Todo menos gestionar la contabilidad, que el dueño da aparte (decisión del usuario, 2026-11-17). Lo exclusivo del
-        // dueño (Permisos, anular cierres, contingencia de caja) no es un permiso: sigue siendo solo del Owner.
-        public static IReadOnlyCollection<string> PorDefectoEncargado => Catalog.Keys.Where(k => k != AccountingManage).ToList();
+        // Todo menos gestionar la contabilidad y registrar gastos, que el dueño da aparte (decisiones del usuario, 2026-11-17 y
+        // 2026-11-20). Lo exclusivo del dueño (Permisos, anular cierres, contingencia de caja) no es un permiso: sigue siendo
+        // solo del Owner.
+        public static IReadOnlyCollection<string> PorDefectoEncargado =>
+            Catalog.Keys.Where(k => k != AccountingManage && k != ExpensesRegister).ToList();
 
         // Permisos de gestión que se quitan al pasar de Encargado a Colaborador (se conservan los de sus turnos,
         // clientes y estadísticas, que para un colaborador solo muestran lo suyo)
         public static readonly IReadOnlyCollection<string> GestionEncargado = new[]
         {
             CollaboratorsManage, BusinessEdit, ServicesManage, AccountingView, CashOperate, FlexibilityApprove,
-            ValleyManage, PromotionsManage, GiftCardsManage
+            ValleyManage, PromotionsManage, GiftCardsManage, ExpensesRegister
         };
 
         // Lo único que se le puede dar a un Colaborador: acciones sobre sus turnos, y Clientes y Estadísticas (para él solo
@@ -74,7 +81,8 @@ namespace AgendaApp.Context
             [AccountingManage] = "Gestionar contabilidad (gastos, caja, pagos al equipo y cierres)",
             [CashOperate] = "Operar la caja (abrir, relevar, cerrar y movimientos de efectivo)",
             [PromotionsManage] = "Gestionar promociones y códigos promocionales",
-            [GiftCardsManage] = "Gestionar tarjetas de regalo (crear, entregar y anular)"
+            [GiftCardsManage] = "Gestionar tarjetas de regalo (crear, entregar y anular)",
+            [ExpensesRegister] = "Registrar gastos (pagos de la caja o de la empresa, con fecha de hoy)"
         };
     }
 }

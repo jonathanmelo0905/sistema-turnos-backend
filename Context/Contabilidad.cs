@@ -424,11 +424,23 @@ namespace AgendaApp.Context
         // "Marcar pagadas": liquidaciones que se pagaron por fuera antes de registrar pagos
         public bool IsRetroactive { get; set; }
         public Guid? CashSessionId { get; set; }
+        // De dónde salió la plata (2026-11-21, REGLAS §8.3): Owner (la dueña, de lo que recibió en el cuadre; por defecto),
+        // Cash (la caja de hoy) o Accounts (las cuentas de la empresa)
+        [MaxLength(10)] public string Source { get; set; } = PayoutSources.Owner;
         public Guid? RecordedByUserId { get; set; }
         public DateTime CreatedAt { get; set; } = DateTime.UtcNow;
         public DateTime? VoidedAt { get; set; }
         [MaxLength(300)] public string? VoidReason { get; set; }
         public Guid? VoidedByUserId { get; set; }
+    }
+
+    public static class PayoutSources
+    {
+        public const string Owner = "Owner";
+        public const string Cash = "Cash";
+        public const string Accounts = "Accounts";
+        public static readonly string[] Todos = { Owner, Cash, Accounts };
+        public static string Nombre(string s) => s switch { Cash => "La caja", Accounts => "Las cuentas de la empresa", _ => "La dueña" };
     }
 
     public static class PayStatuses

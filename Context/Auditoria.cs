@@ -118,6 +118,8 @@ namespace AgendaApp.Context
         public const string Promotion = "Promotion";   // P2: crear, editar o activar una promoción (cambia precios futuros)
         public const string GiftCard = "GiftCard";     // P5: crear, vender, usar, devolver, vencer o anular una tarjeta de regalo
         public const string Export = "Export";         // T16: exportación para el contador (con el hash del manifiesto)
+        public const string TrustedRecipient = "TrustedRecipient";
+        public const string SafeCustody = "SafeCustody";             // Caja fuerte T2: ofrecer, aceptar, rechazar o cancelar la entrega   // Caja fuerte T1: persona de confianza (sin teléfono ni cédula)
     }
 
     // Hash de cada fila de la bitácora: SHA-256 de sus datos + el hash de la fila anterior de la empresa
