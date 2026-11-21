@@ -702,6 +702,8 @@ namespace AgendaApp.Services.Contabilidad
                 avisos.Add($"Se cruza con el cierre {traslape.Code} ({traslape.From:dd/MM/yyyy} a {traslape.To:dd/MM/yyyy}). Elige otro rango o anula ese cierre.");
             if (to > FechaColombia.Hoy)
                 avisos.Add("El rango incluye días que aún no pasan: solo se puede cerrar hasta hoy.");
+            else if (to == FechaColombia.Hoy)
+                avisos.Add(AvisoIncluyeHoy);
             if (abiertos > 0)
                 avisos.Add($"{abiertos} turno(s) del periodo siguen sin finalizar (pendientes, confirmados o en atención). Al cerrar ya no podrán finalizarse ni cobrarse.");
             if (tot.UnpaidAppointments > 0)
@@ -744,6 +746,10 @@ namespace AgendaApp.Services.Contabilidad
             });
         }
 
+        // El panel reconoce este aviso por su inicio ("Incluye hoy") para pedir la confirmación
+        internal const string AvisoIncluyeHoy = "Incluye hoy: mientras el cierre esté vigente, hoy no se podrán reservar (ni en la web ni en el panel), mover, finalizar ni cobrar turnos. " +
+            "Lo ideal es cerrar hasta ayer, o hacerlo hoy cuando termine la jornada.";
+
         public async Task<ServiceResult<CierreDetalleDto>> CrearAsync(Guid businessId, Guid byUserId, CierrePedidoDto pedido)
         {
             var error = await ValidarPedidoAsync(businessId, pedido, true);
@@ -778,6 +784,10 @@ namespace AgendaApp.Services.Contabilidad
             if (sinCaja.Count > 0 && !pedido.ConfirmWithoutCash)
                 return ServiceResult<CierreDetalleDto>.Conflict(
                     $"Cobros sin caja: hay {sinCaja.Count} cobro{(sinCaja.Count == 1 ? "" : "s")} del periodo ({CalculoPago.Pesos(sinCaja.Sum())}) hecho{(sinCaja.Count == 1 ? "" : "s")} en modo contingencia que no ha{(sinCaja.Count == 1 ? "" : "n")} pasado a una caja. Regularízalos o confirma el cierre.");
+
+            // Un cierre congela su rango: si incluye hoy, el resto del día no se reserva, mueve ni cobra. Se confirma.
+            if (to == FechaColombia.Hoy && !pedido.ConfirmIncludesToday)
+                return ServiceResult<CierreDetalleDto>.Conflict(AvisoIncluyeHoy);
 
             // T12 (REGLAS §8.3): la liquidación nunca baja de cero; los descuentos que la dejarían negativa se rechazan
             var vista = await VistaPreviaInternaAsync(businessId, pedido, null);

@@ -40,10 +40,15 @@ namespace AgendaApp.Services
         private readonly IEnlaceAccesoCliente _acceso;
         private readonly AgendaApp.Services.Promociones.IPromocionesService _promos;
         private readonly IPublicacionesService _publicaciones;
+        private readonly AgendaApp.Services.Contabilidad.IPeriodosCerrados _periodos;
 
-        public PublicService(AgendaProDbContext context, IAppointmentService appointments, AvailabilityService availability, ILogger<PublicService> logger, INotificationService notify, IValleyService valley, ICorreoCitasService correos, IEnlaceAccesoCliente acceso, AgendaApp.Services.Promociones.IPromocionesService promos, IPublicacionesService publicaciones)
+        // Un día dentro de un cierre contable no recibe turnos (REGLAS-CONTABLES §10): al cliente no se le muestra el cierre
+        private const string DiaCerrado = "Ese día ya no recibe reservas en línea. Elige otra fecha.";
+
+        public PublicService(AgendaProDbContext context, IAppointmentService appointments, AvailabilityService availability, ILogger<PublicService> logger, INotificationService notify, IValleyService valley, ICorreoCitasService correos, IEnlaceAccesoCliente acceso, AgendaApp.Services.Promociones.IPromocionesService promos, IPublicacionesService publicaciones, AgendaApp.Services.Contabilidad.IPeriodosCerrados periodos)
         {
             _publicaciones = publicaciones;
+            _periodos = periodos;
             _acceso = acceso;
             _promos = promos;
             _context = context;
@@ -381,6 +386,9 @@ namespace AgendaApp.Services
             // Una persona oculta en la web no recibe reservas en línea (sí desde el panel)
             if (dto.UserId is Guid elegido && !await _context.Users.AnyAsync(u => u.UserId == elegido && u.BusinessId == b.BusinessId && u.ShowOnWeb))
                 return ServiceResult<PublicBookResultDto>.BadRequest("Esta persona no recibe reservas en línea. Elige otra o reserva con cualquier profesional.");
+
+            if (await _periodos.CierreEnAsync(b.BusinessId, dto.Start) != null)
+                return ServiceResult<PublicBookResultDto>.Conflict(DiaCerrado);
 
             // "Cualquiera": quien tenga libre esa hora y menos turnos ese día
             var userId = dto.UserId;
@@ -759,6 +767,11 @@ namespace AgendaApp.Services
                 return ServiceResult<PublicAppointmentDto>.BadRequest($"Esta empresa recibe reservas con al menos {TextoAntelacion(b.MinAdvanceMinutes)} de anticipación. Elige una hora más adelante.");
             if (dto.Start.Date > DateTime.Today.AddDays(b.MaxDaysAhead - 1))
                 return ServiceResult<PublicAppointmentDto>.BadRequest($"Solo se puede reservar hasta {b.MaxDaysAhead} días adelante.");
+
+            if (await _periodos.CierreEnAsync(b.BusinessId, a.DateTimeStart) != null)
+                return ServiceResult<PublicAppointmentDto>.BadRequest("Este turno ya no se puede cambiar en línea. Escríbele a la empresa.");
+            if (await _periodos.CierreEnAsync(b.BusinessId, dto.Start) != null)
+                return ServiceResult<PublicAppointmentDto>.Conflict(DiaCerrado);
 
             var r = await _appointments.RescheduleAsync(b.BusinessId, appointmentId, Guid.Empty,
                 new AppointmentRescheduleDto { Start = dto.Start, Note = "Reprogramado por el cliente." });

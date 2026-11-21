@@ -507,6 +507,8 @@ namespace AgendaApp.Dtos
         public List<AjusteDto> Adjustments { get; set; } = new();
         // T8: confirmar el cierre aunque haya cobros sin caja por regularizar en el rango (el cierre lo advierte)
         public bool ConfirmWithoutCash { get; set; }
+        // Confirmar un cierre que incluye hoy (congela el resto del día: sin reservas, cambios ni cobros)
+        public bool ConfirmIncludesToday { get; set; }
     }
 
     public class ConceptoMontoDto

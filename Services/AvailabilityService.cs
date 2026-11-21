@@ -12,9 +12,11 @@ namespace AgendaApp.Services
         private readonly AgendaProDbContext _context;
         private readonly ILogger<AvailabilityService> _logger;
         private readonly IValleyService _valley;
+        private readonly AgendaApp.Services.Contabilidad.IPeriodosCerrados _periodos;
 
-        public AvailabilityService(AgendaProDbContext context, ILogger<AvailabilityService> logger, IValleyService valley)
+        public AvailabilityService(AgendaProDbContext context, ILogger<AvailabilityService> logger, IValleyService valley, AgendaApp.Services.Contabilidad.IPeriodosCerrados periodos)
         {
+            _periodos = periodos;
             _context = context;
             _logger = logger;
             _valley = valley;
@@ -272,6 +274,11 @@ namespace AgendaApp.Services
         /// (cerrado o festivo) solo cuentan para el panel (publico = false); la web no las ofrece.
         private async Task<List<(TimeSpan Start, TimeSpan End)>> GetDayIntervalsAsync(Guid userId, Guid businessId, DateTime date, bool publico = false)
         {
+            // Un día dentro de un cierre contable vigente no recibe turnos: la web no lo ofrece
+            // (el panel lo rechaza al reservar con el mensaje del cierre)
+            if (publico && await _periodos.CierreEnAsync(businessId, date) != null)
+                return new List<(TimeSpan, TimeSpan)>();
+
             var dayOfWeek = (int)date.DayOfWeek;
             if (dayOfWeek == 0) dayOfWeek = 7;
 
