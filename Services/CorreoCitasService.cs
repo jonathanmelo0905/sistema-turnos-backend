@@ -88,11 +88,11 @@ namespace AgendaApp.Services
                 var a = turnos[0];
                 if (string.IsNullOrWhiteSpace(a.Client.Email)) return false;
                 var variasPersonas = turnos.Select(x => x.UserId).Distinct().Count() > 1;
-                var asunto = variasPersonas ? $"Tu experiencia en {a.Business.Name} quedó reservada"
+                var asunto = variasPersonas ? $"Tu experiencia completa en {a.Business.Name} está reservada"
                     : $"Tus {turnos.Count} servicios en {a.Business.Name} quedaron reservados";
-                var texto = variasPersonas ? $"Reservaste tu experiencia completa: {turnos.Count} servicios, uno tras otro:"
+                var texto = variasPersonas ? $"Preparamos todo para que disfrutes estos {turnos.Count} servicios, uno tras otro y sin esperas. ¡Te esperamos!"
                     : $"Reservaste {turnos.Count} servicios seguidos con {a.User.Name}, uno tras otro:";
-                var html = Plantilla(a, "¡Tus servicios quedaron reservados!", texto, detalle, mostrarBoton: true, seguidos: turnos);
+                var html = Plantilla(a, variasPersonas ? "¡Tu experiencia está lista!" : "¡Tus servicios quedaron reservados!", texto, detalle, mostrarBoton: true, seguidos: turnos);
                 await _email.SendAsync(a.Client.Email, asunto, html, a.Business.Name, a.Business.Email);
                 _logger.LogInformation("Correo de {N} servicios seguidos ({Id}…) encolado para {Email}.", turnos.Count, a.AppointmentId, a.Client.Email);
                 return true;
