@@ -1,4 +1,4 @@
-using AgendaApp.Authorization;
+﻿using AgendaApp.Authorization;
 using AgendaApp.Context;
 using AgendaApp.Dtos;
 using AgendaApp.Services;
@@ -86,6 +86,18 @@ namespace AgendaApp.Controllers
             if (hasta < desde) return BadRequest("La fecha final no puede ser anterior a la inicial.");
 
             return Ok(await _appointments.ListAsync(_tenant.BusinessId, desde, hasta, userId, status));
+        }
+
+        // GET /api/appointments/days?from=&to=&userId= — días con turnos y cuántos (calendario de Turnos).
+        // Mismo alcance que la lista: sin collaborators.manage, solo los propios.
+        [HttpGet("days")]
+        public async Task<ActionResult<List<AppointmentDayCountDto>>> Days(
+            [FromQuery] DateTime from, [FromQuery] DateTime to, [FromQuery] Guid? userId)
+        {
+            if (!await GestionaEquipo()) userId = _tenant.UserId;
+            if (to < from) return BadRequest("La fecha final no puede ser anterior a la inicial.");
+            if ((to.Date - from.Date).TotalDays > 400) return BadRequest("El rango no puede pasar de 400 días.");
+            return Ok(await _appointments.CountByDayAsync(_tenant.BusinessId, from, to, userId));
         }
 
         // GET /api/appointments/agenda-blocks?date= — franjas en que cada colaborador no recibe turnos

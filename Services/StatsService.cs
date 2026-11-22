@@ -1,4 +1,4 @@
-using AgendaApp.Context;
+﻿using AgendaApp.Context;
 using AgendaApp.Dtos;
 using Microsoft.EntityFrameworkCore;
 
@@ -22,7 +22,8 @@ namespace AgendaApp.Services
         }
 
         private record Fila(Guid Id, Guid UserId, string UserName, Guid ClientId, Guid ServiceId, string ServiceName,
-            DateTime Start, DateTime End, string Status, decimal Price, string Source, decimal? ListPrice, int? ValleyPct);
+            DateTime Start, DateTime End, string Status, decimal Price, string Source, decimal? ListPrice, int? ValleyPct,
+            DateTime? StartedAt, DateTime? CompletedAt, DateTime? ScheduledEnd);
 
         public async Task<StatsDto> GetAsync(Guid businessId, DateTime from, DateTime to, Guid? userId)
         {
@@ -94,7 +95,10 @@ namespace AgendaApp.Services
                         RatingCount = rs.Count
                     };
                 })
-                .OrderByDescending(s => s.Count).ToList();
+                .ToList();
+
+            await DetalleEquipoAsync(dto.ByStaff, filas, disponibles, businessId, from, userId);
+            dto.ByStaff = dto.ByStaff.OrderByDescending(s => s.Count).ThenBy(s => s.Name).ToList();
 
             // Mapa de calor día × hora, marcando las horas en que la empresa atiende
             var abierto = await OpenHoursAsync(_context, businessId);
@@ -137,7 +141,7 @@ namespace AgendaApp.Services
                     (a.Price ?? 0) + (a.Extras.Where(x => x.VoidedAt == null).Sum(x => (decimal?)(x.UnitPrice * x.Quantity)) ?? 0),
                     a.Source,
                     a.ListPrice + (a.Extras.Where(x => x.VoidedAt == null).Sum(x => (decimal?)(x.UnitPrice * x.Quantity)) ?? 0),
-                    a.ValleyDiscountPct))
+                    a.ValleyDiscountPct, a.StartedAt, a.CompletedAt, a.ScheduledEnd))
                 .ToListAsync();
         }
 
@@ -177,6 +181,45 @@ namespace AgendaApp.Services
             };
         }
 
+        // Detalle por profesional: indicadores, servicios con su duración real y turnos reservados por venir.
+        // Suma también a quien no tuvo turnos en el rango pero sí tiene reservados (agenda por delante).
+        private async Task DetalleEquipoAsync(List<StatsStaffDto> equipo, List<Fila> filas, Dictionary<Guid, double> disponibles,
+            Guid businessId, DateTime from, Guid? userId)
+        {
+            var ahora = DateTime.Now;
+            var proximos = await _context.Appointments.AsNoTracking()
+                .Where(a => a.BusinessId == businessId && a.DateTimeStart >= ahora && a.DateTimeStart < ahora.Date.AddDays(31)
+                    && (a.Status == AppointmentStatus.Pending || a.Status == AppointmentStatus.Confirmed || a.Status == AppointmentStatus.PendingOutOfHours)
+                    && (!userId.HasValue || a.UserId == userId.Value))
+                .Select(a => new { a.UserId, a.User.Name, a.DateTimeStart })
+                .ToListAsync();
+            foreach (var g in proximos.GroupBy(p => new { p.UserId, p.Name }).Where(g => equipo.All(s => s.UserId != g.Key.UserId)))
+                equipo.Add(new StatsStaffDto { UserId = g.Key.UserId, Name = g.Key.Name });
+
+            // Clientes que ya habían ido con cada persona antes del rango
+            var clientes = filas.Where(f => Ocupa(f.Status)).Select(f => f.ClientId).Distinct().ToList();
+            var previas = await _context.Appointments.AsNoTracking()
+                .Where(a => a.BusinessId == businessId && a.DateTimeStart < from && clientes.Contains(a.ClientId)
+                    && a.Status != AppointmentStatus.Cancelled && a.Status != AppointmentStatus.RejectedOutOfHours
+                    && (!userId.HasValue || a.UserId == userId.Value))
+                .Select(a => new { a.UserId, a.ClientId })
+                .Distinct()
+                .ToListAsync();
+
+            var limite7 = ahora.Date.AddDays(8);
+            foreach (var s in equipo)
+            {
+                var turnos = filas.Where(f => f.UserId == s.UserId)
+                    .Select(f => new EstadisticasEquipo.Turno(f.UserId, f.ClientId, f.ServiceId, f.ServiceName, f.Start,
+                        f.ScheduledEnd ?? f.End, f.Status, f.Price, f.Source, f.StartedAt, f.CompletedAt))
+                    .ToList();
+                var historia = previas.Where(p => p.UserId == s.UserId).Select(p => p.ClientId).ToHashSet();
+                EstadisticasEquipo.Completar(s, turnos, historia, disponibles.GetValueOrDefault(s.UserId));
+                s.UpcomingNext7 = proximos.Count(p => p.UserId == s.UserId && p.DateTimeStart < limite7);
+                s.UpcomingNext30 = proximos.Count(p => p.UserId == s.UserId);
+            }
+        }
+
         // Horas Valle: cuántos turnos tomaron el descuento y qué tan rentable fue
         // Se mide por fecha de RESERVA (CreatedAt), no por fecha del turno: una promoción se toma hoy
         // para un turno de los próximos días y debe contar en el periodo en que se reservó.
@@ -194,7 +237,7 @@ namespace AgendaApp.Services
                     (a.Price ?? 0) + (a.Extras.Where(x => x.VoidedAt == null).Sum(x => (decimal?)(x.UnitPrice * x.Quantity)) ?? 0),
                     a.Source,
                     a.ListPrice + (a.Extras.Where(x => x.VoidedAt == null).Sum(x => (decimal?)(x.UnitPrice * x.Quantity)) ?? 0),
-                    a.ValleyDiscountPct))
+                    a.ValleyDiscountPct, null, null, null))
                 .ToListAsync();
         }
 

@@ -1,10 +1,11 @@
-using AgendaApp.Dtos;
+﻿using AgendaApp.Dtos;
 
 namespace AgendaApp.Services
 {
     public interface IAppointmentService
     {
         Task<List<AppointmentDto>> ListAsync(Guid businessId, DateTime from, DateTime to, Guid? userId, string? status);
+        Task<List<AppointmentDayCountDto>> CountByDayAsync(Guid businessId, DateTime from, DateTime to, Guid? userId);
         Task<AppointmentDetailDto?> GetDetailAsync(Guid businessId, Guid id);
 
         // Reserva: el fin se calcula con la duración del servicio; el precio queda congelado

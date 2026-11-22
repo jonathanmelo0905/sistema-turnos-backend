@@ -1,4 +1,4 @@
-namespace AgendaApp.Dtos
+﻿namespace AgendaApp.Dtos
 {
     public class StatsTotalsDto
     {
@@ -44,6 +44,33 @@ namespace AgendaApp.Dtos
         public double OccupancyPct { get; set; }   // minutos reservados / minutos disponibles
         public double? Rating { get; set; }
         public int RatingCount { get; set; }
+
+        // Detalle por profesional (Estadísticas › Rendimiento del equipo › Ver detalle)
+        public int Cancelled { get; set; }
+        public double CancelRate { get; set; }       // % sobre todos sus reservados
+        public double NoShowRate { get; set; }       // % sobre los que debían atenderse
+        public decimal AvgTicket { get; set; }
+        public double BookedMinutes { get; set; }    // tiempo reservado (sin cancelados)
+        public double AvailableMinutes { get; set; } // jornada disponible en el rango
+        public decimal RevenuePerHour { get; set; }  // atendido / horas agendadas de lo atendido
+        public int Clients { get; set; }             // clientes distintos
+        public double ReturningPct { get; set; }     // % de sus clientes que repiten con esta persona
+        public double WebShare { get; set; }         // % reservados en línea
+        public int UpcomingNext7 { get; set; }       // turnos reservados desde ahora (no dependen del rango)
+        public int UpcomingNext30 { get; set; }
+        public List<StatsStaffServiceDto> Services { get; set; } = new();
+    }
+
+    public class StatsStaffServiceDto
+    {
+        public Guid ServiceId { get; set; }
+        public string Name { get; set; } = null!;
+        public int Count { get; set; }
+        public int Completed { get; set; }
+        public decimal Revenue { get; set; }
+        public double ScheduledMin { get; set; }     // promedio agendado (fin − inicio)
+        public double? ActualMin { get; set; }       // promedio real (inicio y fin marcados); null sin datos
+        public int ActualSamples { get; set; }
     }
 
     public class StatsHeatCellDto

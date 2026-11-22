@@ -1,4 +1,4 @@
-using System.ComponentModel.DataAnnotations;
+﻿using System.ComponentModel.DataAnnotations;
 using System.Text.Json.Serialization;
 
 namespace AgendaApp.Dtos
@@ -56,6 +56,13 @@ namespace AgendaApp.Dtos
     {
         // "WhatsApp" | "Email"
         public string Channel { get; set; } = null!;
+    }
+
+    // GET appointments/days: cuántos turnos activos hay cada día (para marcar el calendario)
+    public class AppointmentDayCountDto
+    {
+        public DateTime Date { get; set; }
+        public int Count { get; set; }
     }
 
     public class AppointmentDetailDto : AppointmentDto

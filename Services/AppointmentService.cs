@@ -1,4 +1,4 @@
-using AgendaApp.Services.Promociones;
+﻿using AgendaApp.Services.Promociones;
 using AgendaApp.Context;
 using AgendaApp.Dtos;
 using AgendaApp.Services.Contabilidad;
@@ -52,6 +52,22 @@ namespace AgendaApp.Services
             if (!string.IsNullOrWhiteSpace(status)) query = query.Where(a => a.Status == status);
 
             return await query.OrderBy(a => a.DateTimeStart).Select(Projection()).ToListAsync();
+        }
+
+        // Días con turnos activos (sin cancelados ni rechazados) y cuántos, por la fecha de inicio
+        public async Task<List<AppointmentDayCountDto>> CountByDayAsync(Guid businessId, DateTime from, DateTime to, Guid? userId)
+        {
+            from = from.Date;
+            var hasta = to.Date.AddDays(1);
+            var query = _context.Appointments.AsNoTracking()
+                .Where(a => a.BusinessId == businessId && a.DateTimeStart >= from && a.DateTimeStart < hasta
+                    && a.Status != AppointmentStatus.Cancelled && a.Status != AppointmentStatus.RejectedOutOfHours);
+            if (userId.HasValue) query = query.Where(a => a.UserId == userId.Value);
+
+            return await query.GroupBy(a => a.DateTimeStart.Date)
+                .Select(g => new AppointmentDayCountDto { Date = g.Key, Count = g.Count() })
+                .OrderBy(d => d.Date)
+                .ToListAsync();
         }
 
         public async Task<AppointmentDetailDto?> GetDetailAsync(Guid businessId, Guid id)
