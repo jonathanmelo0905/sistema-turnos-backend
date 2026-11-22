@@ -9,6 +9,8 @@ namespace AgendaApp.Services
 
         // Reserva: el fin se calcula con la duración del servicio; el precio queda congelado
         Task<ServiceResult<AppointmentDto>> BookAsync(Guid businessId, Guid? byUserId, string source, AppointmentBookDto dto, bool actualizarContacto = true, bool expres = false, bool yaFinalizo = false);
+        Task<ServiceResult<List<AppointmentDto>>> BookItineraryAsync(Guid businessId, Guid? byUserId, string source, AppointmentBookDto dto, List<AppointmentService.PasoReserva> pasos, bool actualizarContacto = true);
+        Task<ServiceResult<List<AppointmentDto>>> BookSequenceAsync(Guid businessId, Guid? byUserId, string source, AppointmentBookDto dto, List<Guid> serviceIds, bool actualizarContacto = true);
 
         // Reprogramar (otra hora) o ceder (otro colaborador), revalidando disponibilidad
         Task<ServiceResult<AppointmentDto>> RescheduleAsync(Guid businessId, Guid id, Guid byUserId, AppointmentRescheduleDto dto);

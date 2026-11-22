@@ -16,6 +16,8 @@ namespace AgendaApp.Dtos
         public string? Bio { get; set; }
         public string? Nickname { get; set; }
         public string? PublicTitle { get; set; }
+        // Experiencia completa: máximo de servicios seguidos con la misma clienta
+        public int MaxConsecutiveServices { get; set; }
         public bool IsWorker { get; set; }
         public bool IsPrincipal { get; set; }
         // Puede cambiar su nombre y su foto (el dueño siempre; el resto según Businesses.TeamEditsPublicProfile)

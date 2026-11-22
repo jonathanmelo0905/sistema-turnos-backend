@@ -14,6 +14,9 @@ namespace AgendaApp.Services
         // (o el cliente no tiene correo) devuelve false y queda en el log.
         Task<bool> EnviarAsync(Guid appointmentId, TipoCorreoCita tipo, string? detalle = null);
 
+        // Confirmación única de varios servicios seguidos con la misma persona (una fila por servicio). Nunca lanza.
+        Task<bool> EnviarVariosAsync(List<Guid> appointmentIds, string? detalle = null);
+
         // Código de acceso a "Mis turnos" con la misma cabecera. Nunca lanza.
         Task<bool> EnviarCodigoAccesoAsync(Business b, Client client, string codigo, int minutos);
     }
@@ -67,6 +70,36 @@ namespace AgendaApp.Services
             catch (Exception ex)
             {
                 _logger.LogError(ex, "No se pudo enviar el correo {Tipo} del turno {Id}.", tipo, appointmentId);
+                return false;
+            }
+        }
+
+        public async Task<bool> EnviarVariosAsync(List<Guid> appointmentIds, string? detalle = null)
+        {
+            if (appointmentIds.Count == 1) return await EnviarAsync(appointmentIds[0], TipoCorreoCita.Confirmacion, detalle);
+            try
+            {
+                var turnos = await _context.Appointments.AsNoTracking()
+                    .Include(x => x.Client).Include(x => x.Service).Include(x => x.User).Include(x => x.Business)
+                    .Where(x => appointmentIds.Contains(x.AppointmentId))
+                    .OrderBy(x => x.DateTimeStart)
+                    .ToListAsync();
+                if (turnos.Count == 0) return false;
+                var a = turnos[0];
+                if (string.IsNullOrWhiteSpace(a.Client.Email)) return false;
+                var variasPersonas = turnos.Select(x => x.UserId).Distinct().Count() > 1;
+                var asunto = variasPersonas ? $"Tu experiencia en {a.Business.Name} quedó reservada"
+                    : $"Tus {turnos.Count} servicios en {a.Business.Name} quedaron reservados";
+                var texto = variasPersonas ? $"Reservaste tu experiencia completa: {turnos.Count} servicios, uno tras otro:"
+                    : $"Reservaste {turnos.Count} servicios seguidos con {a.User.Name}, uno tras otro:";
+                var html = Plantilla(a, "¡Tus servicios quedaron reservados!", texto, detalle, mostrarBoton: true, seguidos: turnos);
+                await _email.SendAsync(a.Client.Email, asunto, html, a.Business.Name, a.Business.Email);
+                _logger.LogInformation("Correo de {N} servicios seguidos ({Id}…) encolado para {Email}.", turnos.Count, a.AppointmentId, a.Client.Email);
+                return true;
+            }
+            catch (Exception ex)
+            {
+                _logger.LogError(ex, "No se pudo enviar el correo de servicios seguidos ({Ids}).", string.Join(",", appointmentIds));
                 return false;
             }
         }
@@ -140,13 +173,14 @@ namespace AgendaApp.Services
         }
 
         private string Plantilla(Appointment a, string titulo, string texto, string? detalle, bool mostrarBoton, bool conConfirmar = false,
-            List<(string Texto, decimal Monto)>? descuentos = null)
+            List<(string Texto, decimal Monto)>? descuentos = null, List<Appointment>? seguidos = null)
         {
             static string H(string? s) => WebUtility.HtmlEncode(s ?? "");
             var b = a.Business;
             var nombre = (a.Client.Name ?? "").Split(' ', StringSplitOptions.RemoveEmptyEntries).FirstOrDefault() ?? "";
             var fecha = a.DateTimeStart.ToString("dddd d 'de' MMMM 'de' yyyy", Es);
             var hora = a.DateTimeStart.ToString("h:mm tt", Es);
+            if (seguidos != null) hora = $"{hora} a {seguidos[^1].DateTimeEnd.ToString("h:mm tt", Es)}";
 
             var clienteUrl = (_config["App:ClienteUrl"] ?? "http://localhost:4400").TrimEnd('/');
             // "Gestionar mi cita" entra directo a Mis turnos (enlace de acceso firmado, cuenta fácil T3)
@@ -184,6 +218,16 @@ namespace AgendaApp.Services
                   + string.Concat(descuentos!.Select(d => Fila(d.Texto, "− " + d.Monto.ToString("C0", Es))))
                   + Fila("Precio", precio)
                 : Fila("Precio", precio);
+            // Servicios seguidos: una fila por servicio (hora y precio final) y el total
+            var filasServicio = Fila("Servicio", a.Service.Name);
+            var codigo = a.AppointmentId.ToString("N")[..8].ToUpperInvariant();
+            if (seguidos != null)
+            {
+                filasServicio = string.Concat(seguidos.Select(x => Fila(H(x.Service.Name),
+                    $"{x.DateTimeStart.ToString("h:mm tt", Es)} a {x.DateTimeEnd.ToString("h:mm tt", Es)} · con {x.User.Name}" + (x.Price.HasValue ? $" · {x.Price.Value.ToString("C0", Es)}" : ""))));
+                filasPrecio = Fila("Total", seguidos.All(x => x.Price.HasValue) ? seguidos.Sum(x => x.Price!.Value).ToString("C0", Es) : null);
+                codigo = string.Join(" · ", seguidos.Select(x => x.AppointmentId.ToString("N")[..8].ToUpperInvariant()));
+            }
             var contacto = string.Join(" · ", new[] { b.Address, b.Phone, b.Email }.Where(x => !string.IsNullOrWhiteSpace(x)));
 
             return $"""
@@ -195,13 +239,13 @@ namespace AgendaApp.Services
                       <p style="margin:0 0 8px">Hola {H(nombre)},</p>
                       <p style="margin:0 0 16px">{H(texto)}</p>
                       <table style="width:100%;border-collapse:collapse;font-size:14px;border-top:1px solid #e5e7eb;border-bottom:1px solid #e5e7eb">
-                        {Fila("Servicio", a.Service.Name)}
-                        {Fila("Con", a.User.Name)}
+                        {filasServicio}
+                        {Fila("Con", seguidos != null ? string.Join(", ", seguidos.Select(x => x.User.Name).Distinct()) : a.User.Name)}
                         {Fila("Fecha", fecha)}
                         {Fila("Hora", hora)}
                         {filasPrecio}
                         {Fila("Dirección", b.Address)}
-                        {Fila("Código", a.AppointmentId.ToString("N")[..8].ToUpperInvariant())}
+                        {Fila(seguidos != null ? "Códigos" : "Código", codigo)}
                       </table>
                       {(string.IsNullOrWhiteSpace(detalle) ? "" : $"""<p style="margin:16px 0 0;color:#374151">{H(detalle)}</p>""")}
                       {Botones()}

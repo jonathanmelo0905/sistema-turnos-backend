@@ -65,6 +65,7 @@ namespace AgendaApp.Controllers
                 Bio = user.Bio,
                 Nickname = user.Nickname,
                 PublicTitle = user.PublicTitle,
+                MaxConsecutiveServices = user.MaxConsecutiveServices,
                 IsWorker = user.IsWorker,
                 IsPrincipal = user.Business.OwnerUserId == user.UserId,
                 CanEditPublicProfile = user.Role == Roles.Owner || user.Role == Roles.PlatformAdmin || user.Business.TeamEditsPublicProfile,

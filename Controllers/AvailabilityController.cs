@@ -48,11 +48,34 @@ namespace AgendaApp.Controllers
         [AllowAnonymous]
         [EnableRateLimiting(RateLimitPolicies.PublicoLectura)]
         public async Task<ActionResult<List<StaffAvailabilityDto>>> GetServiceAvailability(
-            [FromQuery] Guid businessId, [FromQuery] Guid serviceId, [FromQuery] DateTime date, [FromQuery] Guid? excludeAppointmentId)
+            [FromQuery] Guid businessId, [FromQuery] Guid? serviceId, [FromQuery] DateTime date, [FromQuery] Guid? excludeAppointmentId,
+            [FromQuery] string? serviceIds, [FromQuery] Guid? clientId)
         {
             var publico = User.Identity?.IsAuthenticated != true;
-            var result = await _availabilityService.GetServiceAvailabilityAsync(businessId, serviceId, date, publico, excludeAppointmentId);
-            return result.ErrorType == ServiceErrorType.NotFound ? NotFound(result.Error) : Ok(result.Data);
+            // serviceIds=a,b,c: servicios seguidos con la misma persona (bloque continuo, máx. 4)
+            List<Guid>? bloque = null;
+            if (!string.IsNullOrWhiteSpace(serviceIds))
+            {
+                bloque = new List<Guid>();
+                foreach (var parte in serviceIds.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
+                    if (Guid.TryParse(parte, out var g)) bloque.Add(g);
+                    else return BadRequest("serviceIds no es válido.");
+                if (bloque.Count > AppointmentService.MaxServiciosSeguidos)
+                    return BadRequest($"Se pueden reservar hasta {AppointmentService.MaxServiciosSeguidos} servicios seguidos.");
+                if (bloque.Distinct().Count() != bloque.Count)
+                    return BadRequest("Un servicio está repetido.");
+            }
+            var principal = bloque?.FirstOrDefault() ?? serviceId;
+            if (principal == null) return BadRequest("Falta el servicio.");
+            // clientId solo con sesión (panel): sus turnos con la misma persona no exigen el margen
+            var result = await _availabilityService.GetServiceAvailabilityAsync(businessId, principal.Value, date, publico, excludeAppointmentId,
+                bloque, publico ? null : clientId);
+            return result.ErrorType switch
+            {
+                ServiceErrorType.NotFound => NotFound(result.Error),
+                ServiceErrorType.BadRequest => BadRequest(result.Error),
+                _ => Ok(result.Data)
+            };
         }
     }
 }

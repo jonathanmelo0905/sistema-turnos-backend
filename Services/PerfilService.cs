@@ -81,6 +81,7 @@ namespace AgendaApp.Services
             user.Bio = bio;
             user.Nickname = apodo;
             user.PublicTitle = etiqueta;
+            if (dto.MaxConsecutiveServices.HasValue) user.MaxConsecutiveServices = dto.MaxConsecutiveServices.Value;
 
             if (cambiaNombre)
                 await AvisarDuenosAsync(user, $"{anterior} cambió su nombre", $"Ahora aparece como «{nombre}» en la página de reservas.");

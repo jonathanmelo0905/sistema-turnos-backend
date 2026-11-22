@@ -4074,6 +4074,9 @@ namespace AgendaApp.Migrations
                     b.Property<DateTime?>("LockedUntil")
                         .HasColumnType("datetime(6)");
 
+                    b.Property<int>("MaxConsecutiveServices")
+                        .HasColumnType("int");
+
                     b.Property<string>("Name")
                         .IsRequired()
                         .HasMaxLength(150)

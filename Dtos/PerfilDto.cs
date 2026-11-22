@@ -21,6 +21,10 @@ namespace AgendaApp.Dtos
         public string? Bio { get; set; }
         public string? Nickname { get; set; }
         public string? PublicTitle { get; set; }
+
+        // Experiencia completa: máximo de servicios seguidos con la misma clienta (1 a 6); null = no cambia
+        [System.ComponentModel.DataAnnotations.Range(1, 6, ErrorMessage = "Los servicios seguidos van de 1 a 6.")]
+        public int? MaxConsecutiveServices { get; set; }
     }
 
     // POST api/me/password — cambia la propia contraseña; las demás sesiones se cierran

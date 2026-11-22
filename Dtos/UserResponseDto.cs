@@ -12,6 +12,8 @@ namespace AgendaApp.Dtos
         public string? Bio { get; set; }
         public string? Nickname { get; set; }
         public string? PublicTitle { get; set; }
+        // Experiencia completa: máximo de servicios seguidos con la misma clienta
+        public int MaxConsecutiveServices { get; set; }
         public string Role { get; set; } = null!;
         public bool Active { get; set; }
         public bool IsPrincipal { get; set; }   // propietario principal de la empresa

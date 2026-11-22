@@ -36,6 +36,7 @@ namespace AgendaApp.Services
                     Bio = u.Bio,
                     Nickname = u.Nickname,
                     PublicTitle = u.PublicTitle,
+                    MaxConsecutiveServices = u.MaxConsecutiveServices,
                     Role = u.Role,
                     Active = u.Active,
                     IsPrincipal = u.Business.OwnerUserId == u.UserId,
@@ -86,6 +87,7 @@ namespace AgendaApp.Services
                 Phone = string.IsNullOrWhiteSpace(dto.Phone) ? null : dto.Phone.Trim(),
                 Bio = bio,
                 Nickname = apodo,
+                MaxConsecutiveServices = dto.MaxConsecutiveServices ?? 2,
                 PasswordHash = BCrypt.Net.BCrypt.HashPassword(dto.Password),
                 Role = dto.Role,
                 IsWorker = dto.IsWorker,
@@ -159,6 +161,7 @@ namespace AgendaApp.Services
             user.Bio = bio;
             user.Nickname = apodo;
             user.PublicTitle = etiqueta;
+            if (dto.MaxConsecutiveServices.HasValue) user.MaxConsecutiveServices = dto.MaxConsecutiveServices.Value;
             var rolAnterior = user.Role;
             user.Role = dto.Role;
             user.Active = dto.Active;
@@ -265,6 +268,7 @@ namespace AgendaApp.Services
             Bio = user.Bio,
             Nickname = user.Nickname,
             PublicTitle = user.PublicTitle,
+            MaxConsecutiveServices = user.MaxConsecutiveServices,
             Role = user.Role,
             Active = user.Active,
             IsPrincipal = user.Business != null && user.Business.OwnerUserId == user.UserId,

@@ -30,6 +30,10 @@ namespace AgendaApp.Dtos
         [MaxLength(6)] public List<PaginaPreguntaDto> Faqs { get; set; } = new();
         // Secciones visibles en orden (equipo, servicios, destacados, nosotros, resenas, preguntas); null = orden por defecto
         public List<string>? Sections { get; set; }
+
+        // Experiencia completa: banner en la web y paquete de 2 a ExperienceMaxServices servicios seguidos
+        public bool ExperienceEnabled { get; set; }
+        public int ExperienceMaxServices { get; set; } = AgendaApp.Services.PaginaService.ExperienciaMaxDefecto;
     }
 
     public class PaginaFotoDto

@@ -69,6 +69,15 @@ namespace AgendaApp.Controllers
             return d == null ? NotFound("Esta persona no está disponible en la página.") : Ok(d);
         }
 
+        // Experiencia completa: itinerarios por día para un paquete de servicios seguidos (una o varias personas)
+        [HttpPost("businesses/{slug}/experience/options")]
+        [EnableRateLimiting(RateLimitPolicies.PublicoLectura)]
+        public async Task<ActionResult<ExperienciaOpcionesDto>> ExperienceOptions(string slug, [FromBody] ExperienciaOpcionesRequestDto dto)
+        {
+            if (!ModelState.IsValid) return BadRequest(ModelState);
+            return Map(await _public.ExperienciaOpcionesAsync(slug, dto));
+        }
+
         // Reserva como invitado
         [HttpPost("businesses/{slug}/book")]
         [EnableRateLimiting(RateLimitPolicies.PublicoEscritura)]

@@ -12,6 +12,7 @@ namespace AgendaApp.Services
         Task<PublicBusinessDto?> GetBusinessAsync(string slug);
         Task<PublicStaffDetailDto?> StaffDetailAsync(string slug, Guid userId);
         Task<ServiceResult<PublicBookResultDto>> BookAsync(string slug, string? accessToken, PublicBookDto dto);
+        Task<ServiceResult<ExperienciaOpcionesDto>> ExperienciaOpcionesAsync(string slug, ExperienciaOpcionesRequestDto dto);
         Task<PublicContactHintResultDto> ContactHintAsync(string slug, string email);
         Task<ServiceResult<PublicMyAppointmentsDto>> MyAppointmentsAsync(string slug, string accessToken);
         Task<ServiceResult<PublicInsightsDto>> InsightsAsync(string slug, string accessToken);
@@ -101,7 +102,8 @@ namespace AgendaApp.Services
                     Nickname = u.Nickname,
                     Bio = u.Bio,
                     IsOwner = u.UserId == b.OwnerUserId,
-                    OwnerTitle = u.UserId == b.OwnerUserId ? u.PublicTitle : null
+                    OwnerTitle = u.UserId == b.OwnerUserId ? u.PublicTitle : null,
+                    MaxConsecutive = u.MaxConsecutiveServices
                 })
                 .ToListAsync();
             // Calificaciones por persona (una sola consulta) y el dueño primero
@@ -201,6 +203,7 @@ namespace AgendaApp.Services
                     ? new PublicServiceNoticeDto { Title = b.ServiceNoticeTitle!, Text = b.ServiceNoticeText }
                     : null,
                 Theme = PublicThemeDto.De(b.BrandOnWeb, b.BrandPrimary, b.BrandSecondary, b.BrandAccent),
+                Experience = !pausada && PaginaService.Experiencia(b.PageJson) is int maxExp ? new PublicExperienceDto { MaxServices = maxExp } : null,
                 Page = PaginaService.Publica(b.PageJson, await _context.BusinessPhotos.AsNoTracking()
                     .Where(p => p.BusinessId == b.BusinessId).OrderBy(p => p.SortOrder).ThenBy(p => p.CreatedAt)
                     .Select(p => new PaginaFotoDto { PhotoId = p.PhotoId, Url = p.Url }).ToListAsync()),
@@ -208,6 +211,120 @@ namespace AgendaApp.Services
                 Posts = pausada || !SeccionVisible(b.PageJson, PublicacionesService.SeccionClave) ? new()
                     : await _publicaciones.VigentesAsync(b.BusinessId)
             };
+        }
+
+        // ---------------------------------------------------------------- Experiencia completa
+        private sealed record PersonaExp(Guid UserId, string Name, int MaxConsecutiveServices, List<Guid> ServiceIds);
+        private sealed record ValidacionExp(string? Error, int Max, List<Service> Servicios, List<List<Guid>> Candidatas, List<PersonaExp> Equipo);
+
+        // Reglas del paquete (opciones y reserva): la empresa la ofrece, de 2 al máximo, sin repetir, y cada servicio
+        // con quien lo presta en la web (o cualquiera). Candidatas = quiénes pueden hacer cada servicio.
+        private async Task<ValidacionExp> ValidarExperienciaAsync(Business b, List<ExperienciaItemDto> items)
+        {
+            ValidacionExp Mal(string e) => new(e, 0, new(), new(), new());
+            if (PaginaService.Experiencia(b.PageJson) is not int max) return Mal("Esta empresa no ofrece la experiencia completa.");
+            if (items.Count < 2) return Mal("Elige al menos 2 servicios.");
+            if (items.Count > max) return Mal($"Puedes combinar hasta {max} servicios.");
+            if (items.Select(i => i.ServiceId).Distinct().Count() != items.Count) return Mal("Elegiste un servicio dos veces.");
+
+            var ids = items.Select(i => i.ServiceId).ToList();
+            var servicios = await _context.Services.AsNoTracking().Where(s => ids.Contains(s.ServiceId) && s.BusinessId == b.BusinessId && s.Active).ToListAsync();
+            if (servicios.Count != ids.Count) return Mal("Uno de los servicios ya no está disponible.");
+            servicios = ids.Select(id => servicios.First(s => s.ServiceId == id)).ToList();
+
+            var equipo = (await EquipoWeb(b.BusinessId)
+                .Select(u => new { u.UserId, u.Name, u.MaxConsecutiveServices, Servicios = u.UserServices.Where(us => us.Service.Active).Select(us => us.ServiceId).ToList() })
+                .ToListAsync())
+                .Select(u => new PersonaExp(u.UserId, u.Name, u.MaxConsecutiveServices, u.Servicios)).ToList();
+            var candidatas = new List<List<Guid>>();
+            for (var i = 0; i < items.Count; i++)
+            {
+                var s = servicios[i];
+                if (items[i].UserId is Guid u)
+                {
+                    var p = equipo.FirstOrDefault(e => e.UserId == u);
+                    if (p == null) return Mal("Esa persona no recibe reservas en línea.");
+                    if (!p.ServiceIds.Contains(s.ServiceId)) return Mal($"{p.Name} no hace {s.Name}.");
+                    candidatas.Add(new List<Guid> { u });
+                }
+                else
+                {
+                    var l = equipo.Where(e => e.ServiceIds.Contains(s.ServiceId)).Select(e => e.UserId).ToList();
+                    if (l.Count == 0) return Mal($"Por ahora nadie hace {s.Name} en línea.");
+                    candidatas.Add(l);
+                }
+            }
+            // Todo con una sola persona y más servicios de los que hace seguidos: no hay forma de acomodarlo
+            if (candidatas.All(c => c.Count == 1) && candidatas.Select(c => c[0]).Distinct().Count() == 1)
+            {
+                var p = equipo.First(e => e.UserId == candidatas[0][0]);
+                if (items.Count > p.MaxConsecutiveServices)
+                    return Mal($"{p.Name} hace hasta {p.MaxConsecutiveServices} servicios seguidos con la misma clienta: elige a otra persona para alguno.");
+            }
+            return new ValidacionExp(null, max, servicios, candidatas, equipo);
+        }
+
+        // Itinerarios por día desde dto.From: de a dto.Days días con opciones (los días sin opciones se saltan)
+        public async Task<ServiceResult<ExperienciaOpcionesDto>> ExperienciaOpcionesAsync(string slug, ExperienciaOpcionesRequestDto dto)
+        {
+            var b = await FindBusinessAsync(slug);
+            if (b == null) return ServiceResult<ExperienciaOpcionesDto>.NotFound("Empresa no encontrada.");
+            if (b.ReservasBloqueadas(DateTime.UtcNow, FechaColombia.Hoy)) return ServiceResult<ExperienciaOpcionesDto>.BadRequest(ReservasPausadas);
+            var v = await ValidarExperienciaAsync(b, dto.Items);
+            if (v.Error != null) return ServiceResult<ExperienciaOpcionesDto>.BadRequest(v.Error);
+
+            var pasos = v.Servicios.Select((s, i) => new Itinerarios.Paso(i, s.DurationMin, v.Candidatas[i])).ToList();
+            var personas = v.Candidatas.SelectMany(c => c).Distinct().ToList();
+            var maxSeguidos = v.Equipo.Where(e => personas.Contains(e.UserId)).ToDictionary(e => e.UserId, e => e.MaxConsecutiveServices);
+            var nombres = v.Equipo.ToDictionary(e => e.UserId, e => e.Name);
+            // Las horas van en fila con el intervalo de la web (Automático: el servicio más corto del paquete + margen)
+            var duraciones = v.Servicios.Select(s => s.DurationMin).ToList();
+            var paso = IntervaloReservas.PasoWeb(b.SlotIntervalMin, duraciones, b.BufferMinutes);
+            var masCorto = duraciones.Min();
+            var valle = await _valley.GetStateAsync(b.BusinessId);
+
+            var hoy = DateTime.Today;
+            var ultimo = hoy.AddDays(Math.Max(1, b.MaxDaysAhead) - 1);
+            var dia = dto.From?.Date is DateTime f && f > hoy ? f : hoy;
+            var r = new ExperienciaOpcionesDto();
+            for (; dia <= ultimo && r.Days.Count < dto.Days; dia = dia.AddDays(1))
+            {
+                var huecos = new Dictionary<Guid, List<(TimeSpan Start, TimeSpan End)>>();
+                foreach (var p in personas)
+                {
+                    var d = (await _availability.GetAvailableSlotsAsync(p, null, dia, dia, publico: true)).Data?.Days.FirstOrDefault();
+                    huecos[p] = d?.Slots.Select(s => (s.Start.TimeOfDay, s.End.Date > dia ? TimeSpan.FromDays(1) : s.End.TimeOfDay)).ToList() ?? new();
+                }
+                var inicios = personas.SelectMany(p => IntervaloReservas.Inicios(huecos[p], masCorto, paso));
+                var opciones = Itinerarios.Buscar(pasos, huecos, maxSeguidos, inicios);
+                if (opciones.Count == 0) continue;
+                r.Days.Add(new ExperienciaDiaDto
+                {
+                    Date = dia,
+                    Options = opciones.Select(o =>
+                    {
+                        var steps = o.Tramos.Select(t =>
+                        {
+                            var s = v.Servicios[t.Indice];
+                            var ini = dia + t.Ini;
+                            var pct = _valley.Quote(valle, ini, s.DurationMin)?.Pct ?? 0;
+                            return new ExperienciaPasoDto
+                            {
+                                ServiceId = s.ServiceId, ServiceName = s.Name, UserId = t.Persona, UserName = nombres[t.Persona],
+                                Start = ini, End = dia + t.Fin, ListPrice = s.Price, ValleyPct = pct,
+                                Price = AgendaApp.Services.Promociones.MotorDescuentos.Calcular(s.Price, pct > 0 ? pct : null).Neto
+                            };
+                        }).ToList();
+                        return new ExperienciaOpcionDto
+                        {
+                            Start = dia + o.Inicio, End = dia + o.Fin, Reordered = o.Reordenado, Steps = steps,
+                            ListTotal = steps.Sum(x => x.ListPrice), Total = steps.Sum(x => x.Price)
+                        };
+                    }).ToList()
+                });
+            }
+            r.Next = dia <= ultimo ? dia : null;
+            return ServiceResult<ExperienciaOpcionesDto>.Ok(r);
         }
 
         // Quienes salen en la web: activos, que atienden, visibles y con algún servicio activo
@@ -279,6 +396,10 @@ namespace AgendaApp.Services
         // Cliente bloqueado por el negocio en la pestaña Clientes: el personal sí puede agendarle desde el panel
         public const string ClienteBloqueado = "No es posible reservar en línea. Comunícate con el negocio.";
 
+        private static Task<ServiceResult<List<AppointmentDto>>> Uno(ServiceResult<AppointmentDto> r) => Task.FromResult(r.Success
+            ? ServiceResult<List<AppointmentDto>>.Ok(new List<AppointmentDto> { r.Data! })
+            : new ServiceResult<List<AppointmentDto>> { Error = r.Error, ErrorType = r.ErrorType, Code = r.Code, Amount = r.Amount });
+
         public async Task<ServiceResult<PublicBookResultDto>> BookAsync(string slug, string? accessToken, PublicBookDto dto)
         {
             var b = await FindBusinessAsync(slug);
@@ -287,6 +408,26 @@ namespace AgendaApp.Services
 
             if (!dto.AcceptTerms)
                 return ServiceResult<PublicBookResultDto>.BadRequest("Acepta los términos y la política de privacidad para reservar.");
+
+            // Experiencia completa: el itinerario elegido; el primer paso hace de servicio, persona y hora
+            var itinerario = dto.Steps is { Count: > 1 } ? dto.Steps.OrderBy(x => x.Start).ToList() : null;
+            if (itinerario != null)
+            {
+                var v = await ValidarExperienciaAsync(b, itinerario.Select(x => new ExperienciaItemDto { ServiceId = x.ServiceId, UserId = x.UserId }).ToList());
+                if (v.Error != null) return ServiceResult<PublicBookResultDto>.BadRequest(v.Error);
+                // Nadie más seguido de lo que permite con la misma clienta
+                for (int i = 0, racha = 1; i < itinerario.Count; i++)
+                {
+                    racha = i > 0 && itinerario[i].UserId == itinerario[i - 1].UserId ? racha + 1 : 1;
+                    var p = v.Equipo.First(e => e.UserId == itinerario[i].UserId);
+                    if (racha > p.MaxConsecutiveServices)
+                        return ServiceResult<PublicBookResultDto>.BadRequest($"{p.Name} hace hasta {p.MaxConsecutiveServices} servicios seguidos. Elige otro horario.");
+                }
+                dto.ServiceId = itinerario[0].ServiceId;
+                dto.UserId = itinerario[0].UserId;
+                dto.Start = itinerario[0].Start;
+                dto.ServiceIds = null;
+            }
             // Cumpleaños: solo si la empresa lo pide; si no, se ignora lo que llegue
             var pideCumple = b.AskBirthday && (dto.Client.BirthDay != null || dto.Client.BirthMonth != null);
             if (pideCumple && !Cumpleanos.EsValido(dto.Client.BirthDay, dto.Client.BirthMonth))
@@ -390,13 +531,27 @@ namespace AgendaApp.Services
             if (await _periodos.CierreEnAsync(b.BusinessId, dto.Start) != null)
                 return ServiceResult<PublicBookResultDto>.Conflict(DiaCerrado);
 
+            // Servicios seguidos con la misma persona: el primero es ServiceId
+            var bloque = dto.ServiceIds is { Count: > 1 } ? dto.ServiceIds : null;
+            if (bloque != null)
+            {
+                if (bloque[0] != dto.ServiceId) bloque = bloque.Prepend(dto.ServiceId).Distinct().ToList();
+                if (bloque.Count > AppointmentService.MaxServiciosSeguidos)
+                    return ServiceResult<PublicBookResultDto>.BadRequest($"Puedes reservar hasta {AppointmentService.MaxServiciosSeguidos} servicios seguidos.");
+                if (bloque.Distinct().Count() != bloque.Count)
+                    return ServiceResult<PublicBookResultDto>.BadRequest("Elegiste un servicio dos veces.");
+            }
+
             // "Cualquiera": quien tenga libre esa hora y menos turnos ese día
             var userId = dto.UserId;
-            if (userId == null)
+            if (userId == null && itinerario == null)
             {
-                var opciones = await _availability.GetServiceAvailabilityAsync(b.BusinessId, dto.ServiceId, dto.Start.Date, publico: true);
+                // Con servicios seguidos, solo quien los presta todos y tiene el bloque completo libre
+                var opciones = await _availability.GetServiceAvailabilityAsync(b.BusinessId, dto.ServiceId, dto.Start.Date, publico: true, bloque: bloque);
                 var libres = opciones.Data?.Where(p => p.Starts.Any(s => s == dto.Start)).Select(p => p.UserId).ToList() ?? new();
-                if (libres.Count == 0) return ServiceResult<PublicBookResultDto>.Conflict("Esa hora ya no está disponible. Elige otra.");
+                if (libres.Count == 0) return ServiceResult<PublicBookResultDto>.Conflict(bloque != null
+                    ? "Ya no hay espacio para todos los servicios seguidos a esa hora. Elige otra."
+                    : "Esa hora ya no está disponible. Elige otra.");
 
                 var dia = dto.Start.Date;
                 userId = await _context.Users.Where(u => libres.Contains(u.UserId))
@@ -411,7 +566,7 @@ namespace AgendaApp.Services
             var clientId = propio?.ClientId ?? clienteSinAcceso ?? sinVerificar?.ClientId;
             var clienteNuevo = clientId == null;
 
-            var result = await _appointments.BookAsync(b.BusinessId, null, "Web", new AppointmentBookDto
+            var reserva = new AppointmentBookDto
             {
                 ClientId = clientId,
                 NewClient = clientId == null ? new NewClientDto { Name = nombre, Phone = nuevoConEseWhatsApp ? null : tel, Email = email } : null,
@@ -420,19 +575,31 @@ namespace AgendaApp.Services
                 Start = dto.Start,
                 Notes = dto.Notes,
                 PromoCode = dto.PromoCode
-            });
+            };
+            var result = itinerario != null
+                ? await _appointments.BookItineraryAsync(b.BusinessId, null, "Web", reserva,
+                    itinerario.Select(x => new AppointmentService.PasoReserva(x.ServiceId, x.UserId, x.Start)).ToList())
+                : bloque != null
+                ? await _appointments.BookSequenceAsync(b.BusinessId, null, "Web", reserva, bloque)
+                : await Uno(await _appointments.BookAsync(b.BusinessId, null, "Web", reserva));
 
             if (!result.Success)
                 return result.ErrorType switch
                 {
+                    ServiceErrorType.Conflict when AppointmentService.EsTresALaVez(result.Error) =>
+                        ServiceResult<PublicBookResultDto>.Conflict("Ya tienes 2 servicios a esa hora: solo se pueden 2 al mismo tiempo. Elige otra hora."),
                     ServiceErrorType.Conflict when AppointmentService.EsClienteOcupado(result.Error) =>
                         ServiceResult<PublicBookResultDto>.Conflict("Ya tienes un turno a esa hora que no se puede combinar con este servicio. Elige otra hora."),
-                    ServiceErrorType.Conflict => ServiceResult<PublicBookResultDto>.Conflict("Esa hora acaba de ser tomada. Elige otra."),
+                    ServiceErrorType.Conflict when itinerario != null =>
+                        ServiceResult<PublicBookResultDto>.Conflict("Ese horario de tu experiencia acaba de ocuparse. Elige otro."),
+                    ServiceErrorType.Conflict => ServiceResult<PublicBookResultDto>.Conflict(bloque != null
+                        ? "Ya no hay espacio para todos los servicios seguidos a esa hora. Elige otra."
+                        : "Esa hora acaba de ser tomada. Elige otra."),
                     ServiceErrorType.NotFound => ServiceResult<PublicBookResultDto>.NotFound(result.Error!),
                     _ => ServiceResult<PublicBookResultDto>.BadRequest(result.Error!)
                 };
 
-            var client = await _context.Clients.FirstAsync(c => c.ClientId == result.Data!.ClientId);
+            var client = await _context.Clients.FirstAsync(c => c.ClientId == result.Data![0].ClientId);
             if (nuevoConEseWhatsApp) client.Phone = tel;
 
             // Correo registrado sin código y otro WhatsApp: se actualiza (decisión del usuario) y el correo de
@@ -477,14 +644,16 @@ namespace AgendaApp.Services
             }
             await _context.SaveChangesAsync();
 
-            _logger.LogInformation("Reserva web {Id} en {Slug} para cliente {ClientId}.", result.Data!.AppointmentId, slug, client.ClientId);
+            var ids = result.Data!.Select(x => x.AppointmentId).ToList();
+            _logger.LogInformation("Reserva web {Id} ({N} servicio/s) en {Slug} para cliente {ClientId}.", ids[0], ids.Count, slug, client.ClientId);
 
-            var id = result.Data.AppointmentId;
-            await _correos.EnviarAsync(id, TipoCorreoCita.Confirmacion, aviso);
-            var a = (await LoadAsync(b.BusinessId, b.CancelLimitHours, x => x.AppointmentId == id)).First();
+            // Un solo correo, también con servicios seguidos
+            await _correos.EnviarVariosAsync(ids, aviso);
+            var hechos = (await LoadAsync(b.BusinessId, b.CancelLimitHours, x => ids.Contains(x.AppointmentId)))
+                .OrderBy(x => ids.IndexOf(x.AppointmentId)).ToList();
             return ServiceResult<PublicBookResultDto>.Ok(new PublicBookResultDto
             {
-                Appointment = a, AccessToken = token, ClientName = client.Name ?? "",
+                Appointment = hechos[0], Appointments = hechos, AccessToken = token, ClientName = client.Name ?? "",
                 HasPassword = token != null && client.PasswordHash != null, NoAccess = token == null,
                 CanSignIn = sinVerificar != null, CodeSentTo = sinVerificar != null ? Enmascarar(email) : null
             });

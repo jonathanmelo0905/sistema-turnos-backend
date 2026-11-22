@@ -48,6 +48,10 @@ namespace AgendaApp.Context
         [MaxLength(PerfilPublico.MaxEtiqueta)]
         public string? PublicTitle { get; set; }
 
+        // Experiencia completa (web): cuántos servicios seguidos le hace a la misma clienta (1 a 6). Los demás del
+        // paquete van con otra persona. Ver Itinerarios.
+        public int MaxConsecutiveServices { get; set; } = 2;
+
         // Borrado lógico: un usuario inactivo no puede iniciar sesión ni recibir turnos.
         public bool Active { get; set; } = true;
 

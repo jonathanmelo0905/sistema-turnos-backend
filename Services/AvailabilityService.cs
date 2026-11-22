@@ -28,7 +28,8 @@ namespace AgendaApp.Services
         /// <param name="expres">Turno exprés: admite una hora que ya pasó (el servicio se prestó o empezó antes de registrarlo)
         /// y fuera de la jornada; los choques (con el margen de la empresa) y las ausencias siguen contando.</param>
         /// <param name="publico">Reserva desde la web: las horas extra de un día en que la empresa no atiende no cuentan.</param>
-        public async Task<ResultadoService> IsUserAvailable(Guid userId, DateTime start, DateTime end, Guid serviceId, Guid? excludeAppointmentId = null, bool publico = false, bool expres = false)
+        /// <param name="clientId">Cliente del turno: sus otros turnos con la misma persona no exigen el margen (servicios seguidos).</param>
+        public async Task<ResultadoService> IsUserAvailable(Guid userId, DateTime start, DateTime end, Guid serviceId, Guid? excludeAppointmentId = null, bool publico = false, bool expres = false, Guid? clientId = null)
         {
             // 🧩 0️⃣ Validar que el servicio exista
             var service = await _context.Services
@@ -68,17 +69,21 @@ namespace AgendaApp.Services
 
             // 4️⃣ Verificar solapamiento con otras citas (excluye canceladas y turnos fuera de
             // horario rechazados — ninguno de los dos sigue ocupando el horario).
-            // El margen de la empresa se exige antes y después de cada turno.
+            // El margen de la empresa se exige antes y después de cada turno, salvo entre turnos del mismo
+            // cliente (servicios seguidos con la misma persona).
             var margen = await _context.Businesses.Where(b => b.BusinessId == user.BusinessId)
                 .Select(b => b.BufferMinutes).FirstAsync();
             var ocupadoIni = start.AddMinutes(-margen);
             var ocupadoFin = end.AddMinutes(margen);
+            var mismo = clientId ?? Guid.Empty;
             var overlapping = await _context.Appointments.AnyAsync(a =>
                 a.UserId == userId &&
                 a.AppointmentId != excludeAppointmentId &&
                 a.Status != "Cancelled" &&
                 a.Status != "RejectedOutOfHours" &&
-                a.DateTimeStart < ocupadoFin && a.DateTimeEnd > ocupadoIni
+                (a.ClientId == mismo
+                    ? a.DateTimeStart < end && a.DateTimeEnd > start
+                    : a.DateTimeStart < ocupadoFin && a.DateTimeEnd > ocupadoIni)
             );
 
             if (overlapping)
@@ -99,8 +104,13 @@ namespace AgendaApp.Services
         /// <param name="publico">Reserva sin sesión: aplica la antelación mínima y los días hacia adelante de la empresa.</param>
         /// <param name="excludeAppointmentId">Turno que se está reprogramando: su propio horario cuenta como libre
         /// (así se puede correr 15 min dentro de su misma franja). Solo aplica si el turno es de la misma empresa.</param>
-        public async Task<ServiceResult<AvailabilityResponseDto>> GetAvailableSlotsAsync(Guid userId, Guid? serviceId, DateTime startDate, DateTime endDate, bool publico = false, Guid? excludeAppointmentId = null)
+        /// <param name="bloque">Servicios seguidos con la misma persona (2 o más, en orden): los inicios son los de un
+        /// bloque continuo que dura la suma, sin margen entre ellos. serviceId pasa a ser el primero.</param>
+        /// <param name="clientId">Cliente que reserva (solo panel): sus turnos con esta persona no exigen el margen.</param>
+        public async Task<ServiceResult<AvailabilityResponseDto>> GetAvailableSlotsAsync(Guid userId, Guid? serviceId, DateTime startDate, DateTime endDate, bool publico = false, Guid? excludeAppointmentId = null, IReadOnlyList<Guid>? bloque = null, Guid? clientId = null)
         {
+            if (bloque != null && bloque.Count < 2) bloque = null;
+            if (bloque != null) serviceId = bloque[0];
             startDate = startDate.Date;
             endDate = endDate.Date;
 
@@ -119,6 +129,8 @@ namespace AgendaApp.Services
 
             int? durationMin = null;
             var duracionesPersona = new List<int>();
+            // Tramos del bloque (duración y precio) para cotizar Horas Valle por tramo
+            var tramos = new List<(int Dur, decimal Precio)>();
 
             if (serviceId.HasValue)
             {
@@ -133,6 +145,23 @@ namespace AgendaApp.Services
                     return ServiceResult<AvailabilityResponseDto>.BadRequest("El colaborador no presta este servicio.");
 
                 durationMin = service.DurationMin;
+
+                if (bloque != null)
+                {
+                    var resto = bloque.Skip(1).ToList();
+                    var otros = await _context.Services.AsNoTracking().Where(s => resto.Contains(s.ServiceId) && s.Active).ToListAsync();
+                    var presta = await _context.UserServices.Where(us => us.UserId == userId && resto.Contains(us.ServiceId))
+                        .Select(us => us.ServiceId).ToListAsync();
+                    tramos.Add((service.DurationMin, service.Price));
+                    foreach (var id in resto)
+                    {
+                        var s = otros.FirstOrDefault(x => x.ServiceId == id);
+                        if (s == null) return ServiceResult<AvailabilityResponseDto>.NotFound("Uno de los servicios no existe o está desactivado.");
+                        if (!presta.Contains(id)) return ServiceResult<AvailabilityResponseDto>.BadRequest($"El colaborador no presta {s.Name}.");
+                        tramos.Add((s.DurationMin, s.Price));
+                    }
+                    durationMin = tramos.Sum(t => t.Dur);
+                }
 
                 // Con qué servicios se puede llenar lo que sobre (horario inteligente)
                 duracionesPersona = await _context.UserServices
@@ -174,11 +203,12 @@ namespace AgendaApp.Services
                         && a.DateTimeStart < date.AddDays(1) && a.DateTimeEnd > date)
                     .ToListAsync();
 
-                // Cada turno ocupa también el margen antes y después
+                // Cada turno ocupa también el margen antes y después (no con los del mismo cliente: van seguidos)
                 foreach (var appt in appointments)
                 {
-                    var ini = appt.DateTimeStart.TimeOfDay - margen;
-                    dayIntervals = SubtractInterval(dayIntervals, ini < TimeSpan.Zero ? TimeSpan.Zero : ini, appt.DateTimeEnd.TimeOfDay + margen);
+                    var m = clientId.HasValue && appt.ClientId == clientId.Value ? TimeSpan.Zero : margen;
+                    var ini = appt.DateTimeStart.TimeOfDay - m;
+                    dayIntervals = SubtractInterval(dayIntervals, ini < TimeSpan.Zero ? TimeSpan.Zero : ini, appt.DateTimeEnd.TimeOfDay + m);
                 }
 
                 // Lo que ya pasó (o no cumple la antelación mínima) no se ofrece; tampoco los días
@@ -209,9 +239,20 @@ namespace AgendaApp.Services
                     foreach (var t in IntervaloReservas.Inicios(dayIntervals, durationMin.Value, paso))
                         day.Starts.Add(date + t);
 
+                    // Servicio seguido (panel): la hora exacta en que termina otro turno del mismo cliente con esta
+                    // persona también se ofrece (25 min → 8:25), aunque no caiga en el paso de 15
+                    if (clientId.HasValue)
+                    {
+                        var dur = TimeSpan.FromMinutes(durationMin.Value);
+                        foreach (var fin in appointments.Where(a => a.ClientId == clientId.Value && a.DateTimeEnd.Date == date).Select(a => a.DateTimeEnd.TimeOfDay))
+                            if (dayIntervals.Any(i => fin >= i.Start && fin + dur <= i.End) && !day.Starts.Contains(date + fin))
+                                day.Starts.Add(date + fin);
+                        day.Starts.Sort();
+                    }
+
                     if (valle != null)
                         foreach (var s in day.Starts)
-                            if (_valley.Quote(valle, s, durationMin.Value) is { Pct: > 0 } q) day.Valley.Add(q);
+                            if ((tramos.Count > 1 ? ValleBloque(valle, s, tramos) : _valley.Quote(valle, s, durationMin.Value)) is { Pct: > 0 } q) day.Valley.Add(q);
                 }
 
                 response.Days.Add(day);
@@ -220,11 +261,39 @@ namespace AgendaApp.Services
             return ServiceResult<AvailabilityResponseDto>.Ok(response);
         }
 
+        // Horas Valle de un bloque de servicios seguidos: cada tramo se cotiza en su hora y el % que se muestra es
+        // el descuento total sobre la suma de los precios (al reservar, cada turno guarda el suyo).
+        private ValleyQuoteDto? ValleBloque(ValleyStateDto valle, DateTime inicio, List<(int Dur, decimal Precio)> tramos)
+        {
+            decimal lista = 0, descuento = 0;
+            var t = inicio;
+            foreach (var (dur, precio) in tramos)
+            {
+                var q = _valley.Quote(valle, t, dur);
+                lista += precio;
+                descuento += precio * (q?.Pct ?? 0) / 100m;
+                t = t.AddMinutes(dur);
+            }
+            if (lista <= 0 || descuento <= 0) return null;
+            var pct = (int)Math.Round(descuento * 100m / lista, MidpointRounding.AwayFromZero);
+            return pct <= 0 ? null : new ValleyQuoteDto { Start = inicio, Pct = pct, BasePct = pct, OverlapPct = 100, Full = false };
+        }
+
         /// <summary>
         /// Para reservar: quién presta el servicio y a qué horas puede empezar ese día.
+        /// Con <paramref name="bloque"/> (servicios seguidos): solo quien presta todos y con el bloque completo libre.
         /// </summary>
-        public async Task<ServiceResult<List<StaffAvailabilityDto>>> GetServiceAvailabilityAsync(Guid businessId, Guid serviceId, DateTime date, bool publico = false, Guid? excludeAppointmentId = null)
+        public async Task<ServiceResult<List<StaffAvailabilityDto>>> GetServiceAvailabilityAsync(Guid businessId, Guid serviceId, DateTime date, bool publico = false, Guid? excludeAppointmentId = null, IReadOnlyList<Guid>? bloque = null, Guid? clientId = null)
         {
+            if (bloque != null && bloque.Count < 2) bloque = null;
+            if (bloque != null)
+            {
+                serviceId = bloque[0];
+                var distintos = bloque.Distinct().ToList();
+                var activos = await _context.Services.CountAsync(s => distintos.Contains(s.ServiceId) && s.BusinessId == businessId && s.Active);
+                if (activos != distintos.Count)
+                    return ServiceResult<List<StaffAvailabilityDto>>.NotFound("Uno de los servicios no existe o está desactivado.");
+            }
             var service = await _context.Services.AsNoTracking()
                 .FirstOrDefaultAsync(s => s.ServiceId == serviceId && s.BusinessId == businessId && s.Active);
             if (service == null)
@@ -236,11 +305,20 @@ namespace AgendaApp.Services
                 .Select(us => new { us.UserId, us.User.Name })
                 .OrderBy(u => u.Name)
                 .ToListAsync();
+            if (bloque != null)
+            {
+                // Solo quien presta todos los servicios del bloque
+                var distintos = bloque.Distinct().ToList();
+                var todos = await _context.UserServices.AsNoTracking()
+                    .Where(us => distintos.Contains(us.ServiceId))
+                    .GroupBy(us => us.UserId).Where(g => g.Count() == distintos.Count).Select(g => g.Key).ToListAsync();
+                staff = staff.Where(u => todos.Contains(u.UserId)).ToList();
+            }
 
             var result = new List<StaffAvailabilityDto>();
             foreach (var u in staff)
             {
-                var day = await GetAvailableSlotsAsync(u.UserId, serviceId, date.Date, date.Date, publico, excludeAppointmentId);
+                var day = await GetAvailableSlotsAsync(u.UserId, serviceId, date.Date, date.Date, publico, excludeAppointmentId, bloque, clientId);
                 var d = day.Data?.Days.FirstOrDefault();
                 result.Add(new StaffAvailabilityDto
                 {

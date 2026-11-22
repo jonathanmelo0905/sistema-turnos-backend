@@ -48,6 +48,8 @@ namespace AgendaApp.Dtos
         // Solo cuando se pide el cumpleaños
         public string? BirthdayMessage { get; set; }
         public PublicServiceNoticeDto? ServiceNotice { get; set; }
+        // Experiencia completa (paquete de servicios seguidos); null = la empresa no la ofrece
+        public PublicExperienceDto? Experience { get; set; }
 
         // Colores de la marca para la web (null = el índigo de Azuenda)
         public PublicThemeDto? Theme { get; set; }
@@ -100,6 +102,11 @@ namespace AgendaApp.Dtos
         public List<Guid> StaffIds { get; set; } = new();
     }
 
+    public class PublicExperienceDto
+    {
+        public int MaxServices { get; set; }
+    }
+
     public class PublicStaffDto
     {
         public Guid UserId { get; set; }
@@ -113,6 +120,8 @@ namespace AgendaApp.Dtos
         // OwnerTitle es su etiqueta (null = la vista pone "Fundador(a)").
         public bool IsOwner { get; set; }
         public string? OwnerTitle { get; set; }
+        // Experiencia completa: cuántos servicios seguidos hace con la misma clienta
+        public int MaxConsecutive { get; set; }
         // Calificaciones visibles de quien atendió (Reviews.UserId)
         public double RatingAverage { get; set; }
         public int RatingCount { get; set; }
@@ -154,6 +163,13 @@ namespace AgendaApp.Dtos
     {
         [Required]
         public Guid ServiceId { get; set; }
+
+        // Servicios seguidos con la misma persona (2 a 4, en orden; el primero = ServiceId). Vacío = solo ServiceId.
+        public List<Guid>? ServiceIds { get; set; }
+
+        // Experiencia completa: el itinerario elegido (2 o más pasos seguidos, cada uno con su persona y hora).
+        // Con Steps, ServiceId, UserId y Start se toman del primero.
+        public List<PublicBookStepDto>? Steps { get; set; }
 
         // Vacío = "cualquiera": se asigna quien tenga libre esa hora
         public Guid? UserId { get; set; }
@@ -254,6 +270,8 @@ namespace AgendaApp.Dtos
         public bool CanSignIn { get; set; }
 
         public PublicAppointmentDto? Appointment { get; set; }
+        // Todos los turnos reservados (servicios seguidos); con uno solo, el mismo de Appointment
+        public List<PublicAppointmentDto> Appointments { get; set; } = new();
         public string? AccessToken { get; set; }
         public string? ClientName { get; set; }
         public bool HasPassword { get; set; }

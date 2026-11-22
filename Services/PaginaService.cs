@@ -23,6 +23,16 @@ namespace AgendaApp.Services
         public const int FotosMaximas = 6;
         public const long FotoMaxima = 1536 * 1024;
 
+        // Experiencia completa: servicios por paquete
+        public const int ExperienciaMaxDefecto = 4, ExperienciaMaxMin = 2, ExperienciaMaxTope = 6;
+
+        // Máximo de servicios de la experiencia completa; null = apagada
+        public static int? Experiencia(string? json)
+        {
+            var c = Leer(json);
+            return c.ExperienceEnabled ? Math.Clamp(c.ExperienceMaxServices, ExperienciaMaxMin, ExperienciaMaxTope) : null;
+        }
+
         public static readonly string[] Secciones = { "equipo", "publicaciones", "servicios", "destacados", "nosotros", "resenas", "preguntas" };
 
         // Íconos permitidos en los destacados (Material Symbols): lista cerrada, la misma del panel
@@ -89,7 +99,9 @@ namespace AgendaApp.Services
                 Faqs = dto.Faqs
                     .Select(f => new PaginaPreguntaDto { Question = f.Question.Trim(), Answer = f.Answer.Trim() })
                     .Where(f => f.Question.Length > 0 && f.Answer.Length > 0).Take(6).ToList(),
-                Sections = secciones
+                Sections = secciones,
+                ExperienceEnabled = dto.ExperienceEnabled,
+                ExperienceMaxServices = Math.Clamp(dto.ExperienceMaxServices, ExperienciaMaxMin, ExperienciaMaxTope)
             };
             b.PageJson = JsonSerializer.Serialize(limpio, Json);
             await _context.SaveChangesAsync();
