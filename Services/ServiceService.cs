@@ -1,7 +1,8 @@
-using AgendaApp.Context;
+﻿using AgendaApp.Context;
 using AgendaApp.Dtos;
 using Microsoft.EntityFrameworkCore;
 using ServiceEntity = AgendaApp.Context.Service;
+using UserServiceEntity = AgendaApp.Context.UserService;
 
 namespace AgendaApp.Services
 {
@@ -56,10 +57,30 @@ namespace AgendaApp.Services
                 Active = true
             };
 
+            // Trabajadores elegidos en la misma modal: se guardan con el servicio (todo o nada)
+            var userIds = dto.UserIds ?? [];
+            if (userIds.Count > 0)
+            {
+                var personas = await _context.Users
+                    .Where(u => userIds.Contains(u.UserId) && u.BusinessId == dto.BusinessId)
+                    .Select(u => new { u.UserId, u.Name, u.Active, u.IsWorker })
+                    .ToListAsync();
+                if (personas.Count != userIds.Count)
+                    return ServiceResult<ServiceResponseDto>.BadRequest("Una de las personas elegidas no pertenece a tu empresa.");
+                var noAtiende = personas.FirstOrDefault(p => !p.Active || !p.IsWorker);
+                if (noAtiende != null)
+                    return ServiceResult<ServiceResponseDto>.BadRequest(noAtiende.Active
+                        ? $"{noAtiende.Name} es administrativa: márcala como trabajador en Equipo para asignarle servicios."
+                        : $"{noAtiende.Name} está inactiva: actívala en Equipo para asignarle servicios.");
+            }
+
             _context.Services.Add(service);
+            foreach (var userId in userIds)
+                _context.UserServices.Add(new UserServiceEntity { UserId = userId, ServiceId = service.ServiceId });
             await _context.SaveChangesAsync();
 
-            _logger.LogInformation("Servicio {ServiceId} creado para negocio {BusinessId}.", service.ServiceId, service.BusinessId);
+            _logger.LogInformation("Servicio {ServiceId} creado para negocio {BusinessId}; asignado a {Asignados} persona(s).",
+                service.ServiceId, service.BusinessId, userIds.Count);
 
             return ServiceResult<ServiceResponseDto>.Ok(await ToDtoAsync(service));
         }

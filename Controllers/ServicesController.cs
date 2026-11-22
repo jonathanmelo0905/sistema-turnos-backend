@@ -1,4 +1,4 @@
-using AgendaApp.Authorization;
+﻿using AgendaApp.Authorization;
 using AgendaApp.Dtos;
 using AgendaApp.Services;
 using Microsoft.AspNetCore.Authorization;
@@ -42,11 +42,24 @@ namespace AgendaApp.Controllers
             if (dto.CategoryId != null && !await _tenant.CategoryInBusinessAsync(dto.CategoryId.Value))
                 return BadRequest("La categoría no pertenece a tu empresa.");
 
+            // Asignarlo de una vez: mismas reglas que UserServicesController (gestionar a esa persona)
+            dto.UserIds = dto.UserIds?.Distinct().ToList();
+            foreach (var userId in dto.UserIds ?? [])
+            {
+                if (!await _tenant.UserInBusinessAsync(userId))
+                    return BadRequest("Una de las personas elegidas no pertenece a tu empresa.");
+                if (await _tenant.EsDuenoAjenoAsync(userId))
+                    return StatusCode(403, new { message = "Los servicios del dueño solo los cambia un dueño." });
+                if (!await _tenant.CanManageUserAsync(userId))
+                    return StatusCode(403, new { message = "No tienes permiso para asignar servicios a otras personas del equipo." });
+            }
+
             var result = await _serviceService.CreateServiceAsync(dto);
 
             return result.ErrorType switch
             {
                 ServiceErrorType.NotFound => NotFound(result.Error),
+                ServiceErrorType.BadRequest => BadRequest(result.Error),
                 _ => CreatedAtAction(nameof(GetServices), new { businessId = dto.BusinessId }, result.Data)
             };
         }
