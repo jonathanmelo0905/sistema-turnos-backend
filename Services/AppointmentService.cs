@@ -100,8 +100,15 @@ namespace AgendaApp.Services
         // actualizarContacto: si el "cliente nuevo" coincide con uno existente, se le actualiza el teléfono
         // o el correo. Desde el panel solo con clients.contacts.view (si no, cualquiera podría cambiarle
         // el número a un cliente y quedarse con sus avisos).
-        public async Task<ServiceResult<AppointmentDto>> BookAsync(Guid businessId, Guid? byUserId, string source, AppointmentBookDto dto, bool actualizarContacto = true)
+        // expres: turno exprés (cliente que llega sin reserva). Solo hoy, admite una hora que ya pasó y fuera de
+        // la jornada, el cliente puede ir solo con el nombre, queda Confirmado y no manda correo. Los choques
+        // con otro turno, las ausencias aprobadas y los periodos cerrados siguen bloqueando.
+        // yaFinalizo (solo exprés, con al menos el 80 % del servicio transcurrido): queda Finalizado de una vez,
+        // con inicio en su hora y fin en la hora de fin o ahora (lo que sea antes), listo para cobrar.
+        public async Task<ServiceResult<AppointmentDto>> BookAsync(Guid businessId, Guid? byUserId, string source, AppointmentBookDto dto, bool actualizarContacto = true, bool expres = false, bool yaFinalizo = false)
         {
+            if (expres && dto.Start.Date != FechaColombia.Hoy)
+                return ServiceResult<AppointmentDto>.BadRequest("El turno exprés es solo para hoy.");
             var business = await _context.Businesses.AsNoTracking().FirstOrDefaultAsync(b => b.BusinessId == businessId);
             if (business == null) return ServiceResult<AppointmentDto>.NotFound("Negocio no encontrado.");
             if (business.PruebaVencida(FechaColombia.Hoy))
@@ -125,15 +132,18 @@ namespace AgendaApp.Services
             // y Clients.CreatedAt es datetime(6); así las dos guardan el mismo valor
             var ahora = DateTime.UtcNow;
             ahora = new DateTime(ahora.Ticks - ahora.Ticks % TimeSpan.TicksPerSecond, DateTimeKind.Utc);
-            var clientResult = await ResolveClientAsync(businessId, dto, actualizarContacto, ahora);
+            var clientResult = await ResolveClientAsync(businessId, dto, actualizarContacto, ahora, expres);
             if (!clientResult.Success) return ServiceResult<AppointmentDto>.BadRequest(clientResult.Error!);
             var clientId = clientResult.Data;
 
             var start = dto.Start;
             var end = start.AddMinutes(service.DurationMin);
+            var ahoraLocal = DateTime.Now;
+            if (yaFinalizo && (!expres || ahoraLocal < start.AddMinutes(service.DurationMin * 0.8)))
+                return ServiceResult<AppointmentDto>.BadRequest("Solo se registra como finalizado si ya pasó al menos el 80 % del tiempo del servicio.");
 
             // Desde la web no cuentan las horas extra de un día en que la empresa no atiende
-            var validacion = await _availabilityService.IsUserAvailable(dto.UserId, start, end, dto.ServiceId, publico: source == "Web");
+            var validacion = await _availabilityService.IsUserAvailable(dto.UserId, start, end, dto.ServiceId, publico: source == "Web", expres: expres);
             var outOfHours = false;
             if (!validacion.Status)
             {
@@ -183,14 +193,23 @@ namespace AgendaApp.Services
                 Notes =string.IsNullOrWhiteSpace(dto.Notes) ? null : dto.Notes.Trim(),
                 Source = source,
                 CreatedByUserId = byUserId,
-                Status = outOfHours ? AppointmentStatus.PendingOutOfHours : AppointmentStatus.Pending,
+                Status = yaFinalizo ? AppointmentStatus.Completed : expres ? AppointmentStatus.Confirmed : outOfHours ? AppointmentStatus.PendingOutOfHours : AppointmentStatus.Pending,
                 // Igual que Client.CreatedAt si el cliente se creó aquí (ContactoCliente lo usa)
                 CreatedAt = ahora
             };
             _context.Appointments.Add(appointment);
             DescuentosTurno.AplicarNuevo(_context, appointment, precio, byUserId);
-            AddHistory(appointment.AppointmentId, "Created", null, appointment.Status, byUserId,
-                outOfHours ? "Fuera del horario del colaborador: requiere aprobación." : null);
+            AddHistory(appointment.AppointmentId, "Created", null, yaFinalizo ? AppointmentStatus.Confirmed : appointment.Status, byUserId,
+                expres ? "Turno exprés (cliente sin reserva)." : outOfHours ? "Fuera del horario del colaborador: requiere aprobación." : null);
+            if (yaFinalizo)
+            {
+                // Se prestó antes de registrarlo: inicio en su hora y fin real (sin pasar de ahora)
+                appointment.StartedAt = start;
+                appointment.CompletedAt = end < ahoraLocal ? end : ahoraLocal;
+                AddHistory(appointment.AppointmentId, "Status", AppointmentStatus.Confirmed, AppointmentStatus.InProgress, byUserId, null);
+                AddHistory(appointment.AppointmentId, "Status", AppointmentStatus.InProgress, AppointmentStatus.Completed, byUserId,
+                    "Registrado como ya finalizado (turno exprés).");
+            }
             if (precio.PromocionAplicada is Guid promoId)
             {
                 // Cupo atómico: si otra reserva tomó el último, esta no entra con la promoción
@@ -221,7 +240,7 @@ namespace AgendaApp.Services
 
             _logger.LogInformation("Turno {Id} reservado ({Source}) para {UserId} a las {Start}.", appointment.AppointmentId, source, dto.UserId, start);
             // La reserva web la confirma PublicService, después de completar el correo del cliente
-            if (source != "Web") await _correos.EnviarAsync(appointment.AppointmentId, TipoCorreoCita.Confirmacion);
+            if (source != "Web" && !expres) await _correos.EnviarAsync(appointment.AppointmentId, TipoCorreoCita.Confirmacion);
             return ServiceResult<AppointmentDto>.Ok((await GetDetailAsync(businessId, appointment.AppointmentId))!);
         }
 
@@ -901,7 +920,7 @@ namespace AgendaApp.Services
 
         // ---------------------------------------------------------------- Auxiliares
 
-        private async Task<ServiceResult<Guid>> ResolveClientAsync(Guid businessId, AppointmentBookDto dto, bool actualizarContacto, DateTime ahora)
+        private async Task<ServiceResult<Guid>> ResolveClientAsync(Guid businessId, AppointmentBookDto dto, bool actualizarContacto, DateTime ahora, bool expres = false)
         {
             if (dto.ClientId.HasValue)
             {
@@ -911,7 +930,8 @@ namespace AgendaApp.Services
 
             if (dto.NewClient == null || string.IsNullOrWhiteSpace(dto.NewClient.Name))
                 return ServiceResult<Guid>.BadRequest("Indica el cliente: elige uno existente o escribe su nombre.");
-            if (string.IsNullOrWhiteSpace(dto.NewClient.Phone) && string.IsNullOrWhiteSpace(dto.NewClient.Email))
+            // El turno exprés admite un cliente solo con el nombre (no se busca a nadie: se crea uno nuevo)
+            if (!expres && string.IsNullOrWhiteSpace(dto.NewClient.Phone) && string.IsNullOrWhiteSpace(dto.NewClient.Email))
                 return ServiceResult<Guid>.BadRequest("Para un cliente nuevo indica al menos su teléfono o su correo.");
 
             // Celular con la regla única (Telefonos): "+57 300 123 4567" y "3001234567" son el mismo cliente

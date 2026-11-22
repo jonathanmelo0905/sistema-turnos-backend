@@ -121,6 +121,38 @@ namespace AgendaApp.Controllers
             return Map(await _appointments.BookAsync(_tenant.BusinessId, _tenant.UserId, "Mostrador", dto, actualizarContacto));
         }
 
+        // POST /api/appointments/express — turno exprés: cliente que llega sin reserva (solo hoy, queda Confirmado)
+        [HttpPost("express")]
+        public async Task<ActionResult<AppointmentDto>> Express([FromBody] AppointmentExpressDto dto)
+        {
+            if (!ModelState.IsValid) return BadRequest(ModelState);
+            if (await SinPermisoParaAgendar(dto.UserId) is { } sinAgendar) return sinAgendar;
+
+            if (dto.ClientId == null && (dto.ClientName?.Trim().Length ?? 0) < 2)
+                return BadRequest(new { message = "Escribe el nombre del cliente o elige uno existente." });
+            var book = new AppointmentBookDto
+            {
+                ClientId = dto.ClientId,
+                NewClient = dto.ClientId != null ? null : new NewClientDto { Name = dto.ClientName!.Trim(), Phone = dto.Phone, Email = dto.Email },
+                UserId = dto.UserId,
+                ServiceId = dto.ServiceId,
+                Start = dto.Start,
+                Notes = dto.Notes
+            };
+            // Con un teléfono o correo que ya existe se usa ese cliente, sin tocar sus datos
+            return Map(await _appointments.BookAsync(_tenant.BusinessId, _tenant.UserId, "Expres", book, actualizarContacto: false, expres: true, yaFinalizo: dto.Finished));
+        }
+
+        // GET /api/appointments/express/slots?userId=&serviceId= — horas de inicio libres hoy para un turno exprés
+        [HttpGet("express/slots")]
+        public async Task<ActionResult<List<ExpressSlotDto>>> ExpressSlots([FromQuery] Guid userId, [FromQuery] Guid serviceId)
+        {
+            if (await SinPermisoParaAgendar(userId) is { } sinAgendar) return sinAgendar;
+            var duracion = await _availability.DuracionServicioAsync(_tenant.BusinessId, serviceId);
+            if (duracion == null) return NotFound(new { message = "El servicio no existe o está desactivado." });
+            return Ok(await _availability.ExpressSlotsAsync(_tenant.BusinessId, userId, duracion.Value, DateTime.Now));
+        }
+
         // Contrato anterior (fin explícito): se mantiene por compatibilidad
         [HttpPost]
         public async Task<ActionResult<AppointmentDto>> Create([FromBody] AppointmentCreateDto dto)

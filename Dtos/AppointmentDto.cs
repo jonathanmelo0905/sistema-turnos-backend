@@ -127,6 +127,44 @@ namespace AgendaApp.Dtos
         public string? PromoCode { get; set; }
     }
 
+    // Turno exprés desde el panel: cliente que llega sin reserva, solo hoy, con el nombre y el teléfono opcional
+    public class AppointmentExpressDto
+    {
+        // Cliente existente (buscado por nombre, teléfono o correo) o uno nuevo con el nombre
+        public Guid? ClientId { get; set; }
+
+        [MaxLength(150)]
+        public string? ClientName { get; set; }
+
+        [MaxLength(30)]
+        public string? Phone { get; set; }
+
+        [EmailAddress, MaxLength(150)]
+        public string? Email { get; set; }
+
+        // Ya se prestó (pasó al menos el 80 % del servicio): queda Finalizado de una vez
+        public bool Finished { get; set; }
+
+        [Required]
+        public Guid UserId { get; set; }
+
+        [Required]
+        public Guid ServiceId { get; set; }
+
+        [Required]
+        public DateTime Start { get; set; }
+
+        [MaxLength(300)]
+        public string? Notes { get; set; }
+    }
+
+    public class ExpressSlotDto
+    {
+        public DateTime Start { get; set; }
+        public bool InSchedule { get; set; }   // dentro de la jornada de la persona
+        public bool Now { get; set; }          // es "ahora" (redondeado a 5 min)
+    }
+
     public class AppointmentRescheduleDto
     {
         [Required]

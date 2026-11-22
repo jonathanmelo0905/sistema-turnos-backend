@@ -25,8 +25,10 @@ namespace AgendaApp.Services
         /// <summary>
         /// ✅ Verifica si un colaborador (usuario) está disponible en un rango de tiempo específico.
         /// </summary>
+        /// <param name="expres">Turno exprés: admite una hora que ya pasó (el servicio se prestó o empezó antes de registrarlo)
+        /// y fuera de la jornada; los choques (con el margen de la empresa) y las ausencias siguen contando.</param>
         /// <param name="publico">Reserva desde la web: las horas extra de un día en que la empresa no atiende no cuentan.</param>
-        public async Task<ResultadoService> IsUserAvailable(Guid userId, DateTime start, DateTime end, Guid serviceId, Guid? excludeAppointmentId = null, bool publico = false)
+        public async Task<ResultadoService> IsUserAvailable(Guid userId, DateTime start, DateTime end, Guid serviceId, Guid? excludeAppointmentId = null, bool publico = false, bool expres = false)
         {
             // 🧩 0️⃣ Validar que el servicio exista
             var service = await _context.Services
@@ -36,7 +38,7 @@ namespace AgendaApp.Services
             if (service == null || !service.Active)
                 return new ResultadoService { Status = false, Mensaje = "El servicio no existe o está desactivado.", Reason = AvailabilityReason.ServiceNotFound };
 
-            if (start < DateTime.Now)
+            if (!expres && start < DateTime.Now)
                 return new ResultadoService { Status = false, Mensaje = "Ese horario ya pasó.", Reason = AvailabilityReason.InPast };
 
             // 🧩 0️⃣.2 Validar que el usuario ofrezca este servicio
@@ -55,13 +57,13 @@ namespace AgendaApp.Services
                 return new ResultadoService { Status = false, Mensaje = "El colaborador tiene una ausencia aprobada en ese horario.", Reason = AvailabilityReason.TimeOff };
 
             // 🧩 1️⃣-3️⃣ Intersección empresa ∩ colaborador, menos almuerzo y excepciones (lógica compartida con GetAvailableSlotsAsync)
-            var dayIntervals = await GetDayIntervalsAsync(userId, user.BusinessId, start.Date, publico);
+            // El exprés no mira la jornada (se atiende a quien llega), sí los choques de abajo
+            var dayIntervals = expres ? null : await GetDayIntervalsAsync(userId, user.BusinessId, start.Date, publico);
 
-            if (dayIntervals.Count == 0)
+            if (dayIntervals != null && dayIntervals.Count == 0)
                 return new ResultadoService { Status = false, Mensaje = "El colaborador no tiene disponibilidad ese día (negocio cerrado, sin horario configurado, o excepción de día completo).", Reason = AvailabilityReason.OutOfSchedule };
 
-            var fits = dayIntervals.Any(interval => start.TimeOfDay >= interval.Start && end.TimeOfDay <= interval.End);
-            if (!fits)
+            if (dayIntervals != null && !dayIntervals.Any(interval => start.TimeOfDay >= interval.Start && end.TimeOfDay <= interval.End))
                 return new ResultadoService { Status = false, Mensaje = "El horario solicitado no está disponible (fuera de horario, cruza el almuerzo, o coincide con una excepción).", Reason = AvailabilityReason.OutOfSchedule };
 
             // 4️⃣ Verificar solapamiento con otras citas (excluye canceladas y turnos fuera de
@@ -366,6 +368,60 @@ namespace AgendaApp.Services
             }
 
             return MergeIntervals(intervals);
+        }
+
+        /// <summary>
+        /// Horas de inicio libres hoy para un turno exprés: cada 15 min de 5:00 a. m. a medianoche, más "ahora"
+        /// (redondeado hacia abajo a 5 min). Incluye las que ya pasaron y las de fuera de la jornada (marcadas);
+        /// quita las que chocan con otro turno (con el margen de la empresa) o con una ausencia aprobada.
+        /// </summary>
+        public async Task<List<ExpressSlotDto>> ExpressSlotsAsync(Guid businessId, Guid userId, int duracionMin, DateTime ahora)
+        {
+            // Hora "de pared" sin zona (como el resto de la API): DateTime.Now saldría con "-05:00"
+            ahora = DateTime.SpecifyKind(ahora, DateTimeKind.Unspecified);
+            var dia = ahora.Date;
+            var margen = await _context.Businesses.Where(b => b.BusinessId == businessId).Select(b => b.BufferMinutes).FirstAsync();
+            var ocupados = await _context.Appointments.AsNoTracking()
+                .Where(a => a.UserId == userId && a.Status != "Cancelled" && a.Status != "RejectedOutOfHours"
+                            && a.DateTimeStart < dia.AddDays(1) && a.DateTimeEnd > dia)
+                .Select(a => new { a.DateTimeStart, a.DateTimeEnd }).ToListAsync();
+            var ausencias = await _context.TimeOffRequests.AsNoTracking()
+                .Where(t => t.UserId == userId && t.Status == TimeOffStatus.Approved && t.StartDate <= dia && t.EndDate >= dia)
+                .ToListAsync();
+            var jornada = await GetDayIntervalsAsync(userId, businessId, dia);
+
+            var ahoraRedondo = dia.AddMinutes(Math.Floor(ahora.TimeOfDay.TotalMinutes / 5) * 5);
+            var candidatos = Enumerable.Range(0, (24 - 5) * 4).Select(i => dia.AddHours(5).AddMinutes(i * 15))
+                .Append(ahoraRedondo).Distinct().OrderBy(x => x);
+            var r = new List<ExpressSlotDto>();
+            foreach (var ini in candidatos)
+            {
+                var fin = ini.AddMinutes(duracionMin);
+                if (fin > dia.AddDays(1)) continue;
+                var desde = ini.AddMinutes(-margen);
+                var hasta = fin.AddMinutes(margen);
+                if (ocupados.Any(a => a.DateTimeStart < hasta && a.DateTimeEnd > desde)) continue;
+                if (ausencias.Any(t => CubreAusencia(t, ini, fin))) continue;
+                var finDia = fin.Date > dia ? TimeSpan.FromHours(24) : fin.TimeOfDay;
+                r.Add(new ExpressSlotDto
+                {
+                    Start = ini,
+                    InSchedule = jornada.Any(j => ini.TimeOfDay >= j.Start && finDia <= j.End),
+                    Now = ini == ahoraRedondo
+                });
+            }
+            return r;
+        }
+
+        public Task<int?> DuracionServicioAsync(Guid businessId, Guid serviceId) =>
+            _context.Services.AsNoTracking().Where(s => s.ServiceId == serviceId && s.BusinessId == businessId && s.Active)
+                .Select(s => (int?)s.DurationMin).FirstOrDefaultAsync();
+
+        private static bool CubreAusencia(TimeOffRequest t, DateTime start, DateTime end)
+        {
+            if (!t.IsPartial) return true;
+            if (!TimeSpan.TryParse(t.StartTime, out var a) || !TimeSpan.TryParse(t.EndTime, out var b)) return true;
+            return start < t.StartDate + b && end > t.StartDate + a;
         }
 
         private async Task<bool> TimeOffCoversAsync(Guid userId, DateTime start, DateTime end)
