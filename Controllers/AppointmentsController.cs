@@ -196,6 +196,38 @@ namespace AgendaApp.Controllers
             return Map(await _appointments.RescheduleAsync(_tenant.BusinessId, id, _tenant.UserId, dto));
         }
 
+        // GET /api/appointments/{id}/change-professional/options — quién puede tomar el turno a la misma hora
+        [HttpGet("{id:guid}/change-professional/options")]
+        public async Task<ActionResult<List<ProfessionalOptionDto>>> ProfessionalOptions(Guid id)
+        {
+            var actual = await _appointments.GetDetailAsync(_tenant.BusinessId, id);
+            if (actual == null) return NotFound();
+            if (await SinPermisoSobre(actual.UserId) is { } prohibido) return prohibido;
+            if (await SinPermisoPropio(PermissionCodes.AppointmentsTransfer) is { } sinCeder) return sinCeder;
+
+            var r = await _appointments.ProfessionalOptionsAsync(_tenant.BusinessId, id);
+            return r.ErrorType switch
+            {
+                ServiceErrorType.None => Ok(r.Data),
+                ServiceErrorType.NotFound => NotFound(r.Error),
+                _ => BadRequest(r.Error)
+            };
+        }
+
+        // POST /api/appointments/{id}/change-professional { userId, note } — otra persona atiende, misma hora (aunque ya haya pasado)
+        [HttpPost("{id:guid}/change-professional")]
+        public async Task<ActionResult<AppointmentDto>> ChangeProfessional(Guid id, [FromBody] ChangeProfessionalDto dto)
+        {
+            if (!ModelState.IsValid) return BadRequest(ModelState);
+            var actual = await _appointments.GetDetailAsync(_tenant.BusinessId, id);
+            if (actual == null) return NotFound();
+            if (await SinPermisoSobre(actual.UserId) is { } prohibido) return prohibido;
+            if (!await _tenant.UserInBusinessAsync(dto.UserId)) return NotFound("Colaborador no encontrado.");
+            if (await SinPermisoPropio(PermissionCodes.AppointmentsTransfer) is { } sinCeder) return sinCeder;
+
+            return Map(await _appointments.ChangeProfessionalAsync(_tenant.BusinessId, id, _tenant.UserId, dto));
+        }
+
         // POST /api/appointments/{id}/change-service/preview { serviceId } — calcula sin guardar
         [HttpPost("{id:guid}/change-service/preview")]
         public async Task<ActionResult<ChangeServicePreviewDto>> PreviewChangeService(Guid id, [FromBody] ChangeServicePreviewRequestDto dto)

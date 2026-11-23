@@ -184,6 +184,26 @@ namespace AgendaApp.Dtos
         public string? Note { get; set; }
     }
 
+    // Cambiar solo quién atiende, con la misma hora (el profesional no llegó y lo atiende otro)
+    public class ChangeProfessionalDto
+    {
+        [Required]
+        public Guid UserId { get; set; }
+
+        [MaxLength(250)]
+        public string? Note { get; set; }
+    }
+
+    // Quién puede tomar el turno a esa hora (Reason dice por qué no, si no puede)
+    public class ProfessionalOptionDto
+    {
+        public Guid UserId { get; set; }
+        public string Name { get; set; } = "";
+        public string? PhotoUrl { get; set; }
+        public bool Available { get; set; }
+        public string? Reason { get; set; }
+    }
+
     // Cambiar el servicio de un turno (el cliente llegó y pidió otro)
     public class ChangeServicePreviewRequestDto
     {

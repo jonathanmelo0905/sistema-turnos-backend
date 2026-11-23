@@ -496,6 +496,123 @@ namespace AgendaApp.Services
             return ServiceResult<AppointmentDto>.Ok((await GetDetailAsync(businessId, id))!);
         }
 
+        // ---------------------------------------------------------------- Cambiar solo el profesional
+
+        // Pasa en el local: el cliente llega, su profesional no está y lo atiende otro. Se cambia quién atiende
+        // con la misma hora, el mismo estado y el mismo precio. Si el turno es de hoy, se valida como el exprés
+        // (admite una hora que ya pasó y fuera de la jornada; las ausencias y los choques sí cuentan).
+        private static bool AdmiteCambioProfesional(string status) =>
+            status is AppointmentStatus.Pending or AppointmentStatus.Confirmed
+                or AppointmentStatus.PendingOutOfHours or AppointmentStatus.InProgress;
+
+        private const string MotivoChoque = "Tiene otro turno a esa hora.";
+
+        // null = puede tomarlo; si no, el motivo
+        private async Task<string?> MotivoNoPuedeTomarAsync(Appointment a, Guid userId)
+        {
+            var esHoy = a.DateTimeStart.Date == FechaColombia.Hoy;
+            var v = await _availabilityService.IsUserAvailable(userId, a.DateTimeStart, a.DateTimeEnd, a.serviceId,
+                a.AppointmentId, expres: esHoy, clientId: a.ClientId);
+            if (v.Status) return null;
+            return v.Reason switch
+            {
+                AvailabilityReason.OverlapsAppointment => MotivoChoque,
+                AvailabilityReason.TimeOff => "Tiene una ausencia a esa hora.",
+                AvailabilityReason.ServiceNotProvided => "No presta este servicio.",
+                AvailabilityReason.OutOfSchedule => "No trabaja a esa hora.",
+                AvailabilityReason.InPast => "Ese horario ya pasó.",
+                _ => v.Mensaje
+            };
+        }
+
+        public async Task<ServiceResult<List<ProfessionalOptionDto>>> ProfessionalOptionsAsync(Guid businessId, Guid id)
+        {
+            var a = await _context.Appointments.AsNoTracking().FirstOrDefaultAsync(x => x.AppointmentId == id && x.BusinessId == businessId);
+            if (a == null) return ServiceResult<List<ProfessionalOptionDto>>.NotFound("Turno no encontrado.");
+            if (!AdmiteCambioProfesional(a.Status))
+                return ServiceResult<List<ProfessionalOptionDto>>.BadRequest("A este turno ya no se le puede cambiar el profesional.");
+
+            var personas = await _context.Users.AsNoTracking()
+                .Where(u => u.BusinessId == businessId && u.Active && u.IsWorker && u.UserId != a.UserId
+                    && _context.UserServices.Any(us => us.UserId == u.UserId && us.ServiceId == a.serviceId))
+                .OrderBy(u => u.Name)
+                .Select(u => new { u.UserId, u.Name, u.PhotoUrl })
+                .ToListAsync();
+
+            var lista = new List<ProfessionalOptionDto>();
+            foreach (var p in personas)
+            {
+                var motivo = await MotivoNoPuedeTomarAsync(a, p.UserId);
+                lista.Add(new ProfessionalOptionDto { UserId = p.UserId, Name = p.Name, PhotoUrl = p.PhotoUrl, Available = motivo == null, Reason = motivo });
+            }
+            return ServiceResult<List<ProfessionalOptionDto>>.Ok(lista.OrderByDescending(x => x.Available).ThenBy(x => x.Name).ToList());
+        }
+
+        public async Task<ServiceResult<AppointmentDto>> ChangeProfessionalAsync(Guid businessId, Guid id, Guid byUserId, ChangeProfessionalDto dto)
+        {
+            var a = await _context.Appointments.FirstOrDefaultAsync(x => x.AppointmentId == id && x.BusinessId == businessId);
+            if (a == null) return ServiceResult<AppointmentDto>.NotFound("Turno no encontrado.");
+            if (!AdmiteCambioProfesional(a.Status))
+                return ServiceResult<AppointmentDto>.BadRequest("A este turno ya no se le puede cambiar el profesional.");
+            if (dto.UserId == a.UserId)
+                return ServiceResult<AppointmentDto>.BadRequest("El turno ya está con esa persona.");
+            var destino = await _context.Users.AsNoTracking()
+                .Where(u => u.UserId == dto.UserId && u.BusinessId == businessId && u.Active && u.IsWorker)
+                .Select(u => new { u.Name }).FirstOrDefaultAsync();
+            if (destino == null) return ServiceResult<AppointmentDto>.NotFound("El colaborador no existe, está inactivo o no atiende clientes.");
+            if (!await _context.UserServices.AnyAsync(us => us.UserId == dto.UserId && us.ServiceId == a.serviceId))
+                return ServiceResult<AppointmentDto>.BadRequest($"{destino.Name} no presta este servicio.");
+
+            var bloqueoP = await _periodos.BloqueoAsync(businessId, a.DateTimeStart);
+            if (bloqueoP != null) return ServiceResult<AppointmentDto>.Conflict(bloqueoP);
+
+            var motivo = await MotivoNoPuedeTomarAsync(a, dto.UserId);
+            if (motivo == MotivoChoque)
+                return ServiceResult<AppointmentDto>.Conflict(await ChoqueColaboradorAsync(dto.UserId, a.DateTimeStart, a.DateTimeEnd, id));
+            if (motivo != null)
+                return ServiceResult<AppointmentDto>.BadRequest($"{destino.Name}: {motivo} Para otra hora usa Reprogramar.");
+
+            await using var tx = await _context.Database.BeginTransactionAsync();
+            await using (var b = await _bloqueo.EntrarAsync(businessId, (a.DateTimeStart, "Ese turno")))
+                if (b.Bloqueado) { await tx.RollbackAsync(); return ServiceResult<AppointmentDto>.Conflict(b.Error!); }
+            var conflict = await LockConflictsAsync(dto.UserId, a.ClientId, a.serviceId, a.DateTimeStart, a.DateTimeEnd, id);
+            if (conflict != null)
+            {
+                await tx.RollbackAsync();
+                return ServiceResult<AppointmentDto>.Conflict(conflict);
+            }
+
+            var anterior = await _context.Users.AsNoTracking().Where(u => u.UserId == a.UserId).Select(u => u.Name).FirstOrDefaultAsync();
+            a.UserId = dto.UserId;
+            a.UpdatedAt = DateTime.UtcNow;
+
+            var nota = $"Cambio de profesional: antes {anterior ?? "otra persona"}" + (string.IsNullOrWhiteSpace(dto.Note) ? "" : $" · {dto.Note.Trim()}");
+            AddHistory(id, "Reassigned", a.Status, a.Status, byUserId, nota);
+
+            // De hoy: el cliente está en el local, no hay a quién avisar. De otro día: debe enterarse.
+            var esHoy = a.DateTimeStart.Date == FechaColombia.Hoy;
+            if (!esHoy)
+            {
+                a.NeedsContact = true;
+                a.ContactReason = "Ahora lo atiende otra persona: avísale al cliente.";
+                a.ContactedAt = null;
+            }
+
+            var info = await _context.Appointments.Where(x => x.AppointmentId == id)
+                .Select(x => new { Cliente = x.Client.Name, Servicio = x.Service.Name }).FirstAsync();
+            await _notify.NotifyAsync(businessId, new[] { dto.UserId }, NotificationTypes.Reassigned,
+                $"Te asignaron un turno: {info.Cliente}", $"{info.Servicio} · {a.DateTimeStart:dddd d 'de' MMMM, h:mm tt}",
+                $"turnos?fecha={a.DateTimeStart:yyyy-MM-dd}", id, byUserId);
+
+            await _context.SaveChangesAsync();
+            await tx.CommitAsync();
+
+            _logger.LogInformation("Turno {Id}: cambio de profesional por {By}.", id, byUserId);
+            if (!esHoy)
+                await _correos.EnviarAsync(id, TipoCorreoCita.Reprogramacion, $"Ahora te atiende {destino.Name}, a la misma hora.");
+            return ServiceResult<AppointmentDto>.Ok((await GetDetailAsync(businessId, id))!);
+        }
+
         // ---------------------------------------------------------------- Cambiar servicio
 
         private static readonly System.Globalization.CultureInfo EsCo = new("es-CO");

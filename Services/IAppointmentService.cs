@@ -16,6 +16,10 @@ namespace AgendaApp.Services
         // Reprogramar (otra hora) o ceder (otro colaborador), revalidando disponibilidad
         Task<ServiceResult<AppointmentDto>> RescheduleAsync(Guid businessId, Guid id, Guid byUserId, AppointmentRescheduleDto dto);
 
+        // Cambiar solo el profesional con la misma hora (aunque ya haya pasado, si es de hoy)
+        Task<ServiceResult<List<ProfessionalOptionDto>>> ProfessionalOptionsAsync(Guid businessId, Guid id);
+        Task<ServiceResult<AppointmentDto>> ChangeProfessionalAsync(Guid businessId, Guid id, Guid byUserId, ChangeProfessionalDto dto);
+
         // Cambiar el servicio (el cliente pidió otro): vista previa con choques y el plan para correr
         // los siguientes; al aplicar, si se pisa, Overlap = "Overlap" (solapar) o "Shift" (correr)
         Task<ServiceResult<ChangeServicePreviewDto>> PreviewChangeServiceAsync(Guid businessId, Guid id, Guid serviceId);
