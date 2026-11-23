@@ -109,7 +109,7 @@ namespace AgendaApp.Dtos
         public int MaxServices { get; set; }
     }
 
-    public class PublicStaffDto
+    public class PublicStaffDto : IPersonaWeb
     {
         public Guid UserId { get; set; }
         public string Name { get; set; } = null!;

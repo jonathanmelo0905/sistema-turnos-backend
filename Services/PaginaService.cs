@@ -33,6 +33,36 @@ namespace AgendaApp.Services
             return c.ExperienceEnabled ? Math.Clamp(c.ExperienceMaxServices, ExperienciaMaxMin, ExperienciaMaxTope) : null;
         }
 
+        // Orden del equipo en la web
+        public const string OrdenEquipoDefecto = "default";
+        public static readonly string[] OrdenesEquipo = { "default", "rating", "manual" };
+
+        // Ordena al equipo de la web según la configuración. La lista debe llegar en el orden por defecto
+        // (por nombre); ese orden desempata siempre. default: el dueño primero. rating: con reseñas primero,
+        // por promedio y cantidad. manual: según StaffIds, y quien no esté va al final.
+        public static List<T> OrdenarEquipo<T>(List<T> equipo, PaginaConfigDto c) where T : IPersonaWeb
+        {
+            var conIndice = equipo.Select((p, i) => (p, i));
+            IOrderedEnumerable<(T p, int i)> orden;
+            switch (c.StaffOrder)
+            {
+                case "rating":
+                    orden = conIndice.OrderByDescending(x => x.p.RatingCount > 0)
+                        .ThenByDescending(x => x.p.RatingAverage).ThenByDescending(x => x.p.RatingCount)
+                        .ThenByDescending(x => x.p.IsOwner);
+                    break;
+                case "manual" when c.StaffIds is { Count: > 0 }:
+                    var ids = c.StaffIds;
+                    orden = conIndice.OrderBy(x => ids.IndexOf(x.p.UserId) is var k && k >= 0 ? k : int.MaxValue)
+                        .ThenByDescending(x => x.p.IsOwner);
+                    break;
+                default:
+                    orden = conIndice.OrderByDescending(x => x.p.IsOwner);
+                    break;
+            }
+            return orden.ThenBy(x => x.i).Select(x => x.p).ToList();
+        }
+
         public static readonly string[] Secciones = { "equipo", "publicaciones", "servicios", "destacados", "nosotros", "resenas", "preguntas" };
 
         // Íconos permitidos en los destacados (Material Symbols): lista cerrada, la misma del panel
@@ -66,7 +96,8 @@ namespace AgendaApp.Services
             var b = await _context.Businesses.AsNoTracking().Where(x => x.BusinessId == businessId)
                 .Select(x => new { x.PageJson }).FirstOrDefaultAsync();
             if (b == null) return null;
-            return new PaginaDto { Config = Leer(b.PageJson), Photos = await FotosAsync(businessId), MaxPhotos = FotosMaximas };
+            var c = Leer(b.PageJson);
+            return new PaginaDto { Config = c, Photos = await FotosAsync(businessId), MaxPhotos = FotosMaximas, WebStaff = await EquipoAsync(businessId, c) };
         }
 
         public async Task<ServiceResult<PaginaDto>> GuardarAsync(Guid businessId, PaginaConfigDto dto)
@@ -85,6 +116,16 @@ namespace AgendaApp.Services
             // Secciones: solo las conocidas, sin repetir y en el orden recibido
             var secciones = dto.Sections?.Where(s => Secciones.Contains(s)).Distinct().ToList();
 
+            // Orden del equipo: modo conocido y, en manual, solo personas de la empresa y sin repetir
+            var ordenEquipo = OrdenesEquipo.Contains(dto.StaffOrder) ? dto.StaffOrder : OrdenEquipoDefecto;
+            List<Guid>? idsEquipo = null;
+            if (ordenEquipo == "manual" && dto.StaffIds != null)
+            {
+                var propios = await _context.Users.AsNoTracking().Where(u => u.BusinessId == businessId && dto.StaffIds.Contains(u.UserId))
+                    .Select(u => u.UserId).ToListAsync();
+                idsEquipo = dto.StaffIds.Distinct().Where(propios.Contains).ToList();
+            }
+
             var limpio = new PaginaConfigDto
             {
                 Tagline = Limpio(dto.Tagline),
@@ -101,12 +142,14 @@ namespace AgendaApp.Services
                     .Where(f => f.Question.Length > 0 && f.Answer.Length > 0).Take(6).ToList(),
                 Sections = secciones,
                 ExperienceEnabled = dto.ExperienceEnabled,
-                ExperienceMaxServices = Math.Clamp(dto.ExperienceMaxServices, ExperienciaMaxMin, ExperienciaMaxTope)
+                ExperienceMaxServices = Math.Clamp(dto.ExperienceMaxServices, ExperienciaMaxMin, ExperienciaMaxTope),
+                StaffOrder = ordenEquipo,
+                StaffIds = idsEquipo
             };
             b.PageJson = JsonSerializer.Serialize(limpio, Json);
             await _context.SaveChangesAsync();
 
-            return ServiceResult<PaginaDto>.Ok(new PaginaDto { Config = limpio, Photos = await FotosAsync(businessId), MaxPhotos = FotosMaximas });
+            return ServiceResult<PaginaDto>.Ok(new PaginaDto { Config = limpio, Photos = await FotosAsync(businessId), MaxPhotos = FotosMaximas, WebStaff = await EquipoAsync(businessId, limpio) });
         }
 
         public async Task<ServiceResult<PaginaFotoDto>> SubirFotoAsync(Guid businessId, IFormFile archivo)
@@ -176,6 +219,19 @@ namespace AgendaApp.Services
                 Faqs = c.Faqs,
                 Sections = c.Sections ?? Secciones.ToList()
             };
+        }
+
+        // Quienes salen en la web (mismo filtro que la API pública), con su nota y en el orden elegido
+        private async Task<List<PaginaPersonaDto>> EquipoAsync(Guid businessId, PaginaConfigDto c)
+        {
+            var duenio = await _context.Businesses.AsNoTracking().Where(x => x.BusinessId == businessId).Select(x => x.OwnerUserId).FirstOrDefaultAsync();
+            var equipo = await PublicService.EquipoWeb(_context, businessId).OrderBy(u => u.Name)
+                .Select(u => new PaginaPersonaDto { UserId = u.UserId, Name = u.Name, PhotoUrl = u.PhotoUrl, IsOwner = u.UserId == duenio })
+                .ToListAsync();
+            var notas = await PublicService.NotasPorPersonaAsync(_context, businessId);
+            foreach (var p in equipo)
+                if (notas.TryGetValue(p.UserId, out var n)) { p.RatingCount = n.Count; p.RatingAverage = n.Average; }
+            return OrdenarEquipo(equipo, c);
         }
 
         public Task<List<PaginaFotoDto>> FotosAsync(Guid businessId) =>

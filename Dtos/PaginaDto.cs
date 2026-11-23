@@ -34,6 +34,11 @@ namespace AgendaApp.Dtos
         // Experiencia completa: banner en la web y paquete de 2 a ExperienceMaxServices servicios seguidos
         public bool ExperienceEnabled { get; set; }
         public int ExperienceMaxServices { get; set; } = AgendaApp.Services.PaginaService.ExperienciaMaxDefecto;
+
+        // Orden del equipo en la web: "default" (dueño primero y por nombre), "rating" (mejor calificación primero)
+        // o "manual" (StaffIds en orden; quien no esté va al final en el orden por defecto)
+        [MaxLength(10)] public string StaffOrder { get; set; } = AgendaApp.Services.PaginaService.OrdenEquipoDefecto;
+        [MaxLength(100)] public List<Guid>? StaffIds { get; set; }
     }
 
     public class PaginaFotoDto
@@ -48,6 +53,27 @@ namespace AgendaApp.Dtos
         public PaginaConfigDto Config { get; set; } = new();
         public List<PaginaFotoDto> Photos { get; set; } = new();
         public int MaxPhotos { get; set; }
+        // Quienes salen hoy en la web, ya en el orden elegido (para la pestaña Orden del panel)
+        public List<PaginaPersonaDto> WebStaff { get; set; } = new();
+    }
+
+    public class PaginaPersonaDto : IPersonaWeb
+    {
+        public Guid UserId { get; set; }
+        public string Name { get; set; } = null!;
+        public string? PhotoUrl { get; set; }
+        public bool IsOwner { get; set; }
+        public double RatingAverage { get; set; }
+        public int RatingCount { get; set; }
+    }
+
+    // Lo mínimo para ordenar al equipo de la web (PaginaService.OrdenarEquipo)
+    public interface IPersonaWeb
+    {
+        Guid UserId { get; }
+        bool IsOwner { get; }
+        double RatingAverage { get; }
+        int RatingCount { get; }
     }
 
     public class PaginaOrdenFotosDto

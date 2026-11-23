@@ -106,15 +106,11 @@ namespace AgendaApp.Services
                     MaxConsecutive = u.MaxConsecutiveServices
                 })
                 .ToListAsync();
-            // Calificaciones por persona (una sola consulta) y el dueño primero
-            var porPersona = await _context.Reviews.AsNoTracking()
-                .Where(r => r.BusinessId == b.BusinessId && !r.Hidden)
-                .GroupBy(r => r.UserId)
-                .Select(g => new { UserId = g.Key, Count = g.Count(), Avg = g.Average(r => (double)r.Rating) })
-                .ToDictionaryAsync(x => x.UserId);
+            // Calificaciones por persona (una sola consulta) y el orden que eligió el dueño (Mi página web → Orden)
+            var porPersona = await NotasPorPersonaAsync(_context, b.BusinessId);
             foreach (var s in staff)
-                if (porPersona.TryGetValue(s.UserId, out var cal)) { s.RatingCount = cal.Count; s.RatingAverage = Math.Round(cal.Avg, 1); }
-            staff = staff.OrderByDescending(s => s.IsOwner).ToList();
+                if (porPersona.TryGetValue(s.UserId, out var cal)) { s.RatingCount = cal.Count; s.RatingAverage = cal.Average; }
+            staff = PaginaService.OrdenarEquipo(staff, PaginaService.Leer(b.PageJson));
 
             var categories = await _context.Categories.AsNoTracking()
                 .Where(c => c.BusinessId == b.BusinessId && c.Active && c.Services.Any(s => s.Active))
@@ -346,8 +342,20 @@ namespace AgendaApp.Services
         }
 
         // Quienes salen en la web: activos, que atienden, visibles y con algún servicio activo
-        private IQueryable<User> EquipoWeb(Guid businessId) => _context.Users.AsNoTracking()
+        private IQueryable<User> EquipoWeb(Guid businessId) => EquipoWeb(_context, businessId);
+        internal static IQueryable<User> EquipoWeb(AgendaProDbContext context, Guid businessId) => context.Users.AsNoTracking()
             .Where(u => u.BusinessId == businessId && u.Active && u.IsWorker && u.ShowOnWeb && u.UserServices.Any(us => us.Service.Active));
+
+        // Nota visible por persona (reseñas no ocultas): cantidad y promedio a un decimal
+        internal static async Task<Dictionary<Guid, (int Count, double Average)>> NotasPorPersonaAsync(AgendaProDbContext context, Guid businessId)
+        {
+            var filas = await context.Reviews.AsNoTracking()
+                .Where(r => r.BusinessId == businessId && !r.Hidden)
+                .GroupBy(r => r.UserId)
+                .Select(g => new { UserId = g.Key, Count = g.Count(), Avg = g.Average(r => (double)r.Rating) })
+                .ToListAsync();
+            return filas.ToDictionary(x => x.UserId, x => (x.Count, Math.Round(x.Avg, 1)));
+        }
 
         // Ficha de una persona en la web: sus calificaciones y las últimas reseñas visibles (primero las comentadas).
         // null si la empresa no está, está pausada o vencida, o la persona no sale en la web.
