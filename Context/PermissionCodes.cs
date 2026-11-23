@@ -38,6 +38,11 @@ namespace AgendaApp.Context
         // siguen en accounting.manage.
         public const string ExpensesRegister = "expenses.register";
 
+        // Ajustar la duración de un turno abierto (2026-11-23): la profesional valora a la clienta y sabe que termina antes;
+        // el tiempo que sobra queda libre de una vez. A diferencia de los otros de turnos, gestionar el equipo no lo
+        // reemplaza: el dueño siempre; el resto necesita el permiso. El Encargado lo trae por defecto; al Colaborador se le da.
+        public const string AppointmentsAdjustDuration = "appointments.adjustduration";
+
         // Permisos que recibe por defecto quien queda como Encargado (el dueño puede quitarle alguno en Equipo › Permisos).
         // Todo menos gestionar la contabilidad y registrar gastos, que el dueño da aparte (decisiones del usuario, 2026-11-17 y
         // 2026-11-20). Lo exclusivo del dueño (Permisos, anular cierres, contingencia de caja) no es un permiso: sigue siendo
@@ -58,7 +63,7 @@ namespace AgendaApp.Context
         public static readonly IReadOnlyCollection<string> ParaColaborador = new[]
         {
             AppointmentsCancel, AppointmentsNoShow, AppointmentsReschedule, AppointmentsTransfer, AppointmentsChangeService,
-            AppointmentsBook, ClientsContactsView, StatsView
+            AppointmentsBook, ClientsContactsView, StatsView, AppointmentsAdjustDuration
         };
 
         public static readonly IReadOnlyDictionary<string, string> Catalog = new Dictionary<string, string>
@@ -82,7 +87,8 @@ namespace AgendaApp.Context
             [CashOperate] = "Operar la caja (abrir, relevar, cerrar y movimientos de efectivo)",
             [PromotionsManage] = "Gestionar promociones y códigos promocionales",
             [GiftCardsManage] = "Gestionar tarjetas de regalo (crear, entregar y anular)",
-            [ExpensesRegister] = "Registrar gastos (pagos de la caja o de la empresa, con fecha de hoy)"
+            [ExpensesRegister] = "Registrar gastos (pagos de la caja o de la empresa, con fecha de hoy)",
+            [AppointmentsAdjustDuration] = "Ajustar la duración de sus turnos (liberar el tiempo que sobra)"
         };
     }
 }

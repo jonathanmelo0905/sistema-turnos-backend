@@ -613,6 +613,65 @@ namespace AgendaApp.Services
             return ServiceResult<AppointmentDto>.Ok((await GetDetailAsync(businessId, id))!);
         }
 
+        // ---------------------------------------------------------------- Ajustar la duración
+
+        // La profesional valoró a la clienta y sabe cuánto tarda: el turno ocupa solo eso y el resto queda libre en la
+        // agenda y en la web. El fin agendado queda en ScheduledEnd (como "Terminó antes"); se puede volver a subir
+        // hasta él si nadie tomó el hueco. Precio, estado y servicio no cambian.
+        public async Task<ServiceResult<AppointmentDto>> AdjustDurationAsync(Guid businessId, Guid id, Guid byUserId, AppointmentDurationDto dto)
+        {
+            var a = await _context.Appointments.FirstOrDefaultAsync(x => x.AppointmentId == id && x.BusinessId == businessId);
+            if (a == null) return ServiceResult<AppointmentDto>.NotFound("Turno no encontrado.");
+            if (a.Status is not (AppointmentStatus.Pending or AppointmentStatus.Confirmed or AppointmentStatus.InProgress))
+                return ServiceResult<AppointmentDto>.BadRequest("A este turno ya no se le puede ajustar la duración.");
+            if (dto.Minutes % 5 != 0)
+                return ServiceResult<AppointmentDto>.BadRequest("La duración va de 5 en 5 minutos.");
+
+            var finOriginal = a.ScheduledEnd ?? a.DateTimeEnd;
+            var original = (int)(finOriginal - a.DateTimeStart).TotalMinutes;
+            var actual = (int)(a.DateTimeEnd - a.DateTimeStart).TotalMinutes;
+            if (dto.Minutes > original)
+                return ServiceResult<AppointmentDto>.BadRequest($"Solo se puede acortar: lo agendado es {Duracion(original)}. Para más tiempo usa Cambiar servicio o Reprogramar.");
+            if (dto.Minutes == actual)
+                return ServiceResult<AppointmentDto>.BadRequest($"El turno ya dura {Duracion(actual)}.");
+
+            var bloqueoP = await _periodos.BloqueoAsync(businessId, a.DateTimeStart);
+            if (bloqueoP != null) return ServiceResult<AppointmentDto>.Conflict(bloqueoP);
+
+            var nuevoFin = a.DateTimeStart.AddMinutes(dto.Minutes);
+            await using var tx = await _context.Database.BeginTransactionAsync();
+            await using (var b = await _bloqueo.EntrarAsync(businessId, (a.DateTimeStart, "Ese turno")))
+                if (b.Bloqueado) { await tx.RollbackAsync(); return ServiceResult<AppointmentDto>.Conflict(b.Error!); }
+            // Alargar (volver hacia lo agendado) solo si nadie tomó el hueco que se había liberado
+            if (nuevoFin > a.DateTimeEnd)
+            {
+                var conflict = await LockConflictsAsync(a.UserId, a.ClientId, a.serviceId, a.DateTimeEnd, nuevoFin, id);
+                if (conflict != null)
+                {
+                    await tx.RollbackAsync();
+                    return ServiceResult<AppointmentDto>.Conflict($"{conflict} No se puede volver a alargar.");
+                }
+            }
+
+            a.DateTimeEnd = nuevoFin;
+            a.ScheduledEnd = dto.Minutes == original ? null : finOriginal;
+            a.UpdatedAt = DateTime.UtcNow;
+
+            var nota = dto.Minutes == original
+                ? $"Duración devuelta a lo agendado ({Duracion(original)})"
+                : $"Duración ajustada a {Duracion(dto.Minutes)} (agendado {Duracion(original)}): libre desde las {nuevoFin.ToString("h:mm tt", EsCo)}";
+            if (!string.IsNullOrWhiteSpace(dto.Note)) nota += $" · {dto.Note.Trim()}";
+            AddHistory(id, "DurationAdjusted", a.Status, a.Status, byUserId, nota);
+
+            await _context.SaveChangesAsync();
+            await tx.CommitAsync();
+            _logger.LogInformation("Turno {Id}: duración ajustada a {Min} min por {By}.", id, dto.Minutes, byUserId);
+            return ServiceResult<AppointmentDto>.Ok((await GetDetailAsync(businessId, id))!);
+        }
+
+        private static string Duracion(int min) =>
+            min < 60 ? $"{min} min" : min % 60 == 0 ? $"{min / 60} h" : $"{min / 60} h {min % 60}";
+
         // ---------------------------------------------------------------- Cambiar servicio
 
         private static readonly System.Globalization.CultureInfo EsCo = new("es-CO");
@@ -928,13 +987,14 @@ namespace AgendaApp.Services
             // Terminó antes (o no asistió) y se pidió liberar el resto: el turno ocupa hasta el fin real, redondeado a los
             // próximos 5 min. Disponibilidad, agenda y estadísticas leen DateTimeEnd: el hueco queda libre en todas partes.
             if (dto.FreeRest == true && to is AppointmentStatus.Completed or AppointmentStatus.NoShow
-                && a.DateTimeStart.Date == now.Date && (now > a.DateTimeStart || a.StartedAt != null) && now < a.DateTimeEnd && a.ScheduledEnd == null)
+                && a.DateTimeStart.Date == now.Date && (now > a.DateTimeStart || a.StartedAt != null) && now < a.DateTimeEnd)
             {
                 var libreDesde = FinAnticipado(now, a.DateTimeStart);
                 if (libreDesde < a.DateTimeEnd)
                 {
-                    var minutos = (int)(a.DateTimeEnd - libreDesde).TotalMinutes;
-                    a.ScheduledEnd = a.DateTimeEnd;
+                    // Si ya se había ajustado la duración, se conserva el fin agendado original
+                    a.ScheduledEnd ??= a.DateTimeEnd;
+                    var minutos = (int)(a.ScheduledEnd.Value - libreDesde).TotalMinutes;
                     a.DateTimeEnd = libreDesde;
                     AddHistory(id, "EndedEarly", to, to, byUserId,
                         $"Terminó {minutos} min antes: el horario quedó libre desde las {libreDesde.ToString("h:mm tt", EsCo)} (estaba hasta las {a.ScheduledEnd.Value.ToString("h:mm tt", EsCo)})");

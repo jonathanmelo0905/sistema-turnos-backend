@@ -196,6 +196,21 @@ namespace AgendaApp.Controllers
             return Map(await _appointments.RescheduleAsync(_tenant.BusinessId, id, _tenant.UserId, dto));
         }
 
+        // POST /api/appointments/{id}/duration { minutes, note } — la profesional ya sabe cuánto tarda: el resto queda libre.
+        // Gestionar el equipo no reemplaza este permiso (el dueño sí lo tiene siempre); lo ajeno exige además gestionar el equipo.
+        [HttpPost("{id:guid}/duration")]
+        public async Task<ActionResult<AppointmentDto>> AdjustDuration(Guid id, [FromBody] AppointmentDurationDto dto)
+        {
+            if (!ModelState.IsValid) return BadRequest(ModelState);
+            var actual = await _appointments.GetDetailAsync(_tenant.BusinessId, id);
+            if (actual == null) return NotFound();
+            if (await SinPermisoSobre(actual.UserId) is { } prohibido) return prohibido;
+            if (!await _tenant.HasPermissionAsync(PermissionCodes.AppointmentsAdjustDuration))
+                return StatusCode(403, new { message = "No tienes permiso para ajustar la duración de los turnos. Pídeselo al dueño en Equipo › Permisos." });
+
+            return Map(await _appointments.AdjustDurationAsync(_tenant.BusinessId, id, _tenant.UserId, dto));
+        }
+
         // GET /api/appointments/{id}/change-professional/options — quién puede tomar el turno a la misma hora
         [HttpGet("{id:guid}/change-professional/options")]
         public async Task<ActionResult<List<ProfessionalOptionDto>>> ProfessionalOptions(Guid id)

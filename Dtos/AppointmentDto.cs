@@ -194,6 +194,16 @@ namespace AgendaApp.Dtos
         public string? Note { get; set; }
     }
 
+    // Ajustar la duración de un turno abierto (la profesional valoró y sabe cuánto tarda): el resto queda libre
+    public class AppointmentDurationDto
+    {
+        [Range(5, 1440)]
+        public int Minutes { get; set; }
+
+        [MaxLength(250)]
+        public string? Note { get; set; }
+    }
+
     // Quién puede tomar el turno a esa hora (Reason dice por qué no, si no puede)
     public class ProfessionalOptionDto
     {

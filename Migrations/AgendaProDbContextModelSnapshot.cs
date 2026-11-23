@@ -3039,6 +3039,12 @@ namespace AgendaApp.Migrations
                             PermissionId = 19,
                             Code = "expenses.register",
                             Description = "Registrar gastos (pagos de la caja o de la empresa, con fecha de hoy)"
+                        },
+                        new
+                        {
+                            PermissionId = 20,
+                            Code = "appointments.adjustduration",
+                            Description = "Ajustar la duración de sus turnos (liberar el tiempo que sobra)"
                         });
                 });
 

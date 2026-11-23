@@ -20,6 +20,9 @@ namespace AgendaApp.Services
         Task<ServiceResult<List<ProfessionalOptionDto>>> ProfessionalOptionsAsync(Guid businessId, Guid id);
         Task<ServiceResult<AppointmentDto>> ChangeProfessionalAsync(Guid businessId, Guid id, Guid byUserId, ChangeProfessionalDto dto);
 
+        // Ajustar la duración de un turno abierto (hasta la agendada): el resto queda libre en la agenda y en la web
+        Task<ServiceResult<AppointmentDto>> AdjustDurationAsync(Guid businessId, Guid id, Guid byUserId, AppointmentDurationDto dto);
+
         // Cambiar el servicio (el cliente pidió otro): vista previa con choques y el plan para correr
         // los siguientes; al aplicar, si se pisa, Overlap = "Overlap" (solapar) o "Shift" (correr)
         Task<ServiceResult<ChangeServicePreviewDto>> PreviewChangeServiceAsync(Guid businessId, Guid id, Guid serviceId);
