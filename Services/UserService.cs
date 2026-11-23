@@ -24,7 +24,7 @@ namespace AgendaApp.Services
 
         public async Task<List<UserResponseDto>> GetUsersByBusinessAsync(Guid businessId)
         {
-            return await _context.Users
+            var usuarios = await _context.Users
                 .Where(u => u.BusinessId == businessId)
                 .OrderBy(u => u.Name)
                 .Select(u => new UserResponseDto
@@ -49,6 +49,22 @@ namespace AgendaApp.Services
                     CreatedAt = u.CreatedAt
                 })
                 .ToListAsync();
+
+            // Posición de cada persona en el orden del equipo de la web (Mi página web › Orden): la agenda
+            // de Turnos muestra las columnas en ese orden. La lista sigue por nombre (es el desempate).
+            var pageJson = await _context.Businesses.AsNoTracking().Where(b => b.BusinessId == businessId)
+                .Select(b => b.PageJson).FirstOrDefaultAsync();
+            var notas = await PublicService.NotasPorPersonaAsync(_context, businessId);
+            var personas = usuarios.Select(u => new PaginaPersonaDto
+            {
+                UserId = u.UserId, Name = u.Name, IsOwner = u.IsPrincipal,
+                RatingCount = notas.TryGetValue(u.UserId, out var n) ? n.Count : 0,
+                RatingAverage = notas.TryGetValue(u.UserId, out var m) ? m.Average : 0
+            }).ToList();
+            var orden = PaginaService.OrdenarEquipo(personas, PaginaService.Leer(pageJson));
+            var posicion = orden.Select((p, i) => (p.UserId, i)).ToDictionary(x => x.UserId, x => x.i);
+            foreach (var u in usuarios) u.WebOrder = posicion[u.UserId];
+            return usuarios;
         }
 
         public async Task<UserResponseDto?> GetUserAsync(Guid id)
