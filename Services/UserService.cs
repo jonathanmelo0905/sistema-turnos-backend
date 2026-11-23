@@ -1,4 +1,4 @@
-using AgendaApp.Context;
+﻿using AgendaApp.Context;
 using AgendaApp.Dtos;
 using Microsoft.EntityFrameworkCore;
 
@@ -11,8 +11,11 @@ namespace AgendaApp.Services
         private readonly ILogger<UserService> _logger;
         private readonly ICuposService _cupos;
 
-        public UserService(AgendaProDbContext context, IPermissionCache permissionCache, ILogger<UserService> logger, ICuposService cupos)
+        private readonly ISchedulesService _jornadas;
+
+        public UserService(AgendaProDbContext context, IPermissionCache permissionCache, ILogger<UserService> logger, ICuposService cupos, ISchedulesService jornadas)
         {
+            _jornadas = jornadas;
             _cupos = cupos;
             _context = context;
             _permissionCache = permissionCache;
@@ -42,6 +45,7 @@ namespace AgendaApp.Services
                     IsPrincipal = u.Business.OwnerUserId == u.UserId,
                     IsWorker = u.IsWorker,
                     ShowOnWeb = u.ShowOnWeb,
+                    FollowsBusinessSchedule = u.FollowsBusinessSchedule,
                     CreatedAt = u.CreatedAt
                 })
                 .ToListAsync();
@@ -91,6 +95,8 @@ namespace AgendaApp.Services
                 PasswordHash = BCrypt.Net.BCrypt.HashPassword(dto.Password),
                 Role = dto.Role,
                 IsWorker = dto.IsWorker,
+                // Por defecto quien atiende sigue el horario de la empresa (solo elige su almuerzo)
+                FollowsBusinessSchedule = dto.FollowsBusinessSchedule ?? dto.IsWorker,
                 Active = sinCupo == null,
                 CreatedAt = DateTime.UtcNow
             };
@@ -98,6 +104,11 @@ namespace AgendaApp.Services
             _context.Users.Add(user);
             await PermisosDeRolAsync(user, null);
             await _context.SaveChangesAsync();
+            if (user.FollowsBusinessSchedule)
+            {
+                await _jornadas.SincronizarConEmpresaAsync(new[] { user.UserId }, user.BusinessId);
+                await _context.SaveChangesAsync();
+            }
 
             _logger.LogInformation("Usuario {UserId} creado para el negocio {BusinessId} con rol {Role}.", user.UserId, user.BusinessId, user.Role);
 
@@ -274,6 +285,7 @@ namespace AgendaApp.Services
             IsPrincipal = user.Business != null && user.Business.OwnerUserId == user.UserId,
             IsWorker = user.IsWorker,
             ShowOnWeb = user.ShowOnWeb,
+            FollowsBusinessSchedule = user.FollowsBusinessSchedule,
             CreatedAt = user.CreatedAt
         };
     }

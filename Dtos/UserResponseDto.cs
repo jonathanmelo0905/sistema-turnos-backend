@@ -1,4 +1,4 @@
-namespace AgendaApp.Dtos
+﻿namespace AgendaApp.Dtos
 {
     public class UserResponseDto
     {
@@ -19,6 +19,7 @@ namespace AgendaApp.Dtos
         public bool IsPrincipal { get; set; }   // propietario principal de la empresa
         public bool IsWorker { get; set; }      // atiende clientes; si no, administrativo
         public bool ShowOnWeb { get; set; }     // sale en la página web y recibe reservas en línea
+        public bool FollowsBusinessSchedule { get; set; }   // sigue el horario de la empresa (solo elige su almuerzo)
         // Solo al crear: no había cupo en el plan y quedó desactivado (con el motivo)
         public string? InactiveReason { get; set; }
         public DateTime CreatedAt { get; set; }

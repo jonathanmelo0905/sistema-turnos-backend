@@ -1,4 +1,4 @@
-namespace AgendaApp.Dtos
+﻿namespace AgendaApp.Dtos
 {
     // Franjas en las que un colaborador no recibe turnos un día, para sombrear la agenda del panel
     public static class AgendaBlockKinds
@@ -8,6 +8,7 @@ namespace AgendaApp.Dtos
         public const string Break = "Break";                 // pausa / almuerzo
         public const string Exception = "Exception";         // bloqueo puntual de ese día
         public const string TimeOff = "TimeOff";             // ausencia aprobada (Permiso, Vacaciones…)
+        public const string DayEnded = "DayEnded";           // la persona finalizó su día ("Finalizar mi día")
         public const string Extra = "Extra";                 // horas extra fuera del horario de la empresa (sí atiende)
     }
 

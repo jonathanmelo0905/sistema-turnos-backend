@@ -1,20 +1,22 @@
-using AgendaApp.Context;
+﻿using AgendaApp.Context;
 using AgendaApp.Dtos;
 using Microsoft.EntityFrameworkCore;
 
 namespace AgendaApp.Services
 {
-    public class SchedulesService : ISchedulesService
+    public partial class SchedulesService : ISchedulesService
     {
         private static readonly string[] Dias = { "", "lunes", "martes", "miércoles", "jueves", "viernes", "sábado", "domingo" };
 
         private readonly AgendaProDbContext _context;
         private readonly ILogger<SchedulesService> _logger;
+        private readonly INotificationService _notify;
 
-        public SchedulesService(AgendaProDbContext context, ILogger<SchedulesService> logger)
+        public SchedulesService(AgendaProDbContext context, ILogger<SchedulesService> logger, INotificationService notify)
         {
             _context = context;
             _logger = logger;
+            _notify = notify;
         }
 
         public async Task<List<UserScheduleResponseDto>> GetWeeklyScheduleAsync(Guid userId)
@@ -36,85 +38,8 @@ namespace AgendaApp.Services
                 .ToListAsync();
         }
 
-        // Guarda la semana completa validando cada día contra el horario de la empresa.
-        public async Task<ServiceResult<List<UserScheduleResponseDto>>> SaveWeekAsync(Guid userId, Guid businessId, WeeklyScheduleDto dto)
-        {
-            if (dto.Days.Select(d => d.DayOfWeek).Distinct().Count() != 7 || dto.Days.Any(d => d.DayOfWeek is < 1 or > 7))
-                return ServiceResult<List<UserScheduleResponseDto>>.BadRequest("Se deben enviar los 7 días de la semana (1 a 7).");
-
-            var empresa = await _context.BusinessSchedules.AsNoTracking()
-                .Where(b => b.BusinessId == businessId)
-                .ToDictionaryAsync(b => b.DayOfWeek);
-
-            foreach (var d in dto.Days.Where(d => d.IsAvailable))
-            {
-                var error = ValidarDia(d, empresa);
-                if (error != null) return ServiceResult<List<UserScheduleResponseDto>>.BadRequest(error);
-            }
-
-            var existentes = await _context.UserSchedules.Where(s => s.UserId == userId).ToListAsync();
-            foreach (var d in dto.Days)
-            {
-                var fila = existentes.FirstOrDefault(s => s.DayOfWeek == d.DayOfWeek);
-                if (fila == null)
-                {
-                    fila = new UserSchedule { ScheduleId = Guid.NewGuid(), UserId = userId, DayOfWeek = d.DayOfWeek };
-                    _context.UserSchedules.Add(fila);
-                }
-                fila.IsAvailable = d.IsAvailable;
-                fila.StartTime = d.IsAvailable ? Norm(d.StartTime) : null;
-                fila.EndTime = d.IsAvailable ? Norm(d.EndTime) : null;
-                fila.BreakStart = d.IsAvailable ? Norm(d.BreakStart) : null;
-                fila.BreakEnd = d.IsAvailable ? Norm(d.BreakEnd) : null;
-            }
-
-            await _context.SaveChangesAsync();
-            _logger.LogInformation("Horario semanal guardado para usuario {UserId}.", userId);
-            return ServiceResult<List<UserScheduleResponseDto>>.Ok(await GetWeeklyScheduleAsync(userId));
-        }
-
-        // Guardado de un solo día, con las mismas validaciones que la semana completa
-        public async Task<ServiceResult<bool>> UpsertScheduleAsync(Guid userId, Guid businessId, UserScheduleDto dto)
-        {
-            if (dto.DayOfWeek is < 1 or > 7)
-                return ServiceResult<bool>.BadRequest("El día debe ir de 1 (lunes) a 7 (domingo).");
-
-            var dia = new ScheduleDayDto
-            {
-                DayOfWeek = dto.DayOfWeek, IsAvailable = dto.IsAvailable,
-                StartTime = dto.StartTime, EndTime = dto.EndTime, BreakStart = dto.BreakStart, BreakEnd = dto.BreakEnd
-            };
-            if (dia.IsAvailable)
-            {
-                var empresa = await _context.BusinessSchedules.AsNoTracking()
-                    .Where(b => b.BusinessId == businessId && b.DayOfWeek == dto.DayOfWeek)
-                    .ToDictionaryAsync(b => b.DayOfWeek);
-                var error = ValidarDia(dia, empresa);
-                if (error != null) return ServiceResult<bool>.BadRequest(error);
-            }
-
-            var existing = await _context.UserSchedules
-                .FirstOrDefaultAsync(s => s.UserId == userId && s.DayOfWeek == dto.DayOfWeek);
-
-            if (existing == null)
-            {
-                existing = new UserSchedule { ScheduleId = Guid.NewGuid(), UserId = userId, DayOfWeek = dto.DayOfWeek };
-                _context.UserSchedules.Add(existing);
-            }
-
-            existing.IsAvailable = dia.IsAvailable;
-            existing.StartTime = dia.IsAvailable ? Norm(dia.StartTime) : null;
-            existing.EndTime = dia.IsAvailable ? Norm(dia.EndTime) : null;
-            existing.BreakStart = dia.IsAvailable ? Norm(dia.BreakStart) : null;
-            existing.BreakEnd = dia.IsAvailable ? Norm(dia.BreakEnd) : null;
-
-            await _context.SaveChangesAsync();
-            _logger.LogInformation("Horario semanal actualizado para usuario {UserId}, día {DayOfWeek}.", userId, dto.DayOfWeek);
-            return ServiceResult<bool>.Ok(true);
-        }
-
         // Un día trabajado: jornada válida, dentro del horario de la empresa y con la pausa dentro. null = sin errores.
-        private static string? ValidarDia(ScheduleDayDto d, IReadOnlyDictionary<byte, BusinessSchedule> empresa)
+        private static string? ValidarDia(ScheduleDayDto d, IReadOnlyDictionary<byte, BusinessSchedule> empresa, int? almuerzoMin = null, int? almuerzoMax = null)
         {
             var dia = Dias[d.DayOfWeek];
             if (!TryTime(d.StartTime, out var ini) || !TryTime(d.EndTime, out var fin) || ini >= fin)
@@ -138,6 +63,11 @@ namespace AgendaApp.Services
                     return $"El {dia}: el fin de la pausa debe ser después del inicio.";
                 if (p1 <= ini || p2 >= fin)
                     return $"El {dia}: la pausa debe quedar dentro de la jornada.";
+                var dur = (int)(p2 - p1).TotalMinutes;
+                if (almuerzoMin is { } mn && dur < mn)
+                    return $"El {dia}: el almuerzo debe durar al menos {Duracion(mn)} (lo define la empresa).";
+                if (almuerzoMax is { } mx && dur > mx)
+                    return $"El {dia}: el almuerzo puede durar máximo {Duracion(mx)} (lo define la empresa).";
             }
             return null;
         }
@@ -166,17 +96,11 @@ namespace AgendaApp.Services
             return lista;
         }
 
-        // Cómo atiende la empresa ese día: cerrado (sin horario, no abre o festivo cerrado) o su horario
+        // Cómo atiende la empresa ese día: cerrado (sin horario, no abre, festivo o fecha especial cerrada) o su horario
         private async Task<(bool Cerrado, TimeSpan Abre, TimeSpan Cierra)> DiaEmpresaAsync(Guid businessId, DateTime date)
         {
-            var dow = (byte)(date.DayOfWeek == DayOfWeek.Sunday ? 7 : (int)date.DayOfWeek);
-            var b = await _context.BusinessSchedules.AsNoTracking()
-                .FirstOrDefaultAsync(x => x.BusinessId == businessId && x.DayOfWeek == dow);
-            if (b == null || !b.IsOpen || !TryTime(b.OpenTime, out var abre) || !TryTime(b.CloseTime, out var cierra) || abre >= cierra)
-                return (true, TimeSpan.Zero, TimeSpan.Zero);
-            if (await FestivosEmpresa.CerradoAsync(_context, businessId, date) != null)
-                return (true, TimeSpan.Zero, TimeSpan.Zero);
-            return (false, abre, cierra);
+            var d = await DiaEmpresa.DeAsync(_context, businessId, date);
+            return (!d.Abre, d.Apertura, d.Cierre);
         }
 
         public async Task<ServiceResult<UserScheduleExceptionResponseDto>> AddExceptionAsync(Guid userId, Guid businessId, UserScheduleExceptionCreateDto dto)
@@ -243,13 +167,14 @@ namespace AgendaApp.Services
         private async Task<List<(TimeSpan Inicio, TimeSpan Fin)>> JornadaDelDiaAsync(Guid userId, DateTime date, byte dow, TimeSpan abre, TimeSpan cierra, bool soloExtras = false)
         {
             var ocupado = new List<(TimeSpan Inicio, TimeSpan Fin)>();
-            var u = soloExtras ? null : await _context.UserSchedules.AsNoTracking()
-                .FirstOrDefaultAsync(x => x.UserId == userId && x.DayOfWeek == dow && x.IsAvailable);
-            if (u != null && TryTime(u.StartTime, out var e) && TryTime(u.EndTime, out var sa) && e < sa)
+            if (!soloExtras)
             {
                 // La pausa (almuerzo) es parte de la jornada: ahí no se abren horas extra
-                var jornada = new List<(TimeSpan, TimeSpan)> { (e > abre ? e : abre, sa < cierra ? sa : cierra) };
-                ocupado.AddRange(jornada.Where(j => j.Item1 < j.Item2));
+                var businessId = await _context.Users.AsNoTracking().Where(x => x.UserId == userId).Select(x => new { x.BusinessId, x.FollowsBusinessSchedule }).FirstAsync();
+                var dia = await DiaEmpresa.DeAsync(_context, businessId.BusinessId, date);
+                var u = await _context.UserSchedules.AsNoTracking().FirstOrDefaultAsync(x => x.UserId == userId && x.DayOfWeek == dow);
+                if (dia.Jornada(userId, businessId.FollowsBusinessSchedule, u) is { } j)
+                    ocupado.Add((j.Inicio, j.Fin));
             }
 
             var extras = await _context.UserScheduleExceptions.AsNoTracking()

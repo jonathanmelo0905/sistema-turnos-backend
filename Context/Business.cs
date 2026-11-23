@@ -1,4 +1,4 @@
-using System.ComponentModel.DataAnnotations;
+﻿using System.ComponentModel.DataAnnotations;
 using System.ComponentModel.DataAnnotations.Schema;
 
 namespace AgendaApp.Context
@@ -48,8 +48,12 @@ namespace AgendaApp.Context
         // true = la empresa no atiende los festivos de Colombia (FestivosColombia)
         public bool ClosedOnHolidays { get; set; } = false;
 
-        // Festivos puntuales que se apartan de ClosedOnHolidays (abre uno aunque cierre todos, o al revés). Ver FestivosEmpresa
-        public ICollection<BusinessHolidayOverride> HolidayOverrides { get; set; } = new List<BusinessHolidayOverride>();
+        // Fechas especiales: festivos que se apartan de ClosedOnHolidays y días que se cierran o se abren. Ver DiaEmpresa
+        public ICollection<BusinessDateOverride> DateOverrides { get; set; } = new List<BusinessDateOverride>();
+
+        // Almuerzo del equipo: duración mínima y máxima en minutos (null = libre). Lo valida SchedulesService.ValidarDia
+        public int? LunchMinMin { get; set; }
+        public int? LunchMaxMin { get; set; }
 
         // Recordatorio automático por correo al cliente (Fase 10 T2): 24 h antes y, opcional, 2 h antes
         public bool AutoReminder24h { get; set; } = true;

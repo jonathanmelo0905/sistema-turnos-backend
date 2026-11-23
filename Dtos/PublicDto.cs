@@ -1,4 +1,4 @@
-using System.ComponentModel.DataAnnotations;
+﻿using System.ComponentModel.DataAnnotations;
 
 namespace AgendaApp.Dtos
 {
@@ -22,6 +22,8 @@ namespace AgendaApp.Dtos
         public int MaxDaysAhead { get; set; }
         // Festivos en que la empresa no atiende (solo dentro de MaxDaysAhead)
         public List<HolidayDto> ClosedHolidays { get; set; } = new();
+        // Fechas especiales que abren un día que normalmente no se atiende (las cerradas van en ClosedHolidays)
+        public List<DateTime> OpenDates { get; set; } = new();
         public int MinAdvanceMinutes { get; set; }
         public List<BusinessScheduleDayDto> Schedule { get; set; } = new();
         public List<PublicCategoryDto> Categories { get; set; } = new();

@@ -1,4 +1,4 @@
-using AgendaApp.Authorization;
+﻿using AgendaApp.Authorization;
 using AgendaApp.Context;
 using AgendaApp.Dtos;
 using AgendaApp.Services;
@@ -253,8 +253,63 @@ namespace AgendaApp.Controllers
             {
                 ServiceErrorType.NotFound => NotFound(result.Error),
                 ServiceErrorType.BadRequest => BadRequest(result.Error),
+                ServiceErrorType.Conflict => Conflict(new TurnosAfectadosDto { Message = result.Error!, Appointments = result.Data?.Conflicts ?? new() }),
                 _ => Ok(result.Data)
             };
+        }
+
+        // ---- Fechas especiales: cerrar un día, abrir uno cerrado (o un festivo) y quién trabaja ----
+
+        // GET api/businesses/{id}/schedule/dates?from=&days=
+        [HttpGet("{businessId:guid}/schedule/dates")]
+        [Authorize]
+        public async Task<IActionResult> GetDates(Guid businessId, [FromQuery] DateTime? from, [FromQuery] int days = 400)
+        {
+            if (!_tenant.IsOwnBusiness(businessId)) return Forbid();
+            var desde = (from ?? DateTime.Today).Date;
+            return Ok(await _businessScheduleService.FechasAsync(businessId, desde, desde.AddDays(Math.Clamp(days, 1, 800))));
+        }
+
+        // PUT api/businesses/{id}/schedule/dates — 409 { message, code: "TurnosPorResolver", appointments } si quedan turnos por fuera
+        [HttpPut("{businessId:guid}/schedule/dates")]
+        [Authorize(Policy = "business.edit")]
+        public async Task<IActionResult> SaveDate(Guid businessId, [FromBody] FechaEspecialDto dto)
+        {
+            if (!ModelState.IsValid) return BadRequest(ModelState);
+            if (!_tenant.IsOwnBusiness(businessId)) return Forbid();
+            var r = await _businessScheduleService.GuardarFechaAsync(businessId, dto, _tenant.UserId);
+            return r.ErrorType switch
+            {
+                ServiceErrorType.BadRequest => BadRequest(r.Error),
+                ServiceErrorType.Conflict => Conflict(r.Conflicto),
+                _ => Ok(r.Data)
+            };
+        }
+
+        // DELETE api/businesses/{id}/schedule/dates/{yyyy-MM-dd} — vuelve al día normal
+        [HttpDelete("{businessId:guid}/schedule/dates/{date:datetime}")]
+        [Authorize(Policy = "business.edit")]
+        public async Task<IActionResult> DeleteDate(Guid businessId, DateTime date)
+        {
+            if (!_tenant.IsOwnBusiness(businessId)) return Forbid();
+            var r = await _businessScheduleService.QuitarFechaAsync(businessId, date);
+            return r.ErrorType switch
+            {
+                ServiceErrorType.NotFound => NotFound(r.Error),
+                ServiceErrorType.Conflict => Conflict(r.Conflicto),
+                _ => NoContent()
+            };
+        }
+
+        // PUT api/businesses/{id}/schedule/lunch { lunchMinMin, lunchMaxMin } (null = libre)
+        [HttpPut("{businessId:guid}/schedule/lunch")]
+        [Authorize(Policy = "business.edit")]
+        public async Task<IActionResult> SaveLunch(Guid businessId, [FromBody] AlmuerzoEquipoDto dto)
+        {
+            if (!ModelState.IsValid) return BadRequest(ModelState);
+            if (!_tenant.IsOwnBusiness(businessId)) return Forbid();
+            var r = await _businessScheduleService.GuardarAlmuerzoAsync(businessId, dto);
+            return r.ErrorType == ServiceErrorType.BadRequest ? BadRequest(r.Error) : Ok(r.Data);
         }
     }
 }

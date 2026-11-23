@@ -1,4 +1,4 @@
-using System.ComponentModel.DataAnnotations;
+﻿using System.ComponentModel.DataAnnotations;
 
 namespace AgendaApp.Context
 {
@@ -56,5 +56,10 @@ namespace AgendaApp.Context
         // Caja fuerte T2: te ofrecen la caja fuerte (aceptar o rechazar) y la respuesta a quien la ofreció
         public const string SafeCustodyOffered = "SafeCustodyOffered";
         public const string SafeCustodyDecided = "SafeCustodyDecided";
+        // Horario propio: alguien propone su jornada (aviso a quien gestiona el equipo) y la respuesta
+        public const string ScheduleProposed = "ScheduleProposed";
+        public const string ScheduleReviewed = "ScheduleReviewed";
+        // Fecha especial: te incluyeron o te quitaron de un día que la empresa abre o cierra
+        public const string SpecialDate = "SpecialDate";
     }
 }

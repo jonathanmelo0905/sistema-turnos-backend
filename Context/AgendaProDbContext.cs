@@ -1,4 +1,4 @@
-using Microsoft.EntityFrameworkCore;
+﻿using Microsoft.EntityFrameworkCore;
 
 namespace AgendaApp.Context
 {
@@ -61,7 +61,10 @@ namespace AgendaApp.Context
         public DbSet<ContactRequest> ContactRequests { get; set; }
         public DbSet<SiteAddon> SiteAddons { get; set; }
         public DbSet<SubscriptionPayment> SubscriptionPayments { get; set; }
-        public DbSet<BusinessHolidayOverride> BusinessHolidayOverrides { get; set; }
+        public DbSet<BusinessDateOverride> BusinessDateOverrides { get; set; }
+        public DbSet<BusinessDateOverrideStaff> BusinessDateOverrideStaff { get; set; }
+        public DbSet<UserScheduleProposal> UserScheduleProposals { get; set; }
+        public DbSet<UserDayEnd> UserDayEnds { get; set; }
         public DbSet<BusinessPhoto> BusinessPhotos { get; set; }
         public DbSet<BusinessPost> BusinessPosts { get; set; }
         public DbSet<AuditLog> AuditLogs { get; set; }
@@ -349,9 +352,24 @@ namespace AgendaApp.Context
             modelBuilder.Entity<Business>().Property(b => b.TipsPaidInClosure).HasDefaultValue(true);
 
             // Festivos a elección, contacto protegido y visibilidad en la web
-            Col<BusinessHolidayOverride>(x => x.OverrideId); Col<BusinessHolidayOverride>(x => x.BusinessId);
-            modelBuilder.Entity<BusinessHolidayOverride>().HasIndex(x => new { x.BusinessId, x.Date }).IsUnique().HasDatabaseName("IX_BusinessHolidayOverrides_Business_Date");
-            modelBuilder.Entity<BusinessHolidayOverride>().HasOne(x => x.Business).WithMany(b => b.HolidayOverrides).HasForeignKey(x => x.BusinessId).OnDelete(DeleteBehavior.Cascade);
+            // Fechas especiales (festivos y cierres o aperturas puntuales) y quién trabaja en ellas
+            Col<BusinessDateOverride>(x => x.OverrideId); Col<BusinessDateOverride>(x => x.BusinessId);
+            modelBuilder.Entity<BusinessDateOverride>().HasIndex(x => new { x.BusinessId, x.Date }).IsUnique().HasDatabaseName("IX_BusinessDateOverrides_Business_Date");
+            modelBuilder.Entity<BusinessDateOverride>().HasOne(x => x.Business).WithMany(b => b.DateOverrides).HasForeignKey(x => x.BusinessId).OnDelete(DeleteBehavior.Cascade);
+            modelBuilder.Entity<BusinessDateOverride>().Property(x => x.AllStaff).HasDefaultValue(true);
+            modelBuilder.Entity<BusinessDateOverrideStaff>().HasKey(x => new { x.OverrideId, x.UserId });
+            Col<BusinessDateOverrideStaff>(x => x.OverrideId); Col<BusinessDateOverrideStaff>(x => x.UserId);
+            modelBuilder.Entity<BusinessDateOverrideStaff>().HasOne(x => x.Override).WithMany(o => o.Staff).HasForeignKey(x => x.OverrideId).OnDelete(DeleteBehavior.Cascade);
+            modelBuilder.Entity<BusinessDateOverrideStaff>().HasOne<User>().WithMany().HasForeignKey(x => x.UserId).OnDelete(DeleteBehavior.Cascade);
+
+            // Jornadas propuestas por el equipo (las aprueba la empresa) y "Finalizar mi día"
+            Col<UserScheduleProposal>(x => x.ProposalId); Col<UserScheduleProposal>(x => x.BusinessId); Col<UserScheduleProposal>(x => x.UserId);
+            ColN<UserScheduleProposal>(x => x.ReviewedByUserId);
+            modelBuilder.Entity<UserScheduleProposal>().HasIndex(x => new { x.BusinessId, x.Status }).HasDatabaseName("IX_UserScheduleProposals_Business_Status");
+            modelBuilder.Entity<UserScheduleProposal>().HasOne(x => x.User).WithMany().HasForeignKey(x => x.UserId).OnDelete(DeleteBehavior.Cascade);
+            Col<UserDayEnd>(x => x.DayEndId); Col<UserDayEnd>(x => x.BusinessId); Col<UserDayEnd>(x => x.UserId);
+            modelBuilder.Entity<UserDayEnd>().HasIndex(x => new { x.UserId, x.Date }).HasDatabaseName("IX_UserDayEnds_User_Date");
+            modelBuilder.Entity<UserDayEnd>().HasOne(x => x.User).WithMany().HasForeignKey(x => x.UserId).OnDelete(DeleteBehavior.Cascade);
             modelBuilder.Entity<User>().Property(u => u.ShowOnWeb).HasDefaultValue(true);
 
             // Galería de la página web de la empresa

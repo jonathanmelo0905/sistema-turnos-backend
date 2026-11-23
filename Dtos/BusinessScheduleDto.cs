@@ -1,4 +1,4 @@
-using System.ComponentModel.DataAnnotations;
+﻿using System.ComponentModel.DataAnnotations;
 
 namespace AgendaApp.Dtos
 {
@@ -41,6 +41,13 @@ namespace AgendaApp.Dtos
 
         // Al guardar: jornadas de trabajadores que se ajustaron al nuevo horario (0 al consultar)
         public int AdjustedSchedules { get; set; }
+
+        // Almuerzo del equipo (minutos; null = libre)
+        public int? LunchMinMin { get; set; }
+        public int? LunchMaxMin { get; set; }
+
+        // Solo en un 409: turnos en festivos que quedarían cerrados
+        public List<TurnoAfectadoDto>? Conflicts { get; set; }
     }
 
     public class HolidayDto

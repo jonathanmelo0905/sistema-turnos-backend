@@ -780,6 +780,12 @@ namespace AgendaApp.Migrations
                         .HasMaxLength(300)
                         .HasColumnType("varchar(300)");
 
+                    b.Property<int?>("LunchMaxMin")
+                        .HasColumnType("int");
+
+                    b.Property<int?>("LunchMinMin")
+                        .HasColumnType("int");
+
                     b.Property<int>("MaxDaysAhead")
                         .HasColumnType("int");
 
@@ -974,7 +980,7 @@ namespace AgendaApp.Migrations
                     b.ToTable("BusinessCommissionBases");
                 });
 
-            modelBuilder.Entity("AgendaApp.Context.BusinessHolidayOverride", b =>
+            modelBuilder.Entity("AgendaApp.Context.BusinessDateOverride", b =>
                 {
                     b.Property<Guid>("OverrideId")
                         .ValueGeneratedOnAdd()
@@ -983,11 +989,19 @@ namespace AgendaApp.Migrations
 
                     MySqlPropertyBuilderExtensions.HasCharSet(b.Property<Guid>("OverrideId"), "utf8mb4");
 
+                    b.Property<bool>("AllStaff")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("tinyint(1)")
+                        .HasDefaultValue(true);
+
                     b.Property<Guid>("BusinessId")
                         .HasColumnType("char(36)")
                         .UseCollation("utf8mb4_0900_ai_ci");
 
                     MySqlPropertyBuilderExtensions.HasCharSet(b.Property<Guid>("BusinessId"), "utf8mb4");
+
+                    b.Property<string>("CloseTime")
+                        .HasColumnType("varchar(8)");
 
                     b.Property<DateTime>("CreatedAt")
                         .HasColumnType("datetime(6)");
@@ -998,13 +1012,41 @@ namespace AgendaApp.Migrations
                     b.Property<bool>("Open")
                         .HasColumnType("tinyint(1)");
 
+                    b.Property<string>("OpenTime")
+                        .HasColumnType("varchar(8)");
+
+                    b.Property<string>("Reason")
+                        .HasMaxLength(120)
+                        .HasColumnType("varchar(120)");
+
                     b.HasKey("OverrideId");
 
                     b.HasIndex("BusinessId", "Date")
                         .IsUnique()
-                        .HasDatabaseName("IX_BusinessHolidayOverrides_Business_Date");
+                        .HasDatabaseName("IX_BusinessDateOverrides_Business_Date");
 
-                    b.ToTable("BusinessHolidayOverrides");
+                    b.ToTable("BusinessDateOverrides");
+                });
+
+            modelBuilder.Entity("AgendaApp.Context.BusinessDateOverrideStaff", b =>
+                {
+                    b.Property<Guid>("OverrideId")
+                        .HasColumnType("char(36)")
+                        .UseCollation("utf8mb4_0900_ai_ci");
+
+                    MySqlPropertyBuilderExtensions.HasCharSet(b.Property<Guid>("OverrideId"), "utf8mb4");
+
+                    b.Property<Guid>("UserId")
+                        .HasColumnType("char(36)")
+                        .UseCollation("utf8mb4_0900_ai_ci");
+
+                    MySqlPropertyBuilderExtensions.HasCharSet(b.Property<Guid>("UserId"), "utf8mb4");
+
+                    b.HasKey("OverrideId", "UserId");
+
+                    b.HasIndex("UserId");
+
+                    b.ToTable("BusinessDateOverrideStaff");
                 });
 
             modelBuilder.Entity("AgendaApp.Context.BusinessPhoto", b =>
@@ -4068,6 +4110,9 @@ namespace AgendaApp.Migrations
                     b.Property<int>("FailedLogins")
                         .HasColumnType("int");
 
+                    b.Property<bool>("FollowsBusinessSchedule")
+                        .HasColumnType("tinyint(1)");
+
                     b.Property<bool>("IsWorker")
                         .HasColumnType("tinyint(1)");
 
@@ -4125,6 +4170,47 @@ namespace AgendaApp.Migrations
                         .IsUnique();
 
                     b.ToTable("Users");
+                });
+
+            modelBuilder.Entity("AgendaApp.Context.UserDayEnd", b =>
+                {
+                    b.Property<Guid>("DayEndId")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("char(36)")
+                        .UseCollation("utf8mb4_0900_ai_ci");
+
+                    MySqlPropertyBuilderExtensions.HasCharSet(b.Property<Guid>("DayEndId"), "utf8mb4");
+
+                    b.Property<Guid>("BusinessId")
+                        .HasColumnType("char(36)")
+                        .UseCollation("utf8mb4_0900_ai_ci");
+
+                    MySqlPropertyBuilderExtensions.HasCharSet(b.Property<Guid>("BusinessId"), "utf8mb4");
+
+                    b.Property<DateTime>("CreatedAt")
+                        .HasColumnType("datetime(6)");
+
+                    b.Property<DateTime>("Date")
+                        .HasColumnType("date");
+
+                    b.Property<DateTime>("EndedAt")
+                        .HasColumnType("datetime(6)");
+
+                    b.Property<DateTime?>("UndoneAt")
+                        .HasColumnType("datetime(6)");
+
+                    b.Property<Guid>("UserId")
+                        .HasColumnType("char(36)")
+                        .UseCollation("utf8mb4_0900_ai_ci");
+
+                    MySqlPropertyBuilderExtensions.HasCharSet(b.Property<Guid>("UserId"), "utf8mb4");
+
+                    b.HasKey("DayEndId");
+
+                    b.HasIndex("UserId", "Date")
+                        .HasDatabaseName("IX_UserDayEnds_User_Date");
+
+                    b.ToTable("UserDayEnds");
                 });
 
             modelBuilder.Entity("AgendaApp.Context.UserPermission", b =>
@@ -4213,6 +4299,62 @@ namespace AgendaApp.Migrations
                     b.HasIndex("UserId");
 
                     b.ToTable("UserScheduleExceptions");
+                });
+
+            modelBuilder.Entity("AgendaApp.Context.UserScheduleProposal", b =>
+                {
+                    b.Property<Guid>("ProposalId")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("char(36)")
+                        .UseCollation("utf8mb4_0900_ai_ci");
+
+                    MySqlPropertyBuilderExtensions.HasCharSet(b.Property<Guid>("ProposalId"), "utf8mb4");
+
+                    b.Property<Guid>("BusinessId")
+                        .HasColumnType("char(36)")
+                        .UseCollation("utf8mb4_0900_ai_ci");
+
+                    MySqlPropertyBuilderExtensions.HasCharSet(b.Property<Guid>("BusinessId"), "utf8mb4");
+
+                    b.Property<DateTime>("CreatedAt")
+                        .HasColumnType("datetime(6)");
+
+                    b.Property<string>("DaysJson")
+                        .IsRequired()
+                        .HasColumnType("longtext");
+
+                    b.Property<string>("ReviewNote")
+                        .HasMaxLength(250)
+                        .HasColumnType("varchar(250)");
+
+                    b.Property<DateTime?>("ReviewedAt")
+                        .HasColumnType("datetime(6)");
+
+                    b.Property<Guid?>("ReviewedByUserId")
+                        .HasColumnType("char(36)")
+                        .UseCollation("utf8mb4_0900_ai_ci");
+
+                    MySqlPropertyBuilderExtensions.HasCharSet(b.Property<Guid?>("ReviewedByUserId"), "utf8mb4");
+
+                    b.Property<string>("Status")
+                        .IsRequired()
+                        .HasMaxLength(20)
+                        .HasColumnType("varchar(20)");
+
+                    b.Property<Guid>("UserId")
+                        .HasColumnType("char(36)")
+                        .UseCollation("utf8mb4_0900_ai_ci");
+
+                    MySqlPropertyBuilderExtensions.HasCharSet(b.Property<Guid>("UserId"), "utf8mb4");
+
+                    b.HasKey("ProposalId");
+
+                    b.HasIndex("UserId");
+
+                    b.HasIndex("BusinessId", "Status")
+                        .HasDatabaseName("IX_UserScheduleProposals_Business_Status");
+
+                    b.ToTable("UserScheduleProposals");
                 });
 
             modelBuilder.Entity("AgendaApp.Context.UserService", b =>
@@ -4740,15 +4882,32 @@ namespace AgendaApp.Migrations
                         .IsRequired();
                 });
 
-            modelBuilder.Entity("AgendaApp.Context.BusinessHolidayOverride", b =>
+            modelBuilder.Entity("AgendaApp.Context.BusinessDateOverride", b =>
                 {
                     b.HasOne("AgendaApp.Context.Business", "Business")
-                        .WithMany("HolidayOverrides")
+                        .WithMany("DateOverrides")
                         .HasForeignKey("BusinessId")
                         .OnDelete(DeleteBehavior.Cascade)
                         .IsRequired();
 
                     b.Navigation("Business");
+                });
+
+            modelBuilder.Entity("AgendaApp.Context.BusinessDateOverrideStaff", b =>
+                {
+                    b.HasOne("AgendaApp.Context.BusinessDateOverride", "Override")
+                        .WithMany("Staff")
+                        .HasForeignKey("OverrideId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+
+                    b.HasOne("AgendaApp.Context.User", null)
+                        .WithMany()
+                        .HasForeignKey("UserId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+
+                    b.Navigation("Override");
                 });
 
             modelBuilder.Entity("AgendaApp.Context.BusinessPhoto", b =>
@@ -5051,6 +5210,17 @@ namespace AgendaApp.Migrations
                     b.Navigation("Business");
                 });
 
+            modelBuilder.Entity("AgendaApp.Context.UserDayEnd", b =>
+                {
+                    b.HasOne("AgendaApp.Context.User", "User")
+                        .WithMany()
+                        .HasForeignKey("UserId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+
+                    b.Navigation("User");
+                });
+
             modelBuilder.Entity("AgendaApp.Context.UserPermission", b =>
                 {
                     b.HasOne("AgendaApp.Context.User", "GrantedByUser")
@@ -5093,6 +5263,17 @@ namespace AgendaApp.Migrations
                 {
                     b.HasOne("AgendaApp.Context.User", "User")
                         .WithMany("UserScheduleExceptions")
+                        .HasForeignKey("UserId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+
+                    b.Navigation("User");
+                });
+
+            modelBuilder.Entity("AgendaApp.Context.UserScheduleProposal", b =>
+                {
+                    b.HasOne("AgendaApp.Context.User", "User")
+                        .WithMany()
                         .HasForeignKey("UserId")
                         .OnDelete(DeleteBehavior.Cascade)
                         .IsRequired();
@@ -5171,9 +5352,14 @@ namespace AgendaApp.Migrations
 
                     b.Navigation("Clients");
 
-                    b.Navigation("HolidayOverrides");
+                    b.Navigation("DateOverrides");
 
                     b.Navigation("Users");
+                });
+
+            modelBuilder.Entity("AgendaApp.Context.BusinessDateOverride", b =>
+                {
+                    b.Navigation("Staff");
                 });
 
             modelBuilder.Entity("AgendaApp.Context.Category", b =>

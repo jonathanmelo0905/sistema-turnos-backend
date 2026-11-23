@@ -1,18 +1,22 @@
-using AgendaApp.Context;
+﻿using AgendaApp.Context;
 using AgendaApp.Dtos;
 using Microsoft.EntityFrameworkCore;
 
 namespace AgendaApp.Services
 {
-    public class BusinessScheduleService : IBusinessScheduleService
+    public partial class BusinessScheduleService : IBusinessScheduleService
     {
         private readonly AgendaProDbContext _context;
         private readonly ILogger<BusinessScheduleService> _logger;
+        private readonly INotificationService _notify;
+        private readonly ISchedulesService _jornadas;
 
-        public BusinessScheduleService(AgendaProDbContext context, ILogger<BusinessScheduleService> logger)
+        public BusinessScheduleService(AgendaProDbContext context, ILogger<BusinessScheduleService> logger, INotificationService notify, ISchedulesService jornadas)
         {
             _context = context;
             _logger = logger;
+            _notify = notify;
+            _jornadas = jornadas;
         }
 
         public async Task<ServiceResult<BusinessScheduleResponseDto>> GetScheduleAsync(Guid businessId)
@@ -37,7 +41,9 @@ namespace AgendaApp.Services
             {
                 BusinessId = businessId,
                 Days = days,
-                ClosedOnHolidays = await _context.Businesses.Where(b => b.BusinessId == businessId).Select(b => b.ClosedOnHolidays).FirstAsync()
+                ClosedOnHolidays = await _context.Businesses.Where(b => b.BusinessId == businessId).Select(b => b.ClosedOnHolidays).FirstAsync(),
+                LunchMinMin = await _context.Businesses.Where(b => b.BusinessId == businessId).Select(b => b.LunchMinMin).FirstAsync(),
+                LunchMaxMin = await _context.Businesses.Where(b => b.BusinessId == businessId).Select(b => b.LunchMaxMin).FirstAsync()
             });
         }
 
@@ -79,7 +85,8 @@ namespace AgendaApp.Services
             var reglaCambio = dto.ClosedOnHolidays.HasValue && dto.ClosedOnHolidays.Value != business.ClosedOnHolidays;
             if (dto.ClosedOnHolidays.HasValue) business.ClosedOnHolidays = dto.ClosedOnHolidays.Value;
 
-            // Festivos puntuales (solo desde hoy: los pasados quedan como estaban)
+            // Festivos puntuales (solo desde hoy: los pasados quedan como estaban). Los que tienen más que abrir/cerrar
+            // (quién trabaja, horario o motivo) se conservan y solo cambia si abren.
             if (dto.Holidays != null || reglaCambio)
             {
                 var hoy = DateTime.Today;
@@ -87,23 +94,62 @@ namespace AgendaApp.Services
                     if (FestivosColombia.De(h.Date) == null)
                         return ServiceResult<BusinessScheduleResponseDto>.BadRequest($"El {h.Date:dd/MM/yyyy} no es festivo en Colombia.");
 
-                var futuras = await _context.BusinessHolidayOverrides
+                var pedidos = (dto.Holidays ?? new()).Where(h => h.Date.Date >= hoy).GroupBy(h => h.Date.Date).ToDictionary(g => g.Key, g => g.Last().Open);
+                var futuras = await _context.BusinessDateOverrides.Include(o => o.Staff)
                     .Where(o => o.BusinessId == businessId && o.Date >= hoy).ToListAsync();
-                _context.BusinessHolidayOverrides.RemoveRange(futuras);
-                // Solo se guardan las diferencias con la regla general
-                foreach (var h in (dto.Holidays ?? new()).Where(h => h.Date.Date >= hoy && h.Open == business.ClosedOnHolidays)
-                             .GroupBy(h => h.Date.Date).Select(g => g.Last()))
-                    _context.BusinessHolidayOverrides.Add(new BusinessHolidayOverride
+                futuras = futuras.Where(o => FestivosColombia.De(o.Date) != null).ToList();
+                var fechas = futuras.Select(o => o.Date.Date).Union(pedidos.Keys).ToList();
+                var antesCierra = !reglaCambio ? business.ClosedOnHolidays : !business.ClosedOnHolidays;
+
+                // Festivos que pasan de abiertos a cerrados: no se cierran con turnos sin resolver
+                var semana = newSchedule.ToDictionary(d => d.DayOfWeek);
+                var semanaAntes = existing.ToDictionary(d => d.DayOfWeek);
+                var conflictos = new List<TurnoAfectadoDto>();
+                foreach (var f in FestivosColombia.Entre(hoy, hoy.AddYears(1)).Select(x => x.Fecha.Date).Union(fechas).Distinct())
+                {
+                    var fila = futuras.FirstOrDefault(o => o.Date.Date == f);
+                    var abreAntes = fila?.Open ?? !antesCierra;
+                    var abreAhora = pedidos.TryGetValue(f, out var pedido) ? pedido : (fila?.Personalizado == true ? fila.Open : !business.ClosedOnHolidays);
+                    if (abreAntes && !abreAhora && semanaAntes.GetValueOrDefault(DiaEmpresa.DiaSemana(f))?.IsOpen == true)
                     {
-                        OverrideId = Guid.NewGuid(),
-                        BusinessId = businessId,
-                        Date = h.Date.Date,
-                        Open = h.Open
-                    });
+                        var dia = DiaEmpresa.Armar(f, semana.GetValueOrDefault(DiaEmpresa.DiaSemana(f)),
+                            new BusinessDateOverride { Date = f, Open = false }, FestivosColombia.De(f)?.Nombre, business.ClosedOnHolidays);
+                        conflictos.AddRange(await TurnosFueraAsync(businessId, dia));
+                    }
+                }
+                if (conflictos.Count > 0)
+                    return new ServiceResult<BusinessScheduleResponseDto>
+                    {
+                        ErrorType = ServiceErrorType.Conflict,
+                        Error = $"Hay {conflictos.Count} turno(s) en festivos que quedarían cerrados. Resuélvelos (reprogramar, pasar a otra persona o cancelar con aviso) y vuelve a guardar.",
+                        Data = new BusinessScheduleResponseDto { Conflicts = conflictos }
+                    };
+
+                foreach (var f in fechas)
+                {
+                    var fila = futuras.FirstOrDefault(o => o.Date.Date == f);
+                    var abre = pedidos.TryGetValue(f, out var pedido) ? pedido : !business.ClosedOnHolidays;
+                    if (fila != null && fila.Personalizado) { fila.Open = abre; continue; }
+                    if (fila != null) _context.BusinessDateOverrides.Remove(fila);
+                    // Solo se guardan las diferencias con la regla general
+                    if (abre == business.ClosedOnHolidays)
+                    {
+                        if (fila != null) await _context.SaveChangesAsync(); // índice único (empresa, fecha)
+                        _context.BusinessDateOverrides.Add(new BusinessDateOverride
+                        {
+                            OverrideId = Guid.NewGuid(),
+                            BusinessId = businessId,
+                            Date = f,
+                            Open = abre
+                        });
+                    }
+                }
             }
 
             // Las jornadas de los trabajadores no pueden quedar por fuera del nuevo horario: se llevan a su límite
             var ajustadas = await AjustarJornadasAsync(businessId, newSchedule);
+            // Quien sigue el horario de la empresa queda igual a él
+            ajustadas += await _jornadas.SincronizarConEmpresaAsync(null, businessId);
 
             await _context.SaveChangesAsync();
 

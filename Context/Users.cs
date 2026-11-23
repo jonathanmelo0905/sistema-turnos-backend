@@ -1,4 +1,4 @@
-using System.ComponentModel.DataAnnotations.Schema;
+﻿using System.ComponentModel.DataAnnotations.Schema;
 using System.ComponentModel.DataAnnotations;
 
 namespace AgendaApp.Context
@@ -58,6 +58,10 @@ namespace AgendaApp.Context
         // Trabajador: atiende clientes y puede tener servicios; cuenta en el cupo Plan.MaxUsers.
         // Si no (administrativo), gestiona sin atender y cuenta en Plan.MaxStaff. Ver CuposService.
         public bool IsWorker { get; set; } = true;
+
+        // Sigue el horario de la empresa: su jornada es siempre la de la empresa (BusinessScheduleService la mantiene
+        // igual) y solo elige su almuerzo. false = horario propio, que propone y la empresa aprueba (UserScheduleProposal).
+        public bool FollowsBusinessSchedule { get; set; }
 
         // Visible en la página web de la empresa: si es false sigue activo (entra al panel, atiende y recibe turnos
         // desde el panel, ocupa cupo) pero no sale en la web ni se le puede reservar en línea.

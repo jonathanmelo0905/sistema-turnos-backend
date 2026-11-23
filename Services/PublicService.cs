@@ -1,4 +1,4 @@
-using System.Security.Cryptography;
+﻿using System.Security.Cryptography;
 using AgendaApp.Context;
 using AgendaApp.Dtos;
 using Microsoft.EntityFrameworkCore;
@@ -160,8 +160,25 @@ namespace AgendaApp.Services
                 : null;
 
             // Solo los festivos que la empresa no atiende (regla general + festivos puntuales)
-            var festivosCerrados = (await FestivosEmpresa.DelPeriodoAsync(_context, b.BusinessId, DateTime.Today, DateTime.Today.AddDays(b.MaxDaysAhead - 1)))
+            var hasta = DateTime.Today.AddDays(b.MaxDaysAhead - 1);
+            var festivosCerrados = (await FestivosEmpresa.DelPeriodoAsync(_context, b.BusinessId, DateTime.Today, hasta))
                 .Where(f => !f.Abre).Select(f => new HolidayDto { Date = f.Fecha, Name = f.Nombre }).ToList();
+
+            // Fechas especiales (no festivas): las que cierra van con los festivos cerrados; las que abre un día que
+            // normalmente no atiende, en OpenDates (el calendario de Reservar las habilita)
+            var especiales = await _context.BusinessDateOverrides.AsNoTracking()
+                .Where(o => o.BusinessId == b.BusinessId && o.Date >= DateTime.Today && o.Date <= hasta).ToListAsync();
+            var abiertosSemana = schedule.Where(d => d.IsOpen).Select(d => d.DayOfWeek).ToHashSet();
+            var fechasAbiertas = new List<DateTime>();
+            foreach (var o in especiales.Where(o => FestivosColombia.De(o.Date) == null))
+            {
+                if (!o.Open) festivosCerrados.Add(new HolidayDto { Date = o.Date, Name = string.IsNullOrWhiteSpace(o.Reason) ? "Cerrado" : o.Reason! });
+                else if (!abiertosSemana.Contains(DiaEmpresa.DiaSemana(o.Date))) fechasAbiertas.Add(o.Date);
+            }
+            // Festivo abierto un día que normalmente no atiende (con horario propio): también se habilita
+            foreach (var o in especiales.Where(o => o.Open && FestivosColombia.De(o.Date) != null && !abiertosSemana.Contains(DiaEmpresa.DiaSemana(o.Date))))
+                fechasAbiertas.Add(o.Date);
+            festivosCerrados = festivosCerrados.OrderBy(f => f.Date).ToList();
 
             return new PublicBusinessDto
             {
@@ -184,6 +201,7 @@ namespace AgendaApp.Services
                 CancelLimitHours = b.CancelLimitHours,
                 MaxDaysAhead = b.MaxDaysAhead,
                 ClosedHolidays = festivosCerrados,
+                OpenDates = fechasAbiertas,
                 MinAdvanceMinutes = b.MinAdvanceMinutes,
                 Schedule = schedule,
                 // Servicio pausado: se muestra la empresa (contacto, horario, reseñas) pero no lo que se reserva
