@@ -43,19 +43,24 @@ namespace AgendaApp.Context
         // reemplaza: el dueño siempre; el resto necesita el permiso. El Encargado lo trae por defecto; al Colaborador se le da.
         public const string AppointmentsAdjustDuration = "appointments.adjustduration";
 
+        // Corregir el servicio de un turno ya finalizado (2026-11-24): se equivocaron o el cliente cambió en el local y no
+        // se reportó. Cambia el precio, la producción y el cobro, así que es del dueño y de quien él lo dé (solo Encargados):
+        // no viene por defecto con el rol y gestionar el equipo no lo reemplaza.
+        public const string AppointmentsCorrectService = "appointments.correctservice";
+
         // Permisos que recibe por defecto quien queda como Encargado (el dueño puede quitarle alguno en Equipo › Permisos).
-        // Todo menos gestionar la contabilidad y registrar gastos, que el dueño da aparte (decisiones del usuario, 2026-11-17 y
-        // 2026-11-20). Lo exclusivo del dueño (Permisos, anular cierres, contingencia de caja) no es un permiso: sigue siendo
+        // Todo menos gestionar la contabilidad, registrar gastos y corregir el servicio de un finalizado, que el dueño da aparte
+        // (decisiones del usuario, 2026-11-17, 2026-11-20 y 2026-11-24). Lo exclusivo del dueño (Permisos, anular cierres, contingencia de caja) no es un permiso: sigue siendo
         // solo del Owner.
         public static IReadOnlyCollection<string> PorDefectoEncargado =>
-            Catalog.Keys.Where(k => k != AccountingManage && k != ExpensesRegister).ToList();
+            Catalog.Keys.Where(k => k != AccountingManage && k != ExpensesRegister && k != AppointmentsCorrectService).ToList();
 
         // Permisos de gestión que se quitan al pasar de Encargado a Colaborador (se conservan los de sus turnos,
         // clientes y estadísticas, que para un colaborador solo muestran lo suyo)
         public static readonly IReadOnlyCollection<string> GestionEncargado = new[]
         {
             CollaboratorsManage, BusinessEdit, ServicesManage, AccountingView, CashOperate, FlexibilityApprove,
-            ValleyManage, PromotionsManage, GiftCardsManage, ExpensesRegister
+            ValleyManage, PromotionsManage, GiftCardsManage, ExpensesRegister, AppointmentsCorrectService
         };
 
         // Lo único que se le puede dar a un Colaborador: acciones sobre sus turnos, y Clientes y Estadísticas (para él solo
@@ -88,7 +93,8 @@ namespace AgendaApp.Context
             [PromotionsManage] = "Gestionar promociones y códigos promocionales",
             [GiftCardsManage] = "Gestionar tarjetas de regalo (crear, entregar y anular)",
             [ExpensesRegister] = "Registrar gastos (pagos de la caja o de la empresa, con fecha de hoy)",
-            [AppointmentsAdjustDuration] = "Ajustar la duración de sus turnos (liberar el tiempo que sobra)"
+            [AppointmentsAdjustDuration] = "Ajustar la duración de sus turnos (liberar el tiempo que sobra)",
+            [AppointmentsCorrectService] = "Corregir el servicio de un turno finalizado (cambia el precio y el cobro)"
         };
     }
 }

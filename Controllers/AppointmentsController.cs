@@ -69,6 +69,15 @@ namespace AgendaApp.Controllers
             [PermissionCodes.AppointmentsBook] = "agendar turnos desde el panel"
         };
 
+        // Cambiar el servicio: en un turno abierto, como las demás acciones propias; en uno finalizado es una corrección
+        // que toca el precio y el cobro: solo el dueño o quien tenga appointments.correctservice (gestionar el equipo no basta).
+        private async Task<ActionResult?> SinPermisoCambioServicio(string estado)
+        {
+            if (estado != AppointmentStatus.Completed) return await SinPermisoPropio(PermissionCodes.AppointmentsChangeService);
+            if (await _tenant.HasPermissionAsync(PermissionCodes.AppointmentsCorrectService)) return null;
+            return StatusCode(403, new { message = "Corregir el servicio de un turno finalizado es del dueño o de quien tenga ese permiso. Pídeselo al dueño en Equipo › Permisos." });
+        }
+
         private async Task<ActionResult?> SinPermisoPropio(string codigo)
         {
             if (await GestionaEquipo() || await _tenant.HasPermissionAsync(codigo)) return null;
@@ -251,7 +260,7 @@ namespace AgendaApp.Controllers
             var actual = await _appointments.GetDetailAsync(_tenant.BusinessId, id);
             if (actual == null) return NotFound();
             if (await SinPermisoSobre(actual.UserId) is { } prohibido) return prohibido;
-            if (await SinPermisoPropio(PermissionCodes.AppointmentsChangeService) is { } sinCambio) return sinCambio;
+            if (await SinPermisoCambioServicio(actual.Status) is { } sinCambio) return sinCambio;
 
             var r = await _appointments.PreviewChangeServiceAsync(_tenant.BusinessId, id, dto.ServiceId);
             return r.ErrorType switch
@@ -294,7 +303,7 @@ namespace AgendaApp.Controllers
             var actual = await _appointments.GetDetailAsync(_tenant.BusinessId, id);
             if (actual == null) return NotFound();
             if (await SinPermisoSobre(actual.UserId) is { } prohibido) return prohibido;
-            if (await SinPermisoPropio(PermissionCodes.AppointmentsChangeService) is { } sinCambio) return sinCambio;
+            if (await SinPermisoCambioServicio(actual.Status) is { } sinCambio) return sinCambio;
 
             return Map(await _appointments.ChangeServiceAsync(_tenant.BusinessId, id, _tenant.UserId, dto));
         }
@@ -427,6 +436,7 @@ namespace AgendaApp.Controllers
         {
             ServiceErrorType.NotFound => NotFound(r.Error),
             ServiceErrorType.BadRequest => BadRequest(r.Error),
+            ServiceErrorType.Conflict when r.Code != null => Conflict(new { message = r.Error, code = r.Code, amount = r.Amount }),
             ServiceErrorType.Conflict => Conflict(r.Error),
             ServiceErrorType.Unauthorized => StatusCode(403, new { message = r.Error }),
             _ => Ok(r.Data)

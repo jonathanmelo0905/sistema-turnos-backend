@@ -93,11 +93,13 @@ namespace AgendaApp.Context
         public const string Refund = "Refund";
         public const string Expire = "Expire";
         public const string Decide = "Decide";
+        public const string Correct = "Correct";       // 2026-11-24: corrección del servicio de un turno finalizado
     }
 
     public static class AuditEntities
     {
         public const string Payment = "Payment";
+        public const string Appointment = "Appointment"; // 2026-11-24: corrección del servicio (y del precio) de un turno finalizado
         public const string Expense = "Expense";
         public const string ExpenseCategory = "ExpenseCategory";
         public const string Advance = "Advance";

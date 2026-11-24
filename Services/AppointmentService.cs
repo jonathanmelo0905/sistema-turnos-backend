@@ -23,8 +23,9 @@ namespace AgendaApp.Services
         // (reservar, completar, cancelar, reprogramar, cambiar servicio, aprobar) toma el mismo candado de empresa que los cierres
         private readonly IBloqueoContable _bloqueo;
         private readonly IPromocionesService _promos;
+        private readonly AgendaApp.Services.Auditoria.IAuditoria _audit;
 
-        public AppointmentService(AgendaProDbContext context, AvailabilityService availabilityService, ILogger<AppointmentService> logger, INotificationService notify, IValleyService valley, ICorreoCitasService correos, IPeriodosCerrados periodos, IBloqueoContable bloqueo, IPromocionesService promos)
+        public AppointmentService(AgendaProDbContext context, AvailabilityService availabilityService, ILogger<AppointmentService> logger, INotificationService notify, IValleyService valley, ICorreoCitasService correos, IPeriodosCerrados periodos, IBloqueoContable bloqueo, IPromocionesService promos, AgendaApp.Services.Auditoria.IAuditoria audit)
         {
             _bloqueo = bloqueo;
             _promos = promos;
@@ -35,6 +36,7 @@ namespace AgendaApp.Services
             _notify = notify;
             _valley = valley;
             _correos = correos;
+            _audit = audit;
         }
 
         // ---------------------------------------------------------------- Consultas
@@ -683,7 +685,9 @@ namespace AgendaApp.Services
         {
             var a = await _context.Appointments.FirstOrDefaultAsync(x => x.AppointmentId == id && x.BusinessId == businessId);
             if (a == null) return ServiceResult<PlanCambio>.NotFound("Turno no encontrado.");
-            if (AppointmentStatus.IsClosed(a.Status))
+            // Un finalizado se corrige (2026-11-24): sin mover la hora; los demás cerrados no cambian
+            var correccion = a.Status == AppointmentStatus.Completed;
+            if (AppointmentStatus.IsClosed(a.Status) && !correccion)
                 return ServiceResult<PlanCambio>.BadRequest("Este turno ya está cerrado: no se puede cambiar el servicio.");
 
             var service = await _context.Services.AsNoTracking().FirstOrDefaultAsync(s => s.ServiceId == serviceId && s.BusinessId == businessId);
@@ -695,11 +699,12 @@ namespace AgendaApp.Services
 
             var margen = await _context.Businesses.Where(b => b.BusinessId == businessId).Select(b => b.BufferMinutes).FirstAsync();
             var start = a.DateTimeStart;
-            var newEnd = start.AddMinutes(service.DurationMin);
+            // En un finalizado la hora ya pasó: el fin queda como está y no se pisa ni se corre a nadie
+            var newEnd = correccion ? a.DateTimeEnd : start.AddMinutes(service.DurationMin);
 
             // Los siguientes turnos del mismo colaborador ese día (los que pueden pisarse)
             var finDia = start.Date.AddDays(1);
-            var siguientes = await _context.Appointments
+            var siguientes = correccion ? new List<Appointment>() : await _context.Appointments
                 .Include(x => x.Client).Include(x => x.Service)
                 .Where(x => x.UserId == a.UserId && x.AppointmentId != id && x.BusinessId == businessId
                     && x.Status != AppointmentStatus.Cancelled && x.Status != AppointmentStatus.RejectedOutOfHours
@@ -730,8 +735,17 @@ namespace AgendaApp.Services
                 OldDurationMin = (int)(a.DateTimeEnd - a.DateTimeStart).TotalMinutes,
                 ListPrice = service.Price,
                 OldPrice = a.Price,
-                EndsOutOfSchedule = !await _availabilityService.FitsScheduleAsync(a.UserId, businessId, start, newEnd)
+                EndsOutOfSchedule = !correccion && !await _availabilityService.FitsScheduleAsync(a.UserId, businessId, start, newEnd),
+                IsCorrection = correccion,
+                ChargeStatus = a.ChargeStatus
             };
+            if (correccion)
+            {
+                vista.ExtrasTotal = await AdicionalesVigentesAsync(id);
+                vista.OldTotal = a.Price.HasValue ? a.Price.Value + vista.ExtrasTotal : null;
+                vista.Payments = await CobrosParaCorreccionAsync(businessId, id);
+                vista.Paid = vista.Payments.Sum(p => p.Amount + p.Adjustments);
+            }
 
             foreach (var t in siguientes.Where(t => t.DateTimeStart < newEnd.AddMinutes(margen)))
                 vista.Conflicts.Add(Fila(t, t.DateTimeStart, t.DateTimeEnd, false));
@@ -805,8 +819,18 @@ namespace AgendaApp.Services
 
             var ref0 = await _context.Appointments.AsNoTracking()
                 .Where(x => x.AppointmentId == id && x.BusinessId == businessId)
-                .Select(x => new { x.UserId, x.DateTimeStart }).FirstOrDefaultAsync();
+                .Select(x => new { x.UserId, x.DateTimeStart, x.Status }).FirstOrDefaultAsync();
             if (ref0 == null) return ServiceResult<AppointmentDto>.NotFound("Turno no encontrado.");
+            // Corrección de un finalizado (2026-11-24): comentario obligatorio y segunda confirmación explícita
+            var correccion = ref0.Status == AppointmentStatus.Completed;
+            var comentario = dto.Note?.Trim();
+            if (correccion)
+            {
+                if (string.IsNullOrEmpty(comentario) || comentario.Length < MinComentarioCorreccion)
+                    return ServiceResult<AppointmentDto>.BadRequest($"Explica por qué se corrige el servicio (al menos {MinComentarioCorreccion} caracteres): queda en la bitácora.");
+                if (!dto.ConfirmCorrection)
+                    return ServiceResult<AppointmentDto>.BadRequest("Confirma la corrección del servicio de un turno finalizado.");
+            }
             var bloqueoS = await _periodos.BloqueoAsync(businessId, ref0.DateTimeStart);
             if (bloqueoS != null) return ServiceResult<AppointmentDto>.Conflict(bloqueoS);
 
@@ -828,6 +852,16 @@ namespace AgendaApp.Services
                 return Reenviar<PlanCambio, AppointmentDto>(planR);
             }
             var (a, service, vista, corridos) = planR.Data!;
+            if (correccion != (a.Status == AppointmentStatus.Completed))
+            {
+                await tx.RollbackAsync();
+                return ServiceResult<AppointmentDto>.Conflict("El turno cambió de estado mientras tanto: vuelve a abrirlo.");
+            }
+            if (correccion && a.ChargeStatus == ChargeStatuses.Courtesy)
+            {
+                await tx.RollbackAsync();
+                return ServiceResult<AppointmentDto>.Conflict("El turno es una cortesía: quítala primero y luego corrige el servicio.");
+            }
 
             // P5: un regalo promocional ya usado es un descuento fijo sobre este servicio; se anula antes de cambiarlo
             if (await _context.AppointmentDiscounts.AnyAsync(d => d.AppointmentId == id && d.VoidedAt == null && d.Origin == DiscountOrigins.GiftPromo))
@@ -844,6 +878,9 @@ namespace AgendaApp.Services
 
             // Turno principal: servicio, fin y precio
             var antes = await _context.Services.Where(s => s.ServiceId == a.serviceId).Select(s => s.Name).FirstOrDefaultAsync();
+            var servicioAntes = a.serviceId;
+            var precioAntes = a.Price;
+            var listaAntes = a.ListPrice;
             var notaAntes = $"Antes: {antes} · {vista.OldDurationMin} min" + (a.Price.HasValue ? $" · {a.Price.Value.ToString("C0", EsCo)}" : "");
             a.serviceId = service.ServiceId;
             a.DateTimeEnd = vista.NewEnd;
@@ -853,32 +890,59 @@ namespace AgendaApp.Services
             var sigue = promoTurno != null && PromocionesService.EnAlcance(promoTurno, service.ServiceId, service.CategoryId);
             var calculo = MotorDescuentos.Calcular(service.Price, conValle ? vista.ValleyPct : null,
                 sigue ? new[] { _promos.AlMotor(promoTurno!) } : null);
-            await DescuentosTurno.RecalcularAsync(_context, a, calculo, byUserId, "Cambio de servicio", DiscountOrigins.Valley, DiscountOrigins.Promotion);
+            await DescuentosTurno.RecalcularAsync(_context, a, calculo, byUserId, correccion ? "Corrección de servicio (turno finalizado)" : "Cambio de servicio",
+                DiscountOrigins.Valley, DiscountOrigins.Promotion);
             await PromocionTrasRecalcularAsync(a, promoTurno, calculo, byUserId,
                 sigue ? "Con el nuevo servicio la promoción no aplica o Horas Valle da más" : "El nuevo servicio no está en la promoción");
             a.UpdatedAt = DateTime.UtcNow;
 
-            // Lo ya cobrado no puede quedar por encima del nuevo total (servicio + adicionales)
-            var cobrado = await _context.AppointmentPayments.Where(p => p.AppointmentId == id && p.VoidedAt == null)
-                .SumAsync(p => (decimal?)p.Amount) ?? 0;
-            if (cobrado > 0)
+            // Lo ya cobrado (con sus ajustes de ingreso) no puede quedar por encima del nuevo total (servicio + adicionales)
+            var cobrado = await CobradoConAjustesAsync(id);
+            var adicionales = await AdicionalesVigentesAsync(id);
+            var nuevoTotal = (a.Price ?? 0) + adicionales;
+            if (cobrado > nuevoTotal)
             {
-                var adicionales = await _context.AppointmentExtras.Where(x => x.AppointmentId == id && x.VoidedAt == null)
-                    .SumAsync(x => (decimal?)(x.UnitPrice * x.Quantity)) ?? 0;
-                var nuevoTotal = (a.Price ?? 0) + adicionales;
-                if (cobrado > nuevoTotal)
-                {
-                    await tx.RollbackAsync();
-                    return ServiceResult<AppointmentDto>.Conflict(
-                        $"Ya se cobraron {cobrado.ToString("C0", EsCo)} y con el nuevo servicio el total sería {nuevoTotal.ToString("C0", EsCo)}. Anula primero el cobro que sobra.");
-                }
+                await tx.RollbackAsync();
+                var sobra = cobrado - nuevoTotal;
+                var msg = $"Ya se cobraron {cobrado.ToString("C0", EsCo)} y con el nuevo servicio el total sería {nuevoTotal.ToString("C0", EsCo)}: sobran {sobra.ToString("C0", EsCo)}. "
+                    + "Anula el cobro que sobra (si su caja sigue abierta) o registra un ajuste de ingreso (si su caja ya cerró) y vuelve a intentarlo.";
+                return correccion ? ServiceResult<AppointmentDto>.Conflict(msg, CobroExcede, sobra) : ServiceResult<AppointmentDto>.Conflict(msg);
             }
 
             var solape = vista.Conflicts.Count == 0 ? ""
                 : dto.Overlap == "Shift" ? $" · Se corrieron {corridos.Count} turno(s)"
                 : $" · Quedó solapado con {vista.Conflicts.Count} turno(s)";
-            AddHistory(id, "ServiceChanged", a.Status, a.Status, byUserId,
-                notaAntes + solape + (string.IsNullOrWhiteSpace(dto.Note) ? "" : $" · {dto.Note.Trim()}"));
+            if (correccion)
+            {
+                var totalAntes = (precioAntes ?? 0) + adicionales;
+                var saldo = nuevoTotal - cobrado;
+                var resumen = $"Servicio corregido (turno finalizado): {antes} → {service.Name} · "
+                    + $"precio {(precioAntes.HasValue ? precioAntes.Value.ToString("C0", EsCo) : "sin precio")} → {(a.Price ?? 0).ToString("C0", EsCo)} · "
+                    + $"total {totalAntes.ToString("C0", EsCo)} → {nuevoTotal.ToString("C0", EsCo)} · cobrado {cobrado.ToString("C0", EsCo)}"
+                    + (saldo > 0 ? $" · queda por cobrar {saldo.ToString("C0", EsCo)}" : "")
+                    + (a.ChargeStatus is ChargeStatuses.Pending or ChargeStatuses.Unpaid ? $" · sigue como {(a.ChargeStatus == ChargeStatuses.Pending ? "pendiente de pago" : "no pagó")}" : "");
+                AddHistory(id, "ServiceCorrected", a.Status, a.Status, byUserId, $"{resumen} · Motivo: {comentario}");
+                // Bitácora contable: cambia la producción del día del servicio (y lo que queda por cobrar)
+                _audit.Registrar(businessId, byUserId, AuditEntities.Appointment, id, AuditActions.Correct, nuevoTotal - totalAntes,
+                    new { Service = antes, ServiceId = servicioAntes, ListPrice = listaAntes, Price = precioAntes, Extras = adicionales, Total = totalAntes, Paid = cobrado, ServiceDate = a.DateTimeStart },
+                    new { Service = service.Name, ServiceId = service.ServiceId, a.ListPrice, a.Price, Extras = adicionales, Total = nuevoTotal, Paid = cobrado, Balance = saldo, ServiceDate = a.DateTimeStart },
+                    comentario);
+                // Si no lo hizo un dueño, los dueños se enteran
+                var duenos = await _notify.OwnersAsync(businessId);
+                if (!duenos.Contains(byUserId))
+                {
+                    var quien = await _context.Users.Where(u => u.UserId == byUserId).Select(u => u.Name).FirstOrDefaultAsync();
+                    var cliente = await _context.Clients.Where(c => c.ClientId == a.ClientId).Select(c => c.Name).FirstOrDefaultAsync();
+                    await _notify.NotifyAsync(businessId, duenos, NotificationTypes.ServiceCorrected,
+                        $"{quien ?? "Alguien"} corrigió un servicio finalizado",
+                        $"{cliente}: {antes} → {service.Name} · total {totalAntes.ToString("C0", EsCo)} → {nuevoTotal.ToString("C0", EsCo)}",
+                        $"turnos?fecha={a.DateTimeStart:yyyy-MM-dd}", id, byUserId);
+                }
+                await AgendaApp.Middleware.PuntoDePrueba.EsperarAsync();
+            }
+            else
+                AddHistory(id, "ServiceChanged", a.Status, a.Status, byUserId,
+                    notaAntes + solape + (string.IsNullOrWhiteSpace(dto.Note) ? "" : $" · {dto.Note.Trim()}"));
 
             // Correr los siguientes
             var porCorreo = new List<(Guid Id, DateTime Antes)>();
@@ -918,6 +982,58 @@ namespace AgendaApp.Services
                 await _correos.EnviarAsync(cid, TipoCorreoCita.Reprogramacion,
                     $"Antes era el {antesIni.ToString("dddd d 'de' MMMM 'a las' h:mm tt", EsCo)}.");
             return ServiceResult<AppointmentDto>.Ok((await GetDetailAsync(businessId, id))!);
+        }
+
+        public const string CobroExcede = "CobroExcede";
+        public const int MinComentarioCorreccion = 15;
+
+        private async Task<decimal> AdicionalesVigentesAsync(Guid id) =>
+            await _context.AppointmentExtras.Where(x => x.AppointmentId == id && x.VoidedAt == null)
+                .SumAsync(x => (decimal?)(x.UnitPrice * x.Quantity)) ?? 0;
+
+        // Lo cobrado de un turno: cobros vigentes más sus ajustes de ingreso vigentes (T10; como la base "cobrado")
+        private async Task<decimal> CobradoConAjustesAsync(Guid id)
+        {
+            var cobros = await _context.AppointmentPayments.Where(p => p.AppointmentId == id && p.VoidedAt == null)
+                .Select(p => new { p.PaymentId, p.Amount }).ToListAsync();
+            if (cobros.Count == 0) return 0;
+            var ids = cobros.Select(c => c.PaymentId).ToList();
+            var ajustes = await _context.FinancialAdjustments
+                .Where(x => x.SourceType == AdjustmentSources.Payment && ids.Contains(x.SourceId) && x.VoidedAt == null)
+                .SumAsync(x => (decimal?)x.Amount) ?? 0;
+            return cobros.Sum(c => c.Amount) + ajustes;
+        }
+
+        // Cobros vigentes del turno para guiar la corrección: cuáles se anulan directo y cuáles van con un ajuste de ingreso
+        private async Task<List<ChangeServicePaymentDto>> CobrosParaCorreccionAsync(Guid businessId, Guid id)
+        {
+            var cobros = await _context.AppointmentPayments.AsNoTracking()
+                .Where(p => p.AppointmentId == id && p.VoidedAt == null)
+                .OrderBy(p => p.CreatedAt).ToListAsync();
+            if (cobros.Count == 0) return new();
+            var ids = cobros.Select(c => c.PaymentId).ToList();
+            var ajustes = await _context.FinancialAdjustments.AsNoTracking()
+                .Where(x => x.SourceType == AdjustmentSources.Payment && ids.Contains(x.SourceId) && x.VoidedAt == null)
+                .GroupBy(x => x.SourceId).Select(g => new { g.Key, Total = g.Sum(x => x.Amount) })
+                .ToDictionaryAsync(x => x.Key, x => x.Total);
+            var sesiones = cobros.Select(c => c.CashSessionId ?? c.CountedInSessionId).Where(x => x != null).Select(x => x!.Value).Distinct().ToList();
+            var cajas = await _context.CashSessions.AsNoTracking().Where(x => sesiones.Contains(x.CashSessionId))
+                .ToDictionaryAsync(x => x.CashSessionId, x => new { x.Number, x.Status });
+            var lista = new List<ChangeServicePaymentDto>();
+            foreach (var c in cobros)
+            {
+                var sid = c.CashSessionId ?? c.CountedInSessionId;
+                var caja = sid is Guid g && cajas.TryGetValue(g, out var x) ? x : null;
+                var cerrada = caja?.Status == CashSessionStatus.Closed
+                    || await _periodos.CierreEnAsync(businessId, c.PaidOn) != null;
+                lista.Add(new ChangeServicePaymentDto
+                {
+                    PaymentId = c.PaymentId, Amount = c.Amount, Adjustments = ajustes.GetValueOrDefault(c.PaymentId),
+                    Method = c.Method, PaidOn = c.PaidOn, Locked = cerrada,
+                    SessionCode = caja == null ? null : $"CAJ-{caja.Number:0000}"
+                });
+            }
+            return lista;
         }
 
         private static ServiceResult<TOut> Reenviar<TIn, TOut>(ServiceResult<TIn> r) => r.ErrorType switch

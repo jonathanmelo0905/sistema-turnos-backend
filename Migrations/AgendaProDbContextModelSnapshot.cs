@@ -3045,6 +3045,12 @@ namespace AgendaApp.Migrations
                             PermissionId = 20,
                             Code = "appointments.adjustduration",
                             Description = "Ajustar la duración de sus turnos (liberar el tiempo que sobra)"
+                        },
+                        new
+                        {
+                            PermissionId = 21,
+                            Code = "appointments.correctservice",
+                            Description = "Corregir el servicio de un turno finalizado (cambia el precio y el cobro)"
                         });
                 });
 

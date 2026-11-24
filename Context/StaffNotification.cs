@@ -61,5 +61,7 @@ namespace AgendaApp.Context
         public const string ScheduleReviewed = "ScheduleReviewed";
         // Fecha especial: te incluyeron o te quitaron de un día que la empresa abre o cierra
         public const string SpecialDate = "SpecialDate";
+        // Corrección del servicio de un turno finalizado hecha por alguien que no es dueño (aviso a los dueños)
+        public const string ServiceCorrected = "ServiceCorrected";
     }
 }

@@ -239,6 +239,23 @@ namespace AgendaApp.Dtos
 
         [MaxLength(200)]
         public string? Note { get; set; }
+
+        // Corrección de un turno finalizado: segunda confirmación explícita (la nota es obligatoria, 15+ caracteres)
+        public bool ConfirmCorrection { get; set; }
+    }
+
+    // Cobro vigente de un turno, para guiar la corrección de un finalizado cuando sobra lo cobrado
+    public class ChangeServicePaymentDto
+    {
+        public Guid PaymentId { get; set; }
+        public decimal Amount { get; set; }
+        // Ajustes de ingreso vigentes de ese cobro (suman o restan)
+        public decimal Adjustments { get; set; }
+        public string Method { get; set; } = "";
+        public DateTime PaidOn { get; set; }
+        // Su caja (o su cuadre) ya cerró o su periodo está cerrado: no se anula, se corrige con un ajuste de ingreso
+        public bool Locked { get; set; }
+        public string? SessionCode { get; set; }
     }
 
     public class ChangeServiceTurnoDto
@@ -278,6 +295,14 @@ namespace AgendaApp.Dtos
         // Plan para correr los siguientes (en cascada)
         public List<ChangeServiceTurnoDto> Shift { get; set; } = new();
         public int ShiftMinutes { get; set; }
+
+        // Corrección de un turno finalizado: no mueve la hora; se compara el total nuevo con lo cobrado
+        public bool IsCorrection { get; set; }
+        public decimal ExtrasTotal { get; set; }
+        public decimal? OldTotal { get; set; }
+        public decimal Paid { get; set; }
+        public List<ChangeServicePaymentDto> Payments { get; set; } = new();
+        public string? ChargeStatus { get; set; }
     }
 
     // Pedir a quien puede contactar al cliente que le avise (contacto protegido)
