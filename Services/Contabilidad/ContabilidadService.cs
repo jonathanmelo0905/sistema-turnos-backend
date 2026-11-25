@@ -1,4 +1,4 @@
-using System.Text.Json;
+﻿using System.Text.Json;
 using AgendaApp.Context;
 using AgendaApp.Dtos;
 using AgendaApp.Services.Auditoria;
@@ -16,6 +16,7 @@ namespace AgendaApp.Services.Contabilidad
         Task<ServiceResult<CobrosTurnoDto>> CobrarAsync(Guid businessId, Guid appointmentId, Guid callerId, bool puedeGestionar, CobroCrearDto dto);
         Task<ServiceResult<CobrosTurnoDto>> AnularCobroAsync(Guid businessId, Guid paymentId, Guid callerId, bool puedeGestionar, string motivo);
         // T7: decisión sobre un servicio finalizado sin cobro (pendiente, cortesía, no pagó) y los servicios con saldo
+        Task<ServiceResult<CobrosTurnoDto>> FijarCotizacionAsync(Guid businessId, Guid appointmentId, Guid callerId, bool puedeGestionar, CotizacionDto dto);
         Task<ServiceResult<CobrosTurnoDto>> DecidirCobroAsync(Guid businessId, Guid appointmentId, Guid callerId, bool puedeGestionar, bool operaCaja, EstadoCobroDto dto);
         Task<List<ServicioSinCobroDto>> ConSaldoAsync(Guid businessId, DateTime? from, DateTime? to, Guid? clientId, bool soloSinDecidir);
         // T8: cobros sin caja (contingencia) por regularizar y pasarlos a la caja abierta
@@ -285,6 +286,12 @@ namespace AgendaApp.Services.Contabilidad
                 Price = precio,
                 ServicePrice = precioServicio,
                 PriceUnavailable = a.Price == null,
+                IsQuoted = a.IsQuoted,
+                QuoteBasePrice = a.QuoteBasePrice,
+                QuotedAt = a.QuotedAt,
+                CanQuote = a.IsQuoted && abierto && a.Price != null && a.ChargeStatus != ChargeStatuses.Courtesy
+                           && a.Status is AppointmentStatus.Completed or AppointmentStatus.InProgress
+                           && await PuedeCobrarAsync(a, callerId, puedeGestionar),
                 ExtrasTotal = extras,
                 Paid = pagado,
                 Tips = pagos.Where(p => p.VoidedAt == null).Sum(p => p.Tip),
@@ -387,6 +394,9 @@ namespace AgendaApp.Services.Contabilidad
                 return ServiceResult<CobrosTurnoDto>.Conflict("La caja de hoy ya se cuadró: un cobro en efectivo ya no entra en ese cuadre. Regístralo con otro medio o pídele a quien gestiona la contabilidad que lo resuelva.");
 
             if (a.Price == null) return ServiceResult<CobrosTurnoDto>.Conflict(PrecioHistorico.NoDisponible);
+            // §5.4: un servicio a cotizar se cobra después de fijar su valor (queda la traza de quién y cuánto)
+            if (a.IsQuoted && a.QuotedAt == null)
+                return ServiceResult<CobrosTurnoDto>.Conflict("Este servicio es a cotizar: fija primero su valor (mínimo el precio base).");
             var extrasTurno = await ExtrasAsync(appointmentId);
             var pagado = await _context.AppointmentPayments.Where(p => p.AppointmentId == appointmentId && p.VoidedAt == null)
                 .SumAsync(p => (decimal?)p.Amount) ?? 0;
@@ -582,6 +592,64 @@ namespace AgendaApp.Services.Contabilidad
             await _context.SaveChangesAsync();
             await b.ConfirmarAsync();
             return await CobrosTurnoAsync(businessId, appointmentId, callerId, puedeGestionar);
+        }
+
+        // ──────────────────────────────────────────── Servicio a cotizar (REGLAS-CONTABLES §5.4)
+
+        public async Task<ServiceResult<CobrosTurnoDto>> FijarCotizacionAsync(Guid businessId, Guid appointmentId, Guid callerId, bool puedeGestionar, CotizacionDto dto)
+        {
+            var valor = Dinero.Redondear(dto.Amount);
+            var nota = Limpio(dto.Note);
+            var hoy = FechaColombia.Hoy;
+
+            // 🔒 Protocolo de bloqueo: empresa → periodo (el del servicio y hoy) → turno
+            await using var b = await _bloqueo.EntrarAsync(businessId);
+            await _bloqueo.FilaAsync($"SELECT AppointmentId FROM Appointments WHERE AppointmentId = {appointmentId} AND BusinessId = {businessId} FOR UPDATE");
+            var a = await _context.Appointments.Include(x => x.Service).FirstOrDefaultAsync(x => x.AppointmentId == appointmentId && x.BusinessId == businessId);
+            if (a == null) return ServiceResult<CobrosTurnoDto>.NotFound("Turno no encontrado.");
+            if (!a.IsQuoted || a.QuoteBasePrice == null) return ServiceResult<CobrosTurnoDto>.BadRequest("Este servicio no es a cotizar: su precio quedó fijo al reservar.");
+            if (!await PuedeCobrarAsync(a, callerId, puedeGestionar))
+                return ServiceResult<CobrosTurnoDto>.Unauthorized("El valor lo fija quien puede cobrar el turno.");
+            if (a.Status is not (AppointmentStatus.Completed or AppointmentStatus.InProgress))
+                return ServiceResult<CobrosTurnoDto>.BadRequest("El valor se fija con el turno en atención o finalizado.");
+            if (await _bloqueo.PeriodoAsync(businessId, (a.DateTimeStart, "Ese turno"), (hoy, "Hoy")) is { } periodo)
+                return ServiceResult<CobrosTurnoDto>.Conflict(periodo);
+            if (a.Price == null) return ServiceResult<CobrosTurnoDto>.Conflict(PrecioHistorico.NoDisponible);
+            if (a.ChargeStatus == ChargeStatuses.Courtesy) return ServiceResult<CobrosTurnoDto>.BadRequest("El turno es una cortesía: quítala primero.");
+            if (await _context.AppointmentDiscounts.AnyAsync(d => d.AppointmentId == appointmentId && d.VoidedAt == null))
+                return ServiceResult<CobrosTurnoDto>.BadRequest("El turno tiene un descuento aplicado (regalo promocional): anula ese uso primero.");
+
+            var error = Cotizacion.Validar(valor, a.QuoteBasePrice.Value, await CobradoConAjustesAsync(appointmentId), await ExtrasAsync(appointmentId));
+            if (error != null) return ServiceResult<CobrosTurnoDto>.BadRequest(error);
+            if (valor == a.Price && a.QuotedAt != null) return ServiceResult<CobrosTurnoDto>.Conflict("Ese ya es el valor del servicio.");
+
+            var antes = new { a.ListPrice, a.Price, a.QuoteBasePrice, a.QuotedAt };
+            var precioAntes = a.Price.Value;
+            a.ListPrice = valor;
+            a.Price = valor;
+            a.QuotedAt = DateTime.UtcNow;
+            a.UpdatedAt = DateTime.UtcNow;
+            _audit.Registrar(businessId, callerId, AuditEntities.Appointment, appointmentId, AuditActions.Quote, valor - precioAntes, antes,
+                new { a.ListPrice, a.Price, a.QuoteBasePrice, Service = a.Service?.Name, ServiceDate = a.DateTimeStart }, nota);
+            Historial(appointmentId, "QuotedPriceSet", callerId,
+                $"Valor cotizado {CalculoPago.Pesos(valor)} (antes {CalculoPago.Pesos(precioAntes)}; base {CalculoPago.Pesos(a.QuoteBasePrice.Value)})"
+                + (nota == null ? "" : $": {nota}"));
+            await AgendaApp.Middleware.PuntoDePrueba.EsperarAsync();
+            await _context.SaveChangesAsync();
+            await b.ConfirmarAsync();
+            return await CobrosTurnoAsync(businessId, appointmentId, callerId, puedeGestionar);
+        }
+
+        private async Task<decimal> CobradoConAjustesAsync(Guid appointmentId)
+        {
+            var cobros = await _context.AppointmentPayments.Where(p => p.AppointmentId == appointmentId && p.VoidedAt == null)
+                .Select(p => new { p.PaymentId, p.Amount }).ToListAsync();
+            if (cobros.Count == 0) return 0;
+            var ids = cobros.Select(c => c.PaymentId).ToList();
+            var ajustes = await _context.FinancialAdjustments
+                .Where(x => x.SourceType == AdjustmentSources.Payment && ids.Contains(x.SourceId) && x.VoidedAt == null)
+                .SumAsync(x => (decimal?)x.Amount) ?? 0;
+            return cobros.Sum(c => c.Amount) + ajustes;
         }
 
         // ──────────────────────────────────────────── Cobros sin caja (T8, REGLAS-CONTABLES §6.5)

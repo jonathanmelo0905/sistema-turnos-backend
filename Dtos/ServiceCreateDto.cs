@@ -21,6 +21,7 @@ namespace AgendaApp.Dtos
         public decimal Price { get; set; } // Precio del servicio
         public Guid? CategoryId { get; set; }
         public bool AllowsSimultaneous { get; set; }
+        public bool QuoteOnly { get; set; }
 
         // Opcional: trabajadores a quienes se les asigna de una vez (todo o nada con la creación)
         public List<Guid>? UserIds { get; set; }

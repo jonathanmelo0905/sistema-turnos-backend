@@ -1,4 +1,4 @@
-using System.ComponentModel.DataAnnotations;
+﻿using System.ComponentModel.DataAnnotations;
 
 namespace AgendaApp.Dtos
 {
@@ -31,6 +31,7 @@ namespace AgendaApp.Dtos
         public decimal ListPrice { get; set; }
         public decimal Price { get; set; }
         public int ValleyPct { get; set; }
+        public bool QuoteOnly { get; set; }
     }
 
     public class ExperienciaOpcionDto

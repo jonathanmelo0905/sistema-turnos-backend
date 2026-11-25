@@ -1,4 +1,4 @@
-using System.Globalization;
+﻿using System.Globalization;
 using System.Text.RegularExpressions;
 using AgendaApp.Context;
 using AgendaApp.Dtos;
@@ -305,6 +305,13 @@ namespace AgendaApp.Services.Promociones
                 .FirstOrDefaultAsync(s => s.ServiceId == dto.ServiceId && s.BusinessId == businessId && s.Active);
             if (service == null) return new PromotionCheckResultDto { Valid = false, Message = "El servicio no existe." };
             var start = dto.Start ?? FechaColombia.Ahora;
+            // A cotizar (REGLAS §5.4): sin promociones ni Horas Valle; en la web no se revela el precio base
+            if (service.QuoteOnly)
+            {
+                var oculto = channel == PromotionChannels.Web ? 0 : service.Price;
+                return new PromotionCheckResultDto { Valid = false, ListPrice = oculto, FinalPrice = oculto,
+                    Message = "Este servicio es a cotizar: no aplican promociones. El valor se confirma con el negocio." };
+            }
             var lista = service.Price;
 
             var res = await ResolverAsync(new Contexto(businessId, clientId, service.ServiceId, service.CategoryId, lista,

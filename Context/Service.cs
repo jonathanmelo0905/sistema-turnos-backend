@@ -15,6 +15,9 @@ namespace AgendaApp.Context
         public Guid? CategoryId { get; set; }
         // Un mismo cliente puede tomarlo a la vez con otro servicio marcado igual, con colaboradores distintos
         public bool AllowsSimultaneous { get; set; }
+        // Precio a cotizar (REGLAS-CONTABLES §5.4): la web no muestra el precio y ofrece cotizar por WhatsApp.
+        // Price es el precio base: al cobrar se fija el valor final, nunca menor. Sin Horas Valle ni promociones.
+        public bool QuoteOnly { get; set; }
 
         public Category? Category { get; set; }
 

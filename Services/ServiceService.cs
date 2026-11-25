@@ -11,6 +11,9 @@ namespace AgendaApp.Services
         private readonly AgendaProDbContext _context;
         private readonly ILogger<ServiceService> _logger;
 
+        private const string SinWhatsApp =
+            "Para usar «Precio a cotizar» primero agrega el WhatsApp de tu empresa en Contacto: el botón Cotizar lleva a ese número.";
+
         public ServiceService(AgendaProDbContext context, ILogger<ServiceService> logger)
         {
             _context = context;
@@ -33,16 +36,22 @@ namespace AgendaApp.Services
                     Active = s.Active,
                     CategoryId = s.CategoryId,
                     CategoryName = s.Category != null ? s.Category.Name : null,
-                    AllowsSimultaneous = s.AllowsSimultaneous
+                    AllowsSimultaneous = s.AllowsSimultaneous,
+                    QuoteOnly = s.QuoteOnly
                 })
                 .ToListAsync();
         }
 
         public async Task<ServiceResult<ServiceResponseDto>> CreateServiceAsync(ServiceCreateDto dto)
         {
-            var businessExists = await _context.Businesses.AnyAsync(b => b.BusinessId == dto.BusinessId);
-            if (!businessExists)
+            var business = await _context.Businesses
+                .Where(b => b.BusinessId == dto.BusinessId)
+                .Select(b => new { b.WhatsApp })
+                .FirstOrDefaultAsync();
+            if (business == null)
                 return ServiceResult<ServiceResponseDto>.NotFound("El negocio especificado no existe.");
+            if (dto.QuoteOnly && string.IsNullOrWhiteSpace(business.WhatsApp))
+                return ServiceResult<ServiceResponseDto>.BadRequest(SinWhatsApp);
 
             var service = new ServiceEntity
             {
@@ -54,6 +63,7 @@ namespace AgendaApp.Services
                 Price = dto.Price,
                 CategoryId = dto.CategoryId,
                 AllowsSimultaneous = dto.AllowsSimultaneous,
+                QuoteOnly = dto.QuoteOnly,
                 Active = true
             };
 
@@ -98,6 +108,16 @@ namespace AgendaApp.Services
             service.Active = dto.Active;
             service.CategoryId = dto.CategoryId;
             if (dto.AllowsSimultaneous.HasValue) service.AllowsSimultaneous = dto.AllowsSimultaneous.Value;
+            if (dto.QuoteOnly == true && !service.QuoteOnly)
+            {
+                var whatsApp = await _context.Businesses
+                    .Where(b => b.BusinessId == service.BusinessId)
+                    .Select(b => b.WhatsApp)
+                    .FirstOrDefaultAsync();
+                if (string.IsNullOrWhiteSpace(whatsApp))
+                    return ServiceResult<ServiceResponseDto>.BadRequest(SinWhatsApp);
+            }
+            if (dto.QuoteOnly.HasValue) service.QuoteOnly = dto.QuoteOnly.Value;
 
             await _context.SaveChangesAsync();
 
@@ -139,7 +159,8 @@ namespace AgendaApp.Services
                 Active = service.Active,
                 CategoryId = service.CategoryId,
                 CategoryName = categoryName,
-                AllowsSimultaneous = service.AllowsSimultaneous
+                AllowsSimultaneous = service.AllowsSimultaneous,
+                QuoteOnly = service.QuoteOnly
             };
         }
     }

@@ -131,6 +131,8 @@ namespace AgendaApp.Services
             var duracionesPersona = new List<int>();
             // Tramos del bloque (duración y precio) para cotizar Horas Valle por tramo
             var tramos = new List<(int Dur, decimal Precio)>();
+            // A cotizar (REGLAS §5.4): sin Horas Valle (en un bloque, su tramo cuenta con precio 0)
+            var aCotizar = false;
 
             if (serviceId.HasValue)
             {
@@ -145,6 +147,7 @@ namespace AgendaApp.Services
                     return ServiceResult<AvailabilityResponseDto>.BadRequest("El colaborador no presta este servicio.");
 
                 durationMin = service.DurationMin;
+                aCotizar = service.QuoteOnly;
 
                 if (bloque != null)
                 {
@@ -152,13 +155,13 @@ namespace AgendaApp.Services
                     var otros = await _context.Services.AsNoTracking().Where(s => resto.Contains(s.ServiceId) && s.Active).ToListAsync();
                     var presta = await _context.UserServices.Where(us => us.UserId == userId && resto.Contains(us.ServiceId))
                         .Select(us => us.ServiceId).ToListAsync();
-                    tramos.Add((service.DurationMin, service.Price));
+                    tramos.Add((service.DurationMin, service.QuoteOnly ? 0 : service.Price));
                     foreach (var id in resto)
                     {
                         var s = otros.FirstOrDefault(x => x.ServiceId == id);
                         if (s == null) return ServiceResult<AvailabilityResponseDto>.NotFound("Uno de los servicios no existe o está desactivado.");
                         if (!presta.Contains(id)) return ServiceResult<AvailabilityResponseDto>.BadRequest($"El colaborador no presta {s.Name}.");
-                        tramos.Add((s.DurationMin, s.Price));
+                        tramos.Add((s.DurationMin, s.QuoteOnly ? 0 : s.Price));
                     }
                     durationMin = tramos.Sum(t => t.Dur);
                 }
@@ -200,7 +203,7 @@ namespace AgendaApp.Services
             var ultimoDia = publico ? DateTime.Today.AddDays(politica.MaxDaysAhead - 1) : DateTime.MaxValue;
 
             // Horas Valle de la empresa (en caché); solo importan cuando se consulta con servicio
-            var valle = durationMin.HasValue ? await _valley.GetStateAsync(user.BusinessId) : null;
+            var valle = durationMin.HasValue && !(aCotizar && tramos.Count <= 1) ? await _valley.GetStateAsync(user.BusinessId) : null;
 
             var response = new AvailabilityResponseDto
             {

@@ -21,5 +21,7 @@ namespace AgendaApp.Dtos
         public Guid? CategoryId { get; set; }
         // Sin enviar se conserva el valor actual
         public bool? AllowsSimultaneous { get; set; }
+        // Sin enviar se conserva el valor actual
+        public bool? QuoteOnly { get; set; }
     }
 }

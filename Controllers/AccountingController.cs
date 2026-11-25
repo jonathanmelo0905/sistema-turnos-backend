@@ -1,4 +1,4 @@
-using Microsoft.EntityFrameworkCore;
+﻿using Microsoft.EntityFrameworkCore;
 using AgendaApp.Authorization;
 using AgendaApp.Context;
 using AgendaApp.Dtos;
@@ -133,6 +133,11 @@ namespace AgendaApp.Controllers
         [HttpPost("appointments/{id:guid}/payments"), Idempotente]
         public async Task<ActionResult> Charge(Guid id, [FromBody] CobroCrearDto dto) =>
             Responder(await _conta.CobrarAsync(B, id, U, await PuedeGestionar(), dto));
+
+        // §5.4: fijar el valor de un servicio a cotizar (lo hace quien puede cobrar)
+        [HttpPost("appointments/{id:guid}/quote")]
+        public async Task<ActionResult> Quote(Guid id, [FromBody] CotizacionDto dto) =>
+            Responder(await _conta.FijarCotizacionAsync(B, id, U, await PuedeGestionar(), dto));
 
         // T7: pendiente, cortesía o no pagó (o quitar la decisión con status null)
         [HttpPost("appointments/{id:guid}/charge-status")]

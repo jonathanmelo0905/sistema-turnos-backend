@@ -85,6 +85,9 @@ namespace AgendaApp.Migrations
                     b.Property<DateTime>("DateTimeStart")
                         .HasColumnType("datetime(6)");
 
+                    b.Property<bool>("IsQuoted")
+                        .HasColumnType("tinyint(1)");
+
                     b.Property<decimal?>("ListPrice")
                         .HasColumnType("decimal(10,2)");
 
@@ -100,6 +103,12 @@ namespace AgendaApp.Migrations
 
                     b.Property<decimal?>("PriceBeforeCourtesy")
                         .HasColumnType("decimal(10,2)");
+
+                    b.Property<decimal?>("QuoteBasePrice")
+                        .HasColumnType("decimal(10,2)");
+
+                    b.Property<DateTime?>("QuotedAt")
+                        .HasColumnType("datetime(6)");
 
                     b.Property<DateTime?>("Reminder2hSentAt")
                         .HasColumnType("datetime(6)");
@@ -3671,6 +3680,9 @@ namespace AgendaApp.Migrations
 
                     b.Property<decimal>("Price")
                         .HasColumnType("decimal(65,30)");
+
+                    b.Property<bool>("QuoteOnly")
+                        .HasColumnType("tinyint(1)");
 
                     b.HasKey("ServiceId");
 

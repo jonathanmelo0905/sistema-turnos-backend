@@ -98,7 +98,9 @@ namespace AgendaApp.Dtos
         public string Name { get; set; } = null!;
         public string? Description { get; set; }
         public int DurationMin { get; set; }
-        public decimal Price { get; set; }
+        // Null en un servicio a cotizar (§5.4)
+        public decimal? Price { get; set; }
+        public bool QuoteOnly { get; set; }
         public Guid? CategoryId { get; set; }
         public bool AllowsSimultaneous { get; set; }
         public List<Guid> StaffIds { get; set; } = new();
@@ -239,6 +241,8 @@ namespace AgendaApp.Dtos
         public decimal? Price { get; set; }
         public decimal? ListPrice { get; set; }
         public int? ValleyDiscountPct { get; set; }
+        // A cotizar (§5.4): sin valor fijado, Price y ListPrice van en null
+        public bool IsQuoted { get; set; }
         // Promoción aplicada (P3): nombre y descuento en pesos
         public string? PromotionName { get; set; }
         public decimal? PromotionDiscount { get; set; }

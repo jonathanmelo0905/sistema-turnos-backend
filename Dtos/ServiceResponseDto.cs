@@ -12,5 +12,6 @@
         public Guid? CategoryId { get; set; }
         public string? CategoryName { get; set; }
         public bool AllowsSimultaneous { get; set; }
+        public bool QuoteOnly { get; set; }
     }
 }

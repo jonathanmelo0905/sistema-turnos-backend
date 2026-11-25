@@ -20,6 +20,10 @@ namespace AgendaApp.Dtos
         public decimal? Price { get; set; }
         public decimal? ListPrice { get; set; }
         public int? ValleyDiscountPct { get; set; }
+        // §5.4: servicio a cotizar (precio base en QuoteBasePrice; QuotedAt = ya se fijó el valor)
+        public bool IsQuoted { get; set; }
+        public decimal? QuoteBasePrice { get; set; }
+        public DateTime? QuotedAt { get; set; }
         public DateTime DateTimeStart { get; set; }
         public DateTime DateTimeEnd { get; set; }
         public string Status { get; set; } = "Pending";

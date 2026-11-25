@@ -84,7 +84,9 @@ namespace AgendaApp.Services
                     Name = s.Name,
                     Description = s.Description,
                     DurationMin = s.DurationMin,
-                    Price = s.Price,
+                    // A cotizar (§5.4): el precio base no sale a la web
+                    Price = s.QuoteOnly ? null : s.Price,
+                    QuoteOnly = s.QuoteOnly,
                     CategoryId = s.Category != null && s.Category.Active ? s.CategoryId : null,
                     AllowsSimultaneous = s.AllowsSimultaneous,
                     StaffIds = s.UserServices.Where(us => us.User.Active && us.User.IsWorker && us.User.ShowOnWeb).Select(us => us.UserId).ToList()
@@ -321,12 +323,13 @@ namespace AgendaApp.Services
                         {
                             var s = v.Servicios[t.Indice];
                             var ini = dia + t.Ini;
-                            var pct = _valley.Quote(valle, ini, s.DurationMin)?.Pct ?? 0;
+                            // A cotizar (§5.4): sin Horas Valle y sin mostrar el precio base en la web
+                            var pct = s.QuoteOnly ? 0 : _valley.Quote(valle, ini, s.DurationMin)?.Pct ?? 0;
                             return new ExperienciaPasoDto
                             {
                                 ServiceId = s.ServiceId, ServiceName = s.Name, UserId = t.Persona, UserName = nombres[t.Persona],
-                                Start = ini, End = dia + t.Fin, ListPrice = s.Price, ValleyPct = pct,
-                                Price = AgendaApp.Services.Promociones.MotorDescuentos.Calcular(s.Price, pct > 0 ? pct : null).Neto
+                                Start = ini, End = dia + t.Fin, ListPrice = s.QuoteOnly ? 0 : s.Price, ValleyPct = pct, QuoteOnly = s.QuoteOnly,
+                                Price = s.QuoteOnly ? 0 : AgendaApp.Services.Promociones.MotorDescuentos.Calcular(s.Price, pct > 0 ? pct : null).Neto
                             };
                         }).ToList();
                         return new ExperienciaOpcionDto
@@ -1193,9 +1196,10 @@ namespace AgendaApp.Services
                     End = a.DateTimeEnd,
                     ServiceId = a.serviceId,
                     ServiceName = a.Service.Name,
-                    Price = a.Price,
-                    ListPrice = a.ListPrice,
+                    Price = a.IsQuoted && a.QuotedAt == null ? null : a.Price,
+                    ListPrice = a.IsQuoted && a.QuotedAt == null ? null : a.ListPrice,
                     ValleyDiscountPct = a.ValleyDiscountPct,
+                    IsQuoted = a.IsQuoted,
                     // Promoción del turno (P3): nombre y descuento de su línea vigente
                     PromotionName = _context.AppointmentDiscounts.Where(d => d.AppointmentId == a.AppointmentId && d.VoidedAt == null && d.Origin == DiscountOrigins.Promotion)
                         .Select(d => _context.Promotions.Where(p => p.PromotionId == d.PromotionId).Select(p => p.Name).FirstOrDefault()).FirstOrDefault(),

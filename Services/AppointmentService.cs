@@ -268,13 +268,16 @@ namespace AgendaApp.Services
                     return ServiceResult<List<AppointmentDto>>.Conflict(Tramo(tramos[k], conflict));
                 }
 
-                // Horas Valle: el descuento lo calcula siempre el servidor (no se confía en el del cliente)
-                var valle = outOfHours ? null : await _valley.QuoteAsync(businessId, start, service.DurationMin);
+                // Horas Valle: el descuento lo calcula siempre el servidor (no se confía en el del cliente).
+                // Un servicio a cotizar (REGLAS §5.4) va al precio base, sin Horas Valle ni promociones.
+                var valle = outOfHours || service.QuoteOnly ? null : await _valley.QuoteAsync(businessId, start, service.DurationMin);
 
                 // Promociones (P2): con código o automáticas del canal, ya con el bloqueo de la empresa tomado.
                 // Una por turno (REGLAS §12.1): en servicios seguidos se intenta en cada uno.
-                var promo = await _promos.ResolverAsync(new PromocionesService.Contexto(businessId, clientId, service.ServiceId,
-                    service.CategoryId, service.Price, canal, start, dto.PromoCode));
+                var promo = service.QuoteOnly
+                    ? new PromocionesService.Resolucion(new List<MotorDescuentos.Promocion>(), null, null)
+                    : await _promos.ResolverAsync(new PromocionesService.Contexto(businessId, clientId, service.ServiceId,
+                        service.CategoryId, service.Price, canal, start, dto.PromoCode));
                 if (promo.Error != null)
                 {
                     // En varios, un código que no aplica a uno de los servicios no frena los demás
@@ -305,6 +308,8 @@ namespace AgendaApp.Services
                     Notes = string.IsNullOrWhiteSpace(dto.Notes) ? null : dto.Notes.Trim(),
                     Source = source,
                     CreatedByUserId = byUserId,
+                    IsQuoted = service.QuoteOnly,
+                    QuoteBasePrice = service.QuoteOnly ? service.Price : null,
                     Status = yaFinalizo ? AppointmentStatus.Completed : expres ? AppointmentStatus.Confirmed : outOfHours ? AppointmentStatus.PendingOutOfHours : AppointmentStatus.Pending,
                     // Igual que Client.CreatedAt si el cliente se creó aquí (ContactoCliente lo usa)
                     CreatedAt = ahora
@@ -447,7 +452,7 @@ namespace AgendaApp.Services
             var lista = a.ListPrice ?? a.Price;
             if (lista.HasValue)
             {
-                var pct = business.ValleyOnReschedule && !outOfHours
+                var pct = business.ValleyOnReschedule && !outOfHours && !a.IsQuoted
                     ? (await _valley.QuoteAsync(businessId, start, (int)duration.TotalMinutes))?.Pct
                     : null;
                 // La promoción del turno se conserva al reprogramar (decisión 3); solo se pierde si Horas Valle da más
@@ -771,7 +776,7 @@ namespace AgendaApp.Services
                 vista.ShiftMinutes = (int)(vista.Shift[0].NewStart - vista.Shift[0].OldStart).TotalMinutes;
 
             // Horas Valle a esa hora: el colaborador elige si la cobra
-            if (a.Status != AppointmentStatus.PendingOutOfHours)
+            if (a.Status != AppointmentStatus.PendingOutOfHours && !service.QuoteOnly)
             {
                 var pct = (await _valley.QuoteAsync(businessId, start, service.DurationMin))?.Pct;
                 if (pct is > 0)
@@ -786,7 +791,7 @@ namespace AgendaApp.Services
             if (promoTurno != null)
             {
                 vista.PromotionName = promoTurno.Name;
-                var sigue = PromocionesService.EnAlcance(promoTurno, service.ServiceId, service.CategoryId);
+                var sigue = !service.QuoteOnly && PromocionesService.EnAlcance(promoTurno, service.ServiceId, service.CategoryId);
                 var sin = sigue ? MotorDescuentos.Calcular(service.Price, null, new[] { _promos.AlMotor(promoTurno) }) : null;
                 vista.PromotionKept = sin?.PromocionAplicada != null;
                 if (vista.PromotionKept)
@@ -889,7 +894,11 @@ namespace AgendaApp.Services
             var conValle = dto.ApplyValley && vista.ValleyPct.HasValue;
             // La promoción sigue si el nuevo servicio está en su alcance (y llega a su precio mínimo)
             var promoTurno = await _promos.DelTurnoAsync(id);
-            var sigue = promoTurno != null && PromocionesService.EnAlcance(promoTurno, service.ServiceId, service.CategoryId);
+            var sigue = promoTurno != null && !service.QuoteOnly && PromocionesService.EnAlcance(promoTurno, service.ServiceId, service.CategoryId);
+            // A cotizar (§5.4): el turno toma la marca y el precio base del servicio nuevo
+            a.IsQuoted = service.QuoteOnly;
+            a.QuoteBasePrice = service.QuoteOnly ? service.Price : null;
+            if (service.QuoteOnly) conValle = false;
             var calculo = MotorDescuentos.Calcular(service.Price, conValle ? vista.ValleyPct : null,
                 sigue ? new[] { _promos.AlMotor(promoTurno!) } : null);
             await DescuentosTurno.RecalcularAsync(_context, a, calculo, byUserId, correccion ? "Corrección de servicio (turno finalizado)" : "Cambio de servicio",
@@ -1233,6 +1242,8 @@ namespace AgendaApp.Services
             if (error != null) return ServiceResult<AppointmentDto>.BadRequest(error);
             if (await _promos.DelTurnoAsync(id) is { } actual)
                 return ServiceResult<AppointmentDto>.BadRequest($"El turno ya tiene la promoción «{actual.Name}». Quítala primero.");
+            if (a.IsQuoted)
+                return ServiceResult<AppointmentDto>.BadRequest("Este servicio es a cotizar: no lleva promociones. El valor se fija al cobrar.");
 
             var service = await _context.Services.AsNoTracking().FirstAsync(s => s.ServiceId == a.serviceId);
             var lista = a.ListPrice ?? a.Price!.Value;
@@ -1533,6 +1544,9 @@ namespace AgendaApp.Services
             Price = a.Price,
             ListPrice = a.ListPrice,
             ValleyDiscountPct = a.ValleyDiscountPct,
+            IsQuoted = a.IsQuoted,
+            QuoteBasePrice = a.QuoteBasePrice,
+            QuotedAt = a.QuotedAt,
             DateTimeStart = a.DateTimeStart,
             DateTimeEnd = a.DateTimeEnd,
             Status = a.Status,

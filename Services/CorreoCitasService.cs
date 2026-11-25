@@ -1,4 +1,4 @@
-using System.Globalization;
+﻿using System.Globalization;
 using System.Net;
 using AgendaApp.Context;
 using Microsoft.EntityFrameworkCore;
@@ -210,7 +210,10 @@ namespace AgendaApp.Services
                     : "";
             }
 
-            var precio = a.Price.HasValue ? a.Price.Value.ToString("C0", Es) : null;
+            // A cotizar (§5.4): sin valor fijado no se muestra el precio base
+            static bool SinCotizar(Appointment x) => x.IsQuoted && x.QuotedAt == null;
+            const string ACotizar = "A cotizar";
+            var precio = SinCotizar(a) ? ACotizar : a.Price.HasValue ? a.Price.Value.ToString("C0", Es) : null;
             // Con descuentos: precio de lista, cada descuento y el precio final
             var conDescuentos = descuentos is { Count: > 0 } && a.ListPrice.HasValue && precio != null;
             var filasPrecio = conDescuentos
@@ -224,8 +227,13 @@ namespace AgendaApp.Services
             if (seguidos != null)
             {
                 filasServicio = string.Concat(seguidos.Select(x => Fila(H(x.Service.Name),
-                    $"{x.DateTimeStart.ToString("h:mm tt", Es)} a {x.DateTimeEnd.ToString("h:mm tt", Es)} · con {x.User.Name}" + (x.Price.HasValue ? $" · {x.Price.Value.ToString("C0", Es)}" : ""))));
-                filasPrecio = Fila("Total", seguidos.All(x => x.Price.HasValue) ? seguidos.Sum(x => x.Price!.Value).ToString("C0", Es) : null);
+                    $"{x.DateTimeStart.ToString("h:mm tt", Es)} a {x.DateTimeEnd.ToString("h:mm tt", Es)} · con {x.User.Name}"
+                    + (SinCotizar(x) ? $" · {ACotizar}" : x.Price.HasValue ? $" · {x.Price.Value.ToString("C0", Es)}" : ""))));
+                var cotizar = seguidos.Any(SinCotizar);
+                var fijos = seguidos.Where(x => !SinCotizar(x)).ToList();
+                filasPrecio = Fila("Total", fijos.All(x => x.Price.HasValue)
+                    ? (fijos.Count == 0 ? ACotizar : fijos.Sum(x => x.Price!.Value).ToString("C0", Es) + (cotizar ? " + valor a cotizar" : ""))
+                    : null);
                 codigo = string.Join(" · ", seguidos.Select(x => x.AppointmentId.ToString("N")[..8].ToUpperInvariant()));
             }
             var contacto = string.Join(" · ", new[] { b.Address, b.Phone, b.Email }.Where(x => !string.IsNullOrWhiteSpace(x)));

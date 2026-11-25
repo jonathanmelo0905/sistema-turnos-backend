@@ -1,4 +1,4 @@
-using System.Security.Cryptography;
+﻿using System.Security.Cryptography;
 using System.Text;
 using AgendaApp.Context;
 using Microsoft.EntityFrameworkCore;
@@ -195,6 +195,14 @@ namespace AgendaApp.Services.Contabilidad
                         .ToListAsync();
                     foreach (var a in conLineas.Where(a => (a.ConValle || (a.ValleyDiscountPct ?? 0) == 0) && a.ListPrice - a.Lineas != a.Price))
                         hallazgos.Add($"Turno {a.DateTimeStart:yyyy-MM-dd HH:mm} ({a.AppointmentId}): lista {a.ListPrice:N0} − descuentos {a.Lineas:N0} ≠ neto {a.Price:N0}.");
+
+                    // 13. A cotizar (§5.4): el valor nunca queda por debajo del precio base (salvo una cortesía)
+                    var cotizados = await db.Appointments.AsNoTracking()
+                        .Where(a => a.BusinessId == b && a.IsQuoted && a.Price != null && a.QuoteBasePrice != null
+                                    && a.ChargeStatus != ChargeStatuses.Courtesy && a.Price < a.QuoteBasePrice)
+                        .Select(a => new { a.AppointmentId, a.DateTimeStart, a.Price, a.QuoteBasePrice }).ToListAsync();
+                    foreach (var a in cotizados)
+                        hallazgos.Add($"Turno {a.DateTimeStart:yyyy-MM-dd HH:mm} ({a.AppointmentId}): servicio a cotizar con valor {a.Price:N0} menor al precio base {a.QuoteBasePrice:N0}.");
                 }
 
                 // 8. Datos que el cálculo en vivo toma de valores actuales

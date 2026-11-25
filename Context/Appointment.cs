@@ -1,4 +1,4 @@
-using System.ComponentModel.DataAnnotations;
+﻿using System.ComponentModel.DataAnnotations;
 using System.ComponentModel.DataAnnotations.Schema;
 
 namespace AgendaApp.Context
@@ -39,6 +39,12 @@ namespace AgendaApp.Context
         public decimal? ListPrice { get; set; }
 
         public int? ValleyDiscountPct { get; set; }
+
+        // §5.4: el servicio era «a cotizar» al reservar (copia fija). QuoteBasePrice = precio base (mínimo a cobrar).
+        public bool IsQuoted { get; set; }
+        [Column(TypeName = "decimal(10,2)")] public decimal? QuoteBasePrice { get; set; }
+        // Cuándo se fijó el valor cotizado por última vez (null = aún va al precio base, sin fijar)
+        public DateTime? QuotedAt { get; set; }
 
         // T7 (REGLAS-CONTABLES §5.1): decisión sobre un servicio finalizado sin cobro completo. Null = cobrado o sin decidir.
         // Pending = el cliente debe (con motivo); Courtesy = descuento del 100 % (Price pasa a 0; el anterior queda en

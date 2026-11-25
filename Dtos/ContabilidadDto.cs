@@ -1,4 +1,4 @@
-using System.ComponentModel.DataAnnotations;
+﻿using System.ComponentModel.DataAnnotations;
 using AgendaApp.Services.Contabilidad;
 
 namespace AgendaApp.Dtos
@@ -70,6 +70,13 @@ namespace AgendaApp.Dtos
     }
 
     // T7: decisión sobre un servicio finalizado sin cobro (al cerrar la caja o cuando sea)
+    // §5.4: valor final de un servicio a cotizar (nunca menor al precio base ni a lo ya cobrado)
+    public class CotizacionDto
+    {
+        [PesosEnteros] [Range(1, 100_000_000, ErrorMessage = "Escribe un valor válido.")] public decimal Amount { get; set; }
+        [MaxLength(300)] public string? Note { get; set; }
+    }
+
     public class EstadoCobroDto
     {
         [MaxLength(12)] public string? Status { get; set; }                  // Pending | Courtesy | Unpaid | null (quitar)
@@ -145,6 +152,11 @@ namespace AgendaApp.Dtos
         // Total a cobrar: precio del servicio + adicionales
         public decimal Price { get; set; }
         public decimal ServicePrice { get; set; }
+        // §5.4: servicio a cotizar: precio base (mínimo), si ya se fijó el valor y si quien mira puede fijarlo
+        public bool IsQuoted { get; set; }
+        public decimal? QuoteBasePrice { get; set; }
+        public DateTime? QuotedAt { get; set; }
+        public bool CanQuote { get; set; }
         // T13: el turno no tiene precio congelado (cuenta como 0; no se cobra)
         public bool PriceUnavailable { get; set; }
         public decimal ExtrasTotal { get; set; }

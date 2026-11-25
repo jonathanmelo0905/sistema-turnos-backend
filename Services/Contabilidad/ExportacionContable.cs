@@ -1,4 +1,4 @@
-using System.Globalization;
+﻿using System.Globalization;
 using System.IO.Compression;
 using System.Reflection;
 using System.Security.Cryptography;
@@ -24,7 +24,7 @@ namespace AgendaApp.Services.Contabilidad
 
     public class ExportacionContable : IExportacionContable
     {
-        public const string VersionEsquema = "1.6";   // 1.6: servicios_produccion.servicio_corregido
+        public const string VersionEsquema = "1.7";   // 1.7: servicios_produccion.a_cotizar y precio_base; 1.6: servicio_corregido
         public const int MaxDias = 366;
         private static readonly CultureInfo Inv = CultureInfo.InvariantCulture;
 
@@ -128,7 +128,7 @@ namespace AgendaApp.Services.Contabilidad
                 .Select(a => new
                 {
                     a.AppointmentId, a.DateTimeStart, a.UserId, a.ClientId, Servicio = a.Service.Name, a.ListPrice, a.ValleyDiscountPct, a.Price,
-                    a.ChargeStatus, a.ChargeNote,
+                    a.ChargeStatus, a.ChargeNote, a.IsQuoted, a.QuoteBasePrice,
                     Adicionales = a.Extras.Where(x => x.VoidedAt == null).Sum(x => (decimal?)(x.UnitPrice * x.Quantity)) ?? 0,
                     Cobrado = a.Payments.Where(p => p.VoidedAt == null).Sum(p => (decimal?)p.Amount) ?? 0,
                     Corregido = _db.AppointmentHistory.Any(h => h.AppointmentId == a.AppointmentId && h.Action == "ServiceCorrected")
@@ -149,7 +149,9 @@ namespace AgendaApp.Services.Contabilidad
                 new("cobrado", "Importe vigente cobrado de este servicio (de cualquier fecha)", x => x.Cobrado),
                 new("estado_cobro", "Decisión sobre el saldo: Queda pendiente (el cliente debe), Cortesía, No pagó (sigue siendo cartera) o vacío", x => Es_(x.ChargeStatus)),
                 new("nota_cobro", "Motivo de la decisión", x => x.ChargeNote),
-                new("servicio_corregido", "Sí si el servicio se corrigió después de finalizar (motivo en bitacora.csv, entidad Appointment, acción Correct)", x => x.Corregido ? "Sí" : "No")));
+                new("servicio_corregido", "Sí si el servicio se corrigió después de finalizar (motivo en bitacora.csv, entidad Appointment, acción Correct)", x => x.Corregido ? "Sí" : "No"),
+                new("a_cotizar", "Sí si el servicio era a cotizar: el valor se fijó al cobrar (entidad Appointment, acción Quote en bitacora.csv)", x => x.IsQuoted ? "Sí" : "No"),
+                new("precio_base", "Precio base (mínimo) de un servicio a cotizar; vacío si no lo era", x => x.QuoteBasePrice)));
 
             // 3. Cobros: por fecha del pago, vigentes y anulados
             var cobros = await _db.AppointmentPayments.AsNoTracking()
