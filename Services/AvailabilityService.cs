@@ -174,6 +174,24 @@ namespace AgendaApp.Services
                 !await _context.Appointments.AnyAsync(a => a.AppointmentId == excludeAppointmentId.Value && a.BusinessId == user.BusinessId))
                 excludeAppointmentId = null;
 
+            // Reprogramar: el turno se mueve con lo que dura hoy (pudo acortarse con "Ajustar duración"),
+            // no con la duración del servicio; RescheduleAsync guarda con esa misma duración
+            if (excludeAppointmentId.HasValue && bloque == null && serviceId.HasValue)
+            {
+                var turno = await _context.Appointments.AsNoTracking()
+                    .Where(a => a.AppointmentId == excludeAppointmentId.Value && a.serviceId == serviceId.Value)
+                    .Select(a => new { a.DateTimeStart, a.DateTimeEnd }).FirstOrDefaultAsync();
+                if (turno != null)
+                {
+                    var min = (int)(turno.DateTimeEnd - turno.DateTimeStart).TotalMinutes;
+                    if (min > 0)
+                    {
+                        durationMin = min;
+                        if (!duracionesPersona.Contains(min)) duracionesPersona.Add(min);
+                    }
+                }
+            }
+
             var politica = await _context.Businesses.AsNoTracking().Where(b => b.BusinessId == user.BusinessId)
                 .Select(b => new { b.MinAdvanceMinutes, b.BufferMinutes, b.MaxDaysAhead, b.SlotIntervalMin }).FirstAsync();
             var margen = TimeSpan.FromMinutes(politica.BufferMinutes);

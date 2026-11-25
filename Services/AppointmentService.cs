@@ -434,6 +434,8 @@ namespace AgendaApp.Services
             var oldStart = a.DateTimeStart;
             var oldUser = a.UserId;
             var oldStatus = a.Status;
+            // Duración ajustada: el fin agendado viaja con el turno (si luego se vuelve a alargar, revalida el hueco)
+            if (a.ScheduledEnd.HasValue) a.ScheduledEnd = a.ScheduledEnd.Value + (start - oldStart);
             a.DateTimeStart = start;
             a.DateTimeEnd = end;
             a.UserId = newUserId;
