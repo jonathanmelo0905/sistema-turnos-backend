@@ -202,11 +202,30 @@ namespace AgendaApp.Services
             int? max = dto.LunchMaxMin is > 0 ? dto.LunchMaxMin : null;
             if (min.HasValue && max.HasValue && min > max)
                 return ServiceResult<AlmuerzoEquipoDto>.BadRequest("El mínimo del almuerzo no puede ser mayor que el máximo.");
+            // Franja del almuerzo variable: las dos horas o ninguna, y que quepa el mínimo
+            var conIni = !string.IsNullOrWhiteSpace(dto.LunchWindowStart);
+            var conFin = !string.IsNullOrWhiteSpace(dto.LunchWindowEnd);
+            if (conIni != conFin) return ServiceResult<AlmuerzoEquipoDto>.BadRequest("Indica las dos horas de la franja del almuerzo, o ninguna.");
+            string? fIni = null, fFin = null;
+            if (conIni)
+            {
+                if (!AlmuerzoVariable.Hora(dto.LunchWindowStart, out var a) || !AlmuerzoVariable.Hora(dto.LunchWindowEnd, out var z) || a >= z)
+                    return ServiceResult<AlmuerzoEquipoDto>.BadRequest("Revisa la franja del almuerzo: la hora final debe ser después de la inicial.");
+                if (min is { } m && (z - a).TotalMinutes < m)
+                    return ServiceResult<AlmuerzoEquipoDto>.BadRequest($"En la franja del almuerzo no cabe el mínimo ({AlmuerzoVariable.Duracion(m)}).");
+                fIni = AlmuerzoVariable.Fmt(a); fFin = AlmuerzoVariable.Fmt(z);
+            }
             var b = await _context.Businesses.FirstAsync(x => x.BusinessId == businessId);
             b.LunchMinMin = min;
             b.LunchMaxMin = max;
+            if (dto.FlexibleLunch is { } flex) b.FlexibleLunch = flex;
+            b.LunchWindowStart = fIni;
+            b.LunchWindowEnd = fFin;
             await _context.SaveChangesAsync();
-            return ServiceResult<AlmuerzoEquipoDto>.Ok(new AlmuerzoEquipoDto { LunchMinMin = min, LunchMaxMin = max });
+            return ServiceResult<AlmuerzoEquipoDto>.Ok(new AlmuerzoEquipoDto
+            {
+                LunchMinMin = min, LunchMaxMin = max, FlexibleLunch = b.FlexibleLunch, LunchWindowStart = fIni, LunchWindowEnd = fFin
+            });
         }
 
         private static ResultadoFecha Mal(string m) => new() { ErrorType = ServiceErrorType.BadRequest, Error = m };

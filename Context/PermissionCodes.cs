@@ -44,8 +44,9 @@ namespace AgendaApp.Context
         public const string AppointmentsAdjustDuration = "appointments.adjustduration";
 
         // Corregir el servicio de un turno ya finalizado (2026-11-24): se equivocaron o el cliente cambió en el local y no
-        // se reportó. Cambia el precio, la producción y el cobro, así que es del dueño y de quien él lo dé (solo Encargados):
-        // no viene por defecto con el rol y gestionar el equipo no lo reemplaza.
+        // se reportó. Cambia el precio, la producción y el cobro, así que es del dueño y de quien él lo dé: no viene por
+        // defecto con ningún rol y gestionar el equipo no lo reemplaza. Desde el 2026-11-26 también se le puede dar a un
+        // Colaborador (solo sobre sus turnos; los de otros exigen además gestionar el equipo).
         public const string AppointmentsCorrectService = "appointments.correctservice";
 
         // Permisos que recibe por defecto quien queda como Encargado (el dueño puede quitarle alguno en Equipo › Permisos).
@@ -60,7 +61,7 @@ namespace AgendaApp.Context
         public static readonly IReadOnlyCollection<string> GestionEncargado = new[]
         {
             CollaboratorsManage, BusinessEdit, ServicesManage, AccountingView, CashOperate, FlexibilityApprove,
-            ValleyManage, PromotionsManage, GiftCardsManage, ExpensesRegister, AppointmentsCorrectService
+            ValleyManage, PromotionsManage, GiftCardsManage, ExpensesRegister
         };
 
         // Lo único que se le puede dar a un Colaborador: acciones sobre sus turnos, y Clientes y Estadísticas (para él solo
@@ -68,7 +69,7 @@ namespace AgendaApp.Context
         public static readonly IReadOnlyCollection<string> ParaColaborador = new[]
         {
             AppointmentsCancel, AppointmentsNoShow, AppointmentsReschedule, AppointmentsTransfer, AppointmentsChangeService,
-            AppointmentsBook, ClientsContactsView, StatsView, AppointmentsAdjustDuration
+            AppointmentsBook, ClientsContactsView, StatsView, AppointmentsAdjustDuration, AppointmentsCorrectService
         };
 
         public static readonly IReadOnlyDictionary<string, string> Catalog = new Dictionary<string, string>

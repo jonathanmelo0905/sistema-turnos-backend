@@ -20,6 +20,10 @@ namespace AgendaApp.Context
         // Borrado lógico: las categorías inactivas no se ofrecen al crear servicios.
         public bool Active { get; set; } = true;
 
+        // Para quién es (Women | Men | null = para todos). Sus servicios lo toman salvo que digan otra cosa
+        [MaxLength(10)]
+        public string? Audience { get; set; }
+
         public Business Business { get; set; } = null!;
         public ICollection<Service> Services { get; set; } = new List<Service>();
     }

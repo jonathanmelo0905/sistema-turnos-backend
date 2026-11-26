@@ -55,6 +55,14 @@ namespace AgendaApp.Context
         public int? LunchMinMin { get; set; }
         public int? LunchMaxMin { get; set; }
 
+        // Almuerzo variable (2026-11-26): quien lo elige no tiene almuerzo fijo en su semana y marca cada día (hoy o
+        // mañana) a qué hora almuerza (UserDayBreaks), dentro de esta franja opcional y con la duración de arriba.
+        public bool FlexibleLunch { get; set; }
+        [System.ComponentModel.DataAnnotations.Schema.Column(TypeName = "varchar(8)")]
+        public string? LunchWindowStart { get; set; }
+        [System.ComponentModel.DataAnnotations.Schema.Column(TypeName = "varchar(8)")]
+        public string? LunchWindowEnd { get; set; }
+
         // Recordatorio automático por correo al cliente (Fase 10 T2): 24 h antes y, opcional, 2 h antes
         public bool AutoReminder24h { get; set; } = true;
 

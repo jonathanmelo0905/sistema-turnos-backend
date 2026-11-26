@@ -71,9 +71,10 @@ namespace AgendaApp.Context
         public static readonly IReadOnlyCollection<string> All = new[] { Descanso, Permiso, Vacaciones, Incapacidad };
     }
 
-    // Estados de cita que ya no ocupan la agenda
+    // Estados de cita que ya no ocupan la agenda. "No asistió" también libera su espacio (2026-11-26): es un estado
+    // final (no se deshace) y ese rato se puede volver a agendar; el turno sigue a la vista con su estado.
     public static class AppointmentFreeStatus
     {
-        public static readonly string[] All = { "Cancelled", "RejectedOutOfHours" };
+        public static readonly string[] All = { "Cancelled", "RejectedOutOfHours", "NoShow" };
     }
 }

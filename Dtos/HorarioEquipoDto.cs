@@ -16,6 +16,11 @@ namespace AgendaApp.Dtos
         public bool FollowsBusinessSchedule { get; set; }
         public int? LunchMinMin { get; set; }
         public int? LunchMaxMin { get; set; }
+        // Almuerzo variable: la empresa lo permite (y su franja) y si esta persona lo eligió
+        public bool BusinessFlexibleLunch { get; set; }
+        public bool FlexibleLunch { get; set; }
+        public string? LunchWindowStart { get; set; }
+        public string? LunchWindowEnd { get; set; }
         // true = sus cambios van a aprobación (horario propio y sin permiso de gestionar el equipo)
         public bool RequiresApproval { get; set; }
         // La última propuesta (pendiente o la última revisada, para mostrar el rechazo)
@@ -107,5 +112,53 @@ namespace AgendaApp.Dtos
         public int? LunchMinMin { get; set; }
         [Range(0, 600)]
         public int? LunchMaxMin { get; set; }
+        // Almuerzo variable y su franja opcional ("HH:mm"; las dos o ninguna). null en FlexibleLunch = no cambia
+        public bool? FlexibleLunch { get; set; }
+        public string? LunchWindowStart { get; set; }
+        public string? LunchWindowEnd { get; set; }
+    }
+
+    // Almuerzo variable de una persona para una fecha (hoy o mañana): Inicio
+    public class AlmuerzoDiaDto
+    {
+        public DateTime Date { get; set; }
+        // La empresa lo permite y la persona lo eligió
+        public bool Available { get; set; }
+        public bool Flexible { get; set; }
+        // Trabaja ese día (si no, no hay nada que elegir)
+        public bool Works { get; set; }
+        public string? JornadaStart { get; set; }
+        public string? JornadaEnd { get; set; }
+        public string? WindowStart { get; set; }
+        public string? WindowEnd { get; set; }
+        public int? MinMin { get; set; }
+        public int? MaxMin { get; set; }
+        // Duración que se propone al elegir una sugerencia
+        public int SuggestedMin { get; set; }
+        // El que ya marcó (null = aún no)
+        public string? Start { get; set; }
+        public string? End { get; set; }
+        // Huecos libres de su agenda donde cabe el almuerzo
+        public List<AlmuerzoSugerenciaDto> Suggestions { get; set; } = new();
+    }
+
+    public class AlmuerzoSugerenciaDto
+    {
+        public string Start { get; set; } = "";
+        public string End { get; set; } = "";
+        // Hasta qué hora sigue libre ese hueco
+        public string FreeUntil { get; set; } = "";
+    }
+
+    public class GuardarAlmuerzoDiaDto
+    {
+        public DateTime Date { get; set; }
+        [Required] public string Start { get; set; } = "";
+        [Required] public string End { get; set; } = "";
+    }
+
+    public class AlmuerzoModoDto
+    {
+        public bool Flexible { get; set; }
     }
 }

@@ -41,6 +41,7 @@ namespace AgendaApp.Services
 
         // Turnos que hay que avisarle al cliente (cambios del personal, ausencias)
         Task<List<AppointmentDto>> ToContactAsync(Guid businessId, Guid? userId);
+        Task<List<AppointmentDto>> ToRecoverAsync(Guid businessId, Guid? userId, int days);
         Task<ServiceResult<AppointmentDto>> MarkContactedAsync(Guid businessId, Guid id, Guid byUserId, string? note);
         Task FlagForTimeOffAsync(IEnumerable<Guid> appointmentIds, string reason);
     }

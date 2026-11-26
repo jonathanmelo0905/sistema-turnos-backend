@@ -29,6 +29,30 @@ namespace AgendaApp.Context
         public User User { get; set; } = null!;
     }
 
+    // Almuerzo variable: a qué hora almuerza una persona ese día (uno por persona y fecha). Reemplaza la pausa semanal
+    // en DiaEmpresa.Jornada mientras la persona y la empresa tengan el almuerzo variable (AlmuerzoVariable).
+    public class UserDayBreak
+    {
+        [Key]
+        public Guid DayBreakId { get; set; }
+        public Guid BusinessId { get; set; }
+        public Guid UserId { get; set; }
+
+        [Column(TypeName = "date")]
+        public DateTime Date { get; set; }
+
+        [Column(TypeName = "varchar(8)")]
+        public string BreakStart { get; set; } = "";
+        [Column(TypeName = "varchar(8)")]
+        public string BreakEnd { get; set; } = "";
+
+        public Guid? SetByUserId { get; set; }
+        public DateTime CreatedAt { get; set; } = DateTime.UtcNow;
+        public DateTime UpdatedAt { get; set; } = DateTime.UtcNow;
+
+        public User User { get; set; } = null!;
+    }
+
     // "Finalizar mi día": la persona cierra el resto de su día de hoy (web y panel) y queda la hora para la traza.
     // Deshacerlo el mismo día deja UndoneAt; vigente = el último sin UndoneAt.
     public class UserDayEnd

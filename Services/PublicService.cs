@@ -87,6 +87,10 @@ namespace AgendaApp.Services
                     // A cotizar (§5.4): el precio base no sale a la web
                     Price = s.QuoteOnly ? null : s.Price,
                     QuoteOnly = s.QuoteOnly,
+                    // Efectivo (ServiceAudience.Efectivo): el del servicio o, si sigue a su categoría (null), el de ella
+                    Audience = s.Audience == ServiceAudience.All ? null
+                        : s.Audience ?? (s.Category != null && s.Category.Active ? s.Category.Audience : null),
+                    AlsoCategoryIds = s.AlsoCategories.Where(x => x.Category.Active && x.CategoryId != s.CategoryId).Select(x => x.CategoryId).ToList(),
                     CategoryId = s.Category != null && s.Category.Active ? s.CategoryId : null,
                     AllowsSimultaneous = s.AllowsSimultaneous,
                     StaffIds = s.UserServices.Where(us => us.User.Active && us.User.IsWorker && us.User.ShowOnWeb).Select(us => us.UserId).ToList()
@@ -115,9 +119,11 @@ namespace AgendaApp.Services
             staff = PaginaService.OrdenarEquipo(staff, PaginaService.Leer(b.PageJson));
 
             var categories = await _context.Categories.AsNoTracking()
-                .Where(c => c.BusinessId == b.BusinessId && c.Active && c.Services.Any(s => s.Active))
+                // Con algún servicio activo como principal o como "también aparece en"
+                .Where(c => c.BusinessId == b.BusinessId && c.Active && (c.Services.Any(s => s.Active)
+                    || _context.ServiceExtraCategories.Any(x => x.CategoryId == c.CategoryId && x.Service.Active)))
                 .OrderBy(c => c.Name)
-                .Select(c => new PublicCategoryDto { CategoryId = c.CategoryId, Name = c.Name })
+                .Select(c => new PublicCategoryDto { CategoryId = c.CategoryId, Name = c.Name, Audience = c.Audience })
                 .ToListAsync();
 
             var schedule = await _context.BusinessSchedules.AsNoTracking()

@@ -90,6 +90,8 @@ namespace AgendaApp.Dtos
     {
         public Guid CategoryId { get; set; }
         public string Name { get; set; } = null!;
+        // Women | Men | null = para todos
+        public string? Audience { get; set; }
     }
 
     public class PublicServiceDto
@@ -101,6 +103,10 @@ namespace AgendaApp.Dtos
         // Null en un servicio a cotizar (§5.4)
         public decimal? Price { get; set; }
         public bool QuoteOnly { get; set; }
+        // Para quién es en la práctica (el del servicio o el de su categoría): Women | Men | null = para todos
+        public string? Audience { get; set; }
+        // "También aparece en" (categorías activas)
+        public List<Guid> AlsoCategoryIds { get; set; } = new();
         public Guid? CategoryId { get; set; }
         public bool AllowsSimultaneous { get; set; }
         public List<Guid> StaffIds { get; set; } = new();

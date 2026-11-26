@@ -2,7 +2,7 @@ using AgendaApp.Services;
 
 namespace AgendaApp.Tests
 {
-    // Intervalo de horas en la web: en fila desde el comienzo de cada hueco, de a lo que dura el servicio más corto
+    // Intervalo de horas: hora exacta de cada hueco, luego la grilla del paso y la que deja el turno pegado al final
     public class IntervaloReservasTests
     {
         private static TimeSpan H(int h, int m = 0) => new(h, m, 0);
@@ -57,15 +57,43 @@ namespace AgendaApp.Tests
         [Fact]
         public void MismoDiaArrancaEnLaMasCercana()
         {
-            // Son la 1:20: el hueco empieza a la 1:20 y la primera hora es la 1:30
-            Assert.Equal(new[] { "13:30", "14:30", "15:30", "16:30", "17:30" }, Horas(new[] { (H(13, 20), H(19)) }, 60, 60));
+            // Son la 1:20: se ofrece "ya mismo" (1:20) y luego las horas redondas
+            Assert.Equal(new[] { "13:20", "14:00", "15:00", "16:00", "17:00", "18:00" }, Horas(new[] { (H(13, 20), H(19)) }, 60, 60));
         }
 
         [Fact]
         public void HuecoFueraDeLaGrilla()
         {
-            // Un turno terminó antes y liberó desde las 10:05
-            Assert.Equal(new[] { "10:15" }, Horas(new[] { (H(10, 5), H(12)) }, 60, 60));
+            // Un turno terminó antes y liberó desde las 10:05: se ofrece 10:05 y la siguiente redonda que cabe
+            Assert.Equal(new[] { "10:05", "11:00" }, Horas(new[] { (H(10, 5), H(12)) }, 60, 60));
+        }
+
+        [Fact]
+        public void HuecoExactoYVuelveALaGrilla()
+        {
+            // Turno hasta las 6:10 pm, libre hasta las 8 pm, servicio de 1 h, paso de 30
+            Assert.Equal(new[] { "18:10", "18:30", "19:00" }, Horas(new[] { (H(18, 10), H(20)) }, 60, 30));
+            // Paso de 15 (panel): 18:15 queda a menos de 10 min de 18:10 y no sale
+            Assert.Equal(new[] { "18:10", "18:30", "18:45", "19:00" }, Horas(new[] { (H(18, 10), H(20)) }, 60, 15));
+        }
+
+        [Fact]
+        public void HuecoJustoParaUnServicio()
+        {
+            Assert.Equal(new[] { "18:10" }, Horas(new[] { (H(18, 10), H(19, 10)) }, 60, 30));
+        }
+
+        [Fact]
+        public void PegadoAlSiguienteTurno()
+        {
+            // Libre de 9:00 a 11:50 (a las 11:50 empieza otro turno), servicio de 1 h, paso de 60: 10:50 lo deja pegado
+            Assert.Equal(new[] { "09:00", "10:00", "10:50" }, Horas(new[] { (H(9), H(11, 50)) }, 60, 60));
+        }
+
+        [Fact]
+        public void HuecoQueNoAlcanza()
+        {
+            Assert.Empty(Horas(new[] { (H(18, 10), H(19)) }, 60, 30));
         }
 
         [Fact]

@@ -63,6 +63,10 @@ namespace AgendaApp.Context
         // igual) y solo elige su almuerzo. false = horario propio, que propone y la empresa aprueba (UserScheduleProposal).
         public bool FollowsBusinessSchedule { get; set; }
 
+        // Almuerzo variable: no tiene almuerzo fijo en su semana; lo marca cada día en Inicio (UserDayBreaks).
+        // Solo cuenta si la empresa lo permite (Businesses.FlexibleLunch). Ver AlmuerzoVariable.
+        public bool FlexibleLunch { get; set; }
+
         // Visible en la página web de la empresa: si es false sigue activo (entra al panel, atiende y recibe turnos
         // desde el panel, ocupa cupo) pero no sale en la web ni se le puede reservar en línea.
         public bool ShowOnWeb { get; set; } = true;

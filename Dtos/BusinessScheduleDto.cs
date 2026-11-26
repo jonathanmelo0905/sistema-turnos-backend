@@ -45,6 +45,10 @@ namespace AgendaApp.Dtos
         // Almuerzo del equipo (minutos; null = libre)
         public int? LunchMinMin { get; set; }
         public int? LunchMaxMin { get; set; }
+        // Almuerzo variable y su franja (null = sin franja)
+        public bool FlexibleLunch { get; set; }
+        public string? LunchWindowStart { get; set; }
+        public string? LunchWindowEnd { get; set; }
 
         // Solo en un 409: turnos en festivos que quedarían cerrados
         public List<TurnoAfectadoDto>? Conflicts { get; set; }

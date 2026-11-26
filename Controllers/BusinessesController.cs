@@ -42,6 +42,19 @@ namespace AgendaApp.Controllers
             return Ok(result.Data);
         }
 
+        // GET /api/businesses/{id}/qr.png — QR de la página de reservas de la empresa ({App:ClienteUrl}/{slug}) para
+        // imprimir o compartir (Inicio). Cualquiera del equipo.
+        [HttpGet("{businessId:guid}/qr.png")]
+        [Authorize]
+        public async Task<ActionResult> Qr(Guid businessId)
+        {
+            if (!_tenant.IsOwnBusiness(businessId)) return Forbid();
+            var result = await _businessService.GetBusinessAsync(businessId);
+            if (result.Data is not { } b || string.IsNullOrWhiteSpace(b.Slug)) return NotFound(new { message = "La empresa aún no tiene dirección web." });
+            var url = $"{b.ClientUrl?.TrimEnd('/')}/{b.Slug}";
+            return File(Services.Regalos.CertificadoRegalo.Qr(url, 16), "image/png", $"qr-{b.Slug}.png");
+        }
+
         // Perfil público, contacto y políticas de la empresa
         [HttpPut("{businessId:guid}")]
         [Authorize(Policy = "business.edit")]

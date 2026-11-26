@@ -167,8 +167,9 @@ namespace AgendaApp.Services
         {
             var clientes = await _context.Clients.AsNoTracking()
                 .Where(c => c.BusinessId == businessId && (soloCliente == null || c.ClientId == soloCliente))
-                .Select(c => new { c.ClientId, c.Name, c.Phone, c.Email, c.CreatedAt, Cuenta = c.Email != null || c.PasswordHash != null, c.Blocked })
+                .Select(c => new { c.ClientId, c.Name, c.Phone, c.Email, c.CreatedAt, Cuenta = c.Email != null || c.PasswordHash != null, c.Blocked, c.BirthDay, c.BirthMonth })
                 .ToListAsync();
+            var numeros = await NumerosAsync(businessId);
             var turnos = await _context.Appointments.AsNoTracking()
                 .Where(a => a.BusinessId == businessId && (soloCliente == null || a.ClientId == soloCliente) && (soloStaff == null || a.UserId == soloStaff))
                 .Select(a => new TurnoMin(a.AppointmentId, a.ClientId, a.UserId, a.serviceId, a.Status, a.DateTimeStart, a.Price, a.Source, a.CreatedAt))
@@ -204,10 +205,65 @@ namespace AgendaApp.Services
                     LastVisit = completados.Count > 0 ? completados.Max(t => t.Start) : null,
                     NextAppointment = ts.Where(t => Abiertos.Contains(t.Status) && t.Start >= ahora).Select(t => (DateTime?)t.Start).Min(),
                     FavoriteStaff = favorito is Guid f && staff.TryGetValue(f, out var n) ? n : null,
-                    FirstSource = ts.OrderBy(t => t.CreatedAt).First().Source
+                    FirstSource = ts.OrderBy(t => t.CreatedAt).First().Source,
+                    Number = numeros.GetValueOrDefault(c.ClientId),
+                    BirthDay = c.BirthDay,
+                    BirthMonth = c.BirthMonth,
+                    BirthdayInDays = Cumpleanos.DiasPara(c.BirthDay, c.BirthMonth, ahora)
                 });
             }
             return (items, staff);
+        }
+
+        // Número de cliente: orden de llegada a la empresa (fecha de registro o, en los viejos sin ella, su primer turno),
+        // contando a todos los clientes de la empresa. Se calcula, no se guarda: no cambia porque no se borran clientes.
+        private async Task<Dictionary<Guid, int>> NumerosAsync(Guid businessId)
+        {
+            var registros = await _context.Clients.AsNoTracking().Where(c => c.BusinessId == businessId)
+                .Select(c => new { c.ClientId, c.CreatedAt }).ToListAsync();
+            var primerTurno = await _context.Appointments.AsNoTracking().Where(a => a.BusinessId == businessId)
+                .GroupBy(a => a.ClientId).Select(g => new { ClientId = g.Key, Primero = g.Min(a => a.CreatedAt) })
+                .ToDictionaryAsync(x => x.ClientId, x => x.Primero);
+            return registros
+                .OrderBy(c => c.CreatedAt ?? (primerTurno.TryGetValue(c.ClientId, out var p) ? p : DateTime.MaxValue))
+                .ThenBy(c => c.ClientId)
+                .Select((c, i) => (c.ClientId, Numero: i + 1))
+                .ToDictionary(x => x.ClientId, x => x.Numero);
+        }
+
+        // Inicio: quién cumple años hoy o en los próximos días (solo clientes con algún turno; con soloStaff, los que
+        // atendió esa persona; los bloqueados no)
+        public async Task<List<ClienteCumpleDto>> CumpleanosAsync(Guid businessId, int dias, Guid? soloStaff = null)
+        {
+            dias = Math.Clamp(dias, 0, 31);
+            var hoy = DateTime.Today;
+            var clientes = await _context.Clients.AsNoTracking()
+                .Where(c => c.BusinessId == businessId && !c.Blocked && c.BirthDay != null && c.BirthMonth != null)
+                .Select(c => new { c.ClientId, c.Name, c.Phone, c.BirthDay, c.BirthMonth }).ToListAsync();
+            var proximos = clientes.Select(c => new { c, En = Cumpleanos.DiasPara(c.BirthDay, c.BirthMonth, hoy) })
+                .Where(x => x.En != null && x.En <= dias).ToList();
+            if (proximos.Count == 0) return new();
+            var ids = proximos.Select(x => x.c.ClientId).ToList();
+            var turnos = await _context.Appointments.AsNoTracking()
+                .Where(a => a.BusinessId == businessId && ids.Contains(a.ClientId) && (soloStaff == null || a.UserId == soloStaff))
+                .Select(a => new { a.ClientId, a.Status, a.DateTimeStart }).ToListAsync();
+            var ahora = DateTime.Now;
+            var porCliente = turnos.GroupBy(t => t.ClientId).ToDictionary(g => g.Key, g => g.ToList());
+            return proximos.Where(x => porCliente.ContainsKey(x.c.ClientId))
+                .Select(x =>
+                {
+                    var ts = porCliente[x.c.ClientId];
+                    var hechos = ts.Where(t => t.Status == AppointmentStatus.Completed).ToList();
+                    return new ClienteCumpleDto
+                    {
+                        ClientId = x.c.ClientId, Name = x.c.Name, Phone = x.c.Phone,
+                        BirthDay = x.c.BirthDay!.Value, BirthMonth = x.c.BirthMonth!.Value, InDays = x.En!.Value,
+                        Visits = hechos.Count,
+                        LastVisit = hechos.Count > 0 ? hechos.Max(t => t.DateTimeStart) : null,
+                        NextAppointment = ts.Where(t => Abiertos.Contains(t.Status) && t.DateTimeStart >= ahora).Select(t => (DateTime?)t.DateTimeStart).Min()
+                    };
+                })
+                .OrderBy(x => x.InDays).ThenBy(x => x.Name).ToList();
         }
 
         private static bool Inactivo(ClienteListaItemDto c) =>
@@ -221,6 +277,7 @@ namespace AgendaApp.Services
             "cuenta" => c.HasAccount,
             "faltas" => c.NoShows >= FaltasAviso,
             "bloqueados" => c.Blocked,
+            "cumple" => c.BirthdayInDays is <= 7,
             _ => true
         };
 
@@ -247,7 +304,7 @@ namespace AgendaApp.Services
                     RecurringPct = conVisita == 0 ? 0 : (int)Math.Round(100.0 * recurrentes / conVisita),
                     Inactive = todos.Count(Inactivo)
                 },
-                Segments = new[] { "todos", "nuevos", "frecuentes", "inactivos", "cuenta", "faltas", "bloqueados" }
+                Segments = new[] { "todos", "nuevos", "frecuentes", "inactivos", "cuenta", "faltas", "bloqueados", "cumple" }
                     .ToDictionary(s => s, s => todos.Count(c => EnSegmento(c, s)))
             };
 
@@ -272,6 +329,8 @@ namespace AgendaApp.Services
                 "gasto" => q.OrderByDescending(c => c.Spent).ThenBy(c => c.Name),
                 "nombre" => q.OrderBy(c => c.Name),
                 "recientes" => q.OrderByDescending(c => c.Since),
+                "numero" => q.OrderBy(c => c.Number),
+                "cumple" => q.OrderBy(c => c.BirthdayInDays ?? int.MaxValue).ThenBy(c => c.Name),
                 _ => q.OrderByDescending(c => c.LastVisit ?? c.NextAppointment ?? DateTime.MinValue).ThenBy(c => c.Name)
             };
 

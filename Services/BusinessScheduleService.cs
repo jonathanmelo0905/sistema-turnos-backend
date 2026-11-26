@@ -43,7 +43,10 @@ namespace AgendaApp.Services
                 Days = days,
                 ClosedOnHolidays = await _context.Businesses.Where(b => b.BusinessId == businessId).Select(b => b.ClosedOnHolidays).FirstAsync(),
                 LunchMinMin = await _context.Businesses.Where(b => b.BusinessId == businessId).Select(b => b.LunchMinMin).FirstAsync(),
-                LunchMaxMin = await _context.Businesses.Where(b => b.BusinessId == businessId).Select(b => b.LunchMaxMin).FirstAsync()
+                LunchMaxMin = await _context.Businesses.Where(b => b.BusinessId == businessId).Select(b => b.LunchMaxMin).FirstAsync(),
+                FlexibleLunch = await _context.Businesses.Where(b => b.BusinessId == businessId).Select(b => b.FlexibleLunch).FirstAsync(),
+                LunchWindowStart = await _context.Businesses.Where(b => b.BusinessId == businessId).Select(b => b.LunchWindowStart).FirstAsync(),
+                LunchWindowEnd = await _context.Businesses.Where(b => b.BusinessId == businessId).Select(b => b.LunchWindowEnd).FirstAsync()
             });
         }
 

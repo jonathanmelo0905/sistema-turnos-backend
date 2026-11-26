@@ -773,6 +773,9 @@ namespace AgendaApp.Migrations
                         .HasMaxLength(200)
                         .HasColumnType("varchar(200)");
 
+                    b.Property<bool>("FlexibleLunch")
+                        .HasColumnType("tinyint(1)");
+
                     b.Property<int>("GiftCardValidityMonths")
                         .ValueGeneratedOnAdd()
                         .HasColumnType("int")
@@ -794,6 +797,12 @@ namespace AgendaApp.Migrations
 
                     b.Property<int?>("LunchMinMin")
                         .HasColumnType("int");
+
+                    b.Property<string>("LunchWindowEnd")
+                        .HasColumnType("varchar(8)");
+
+                    b.Property<string>("LunchWindowStart")
+                        .HasColumnType("varchar(8)");
 
                     b.Property<int>("MaxDaysAhead")
                         .HasColumnType("int");
@@ -1548,6 +1557,10 @@ namespace AgendaApp.Migrations
 
                     b.Property<bool>("Active")
                         .HasColumnType("tinyint(1)");
+
+                    b.Property<string>("Audience")
+                        .HasMaxLength(10)
+                        .HasColumnType("varchar(10)");
 
                     b.Property<Guid>("BusinessId")
                         .HasColumnType("char(36)")
@@ -3659,6 +3672,9 @@ namespace AgendaApp.Migrations
                     b.Property<bool>("AllowsSimultaneous")
                         .HasColumnType("tinyint(1)");
 
+                    b.Property<string>("Audience")
+                        .HasColumnType("varchar(10)");
+
                     b.Property<Guid>("BusinessId")
                         .HasColumnType("char(36)");
 
@@ -3691,6 +3707,27 @@ namespace AgendaApp.Migrations
                     b.HasIndex("CategoryId");
 
                     b.ToTable("Services");
+                });
+
+            modelBuilder.Entity("AgendaApp.Context.ServiceExtraCategory", b =>
+                {
+                    b.Property<Guid>("ServiceId")
+                        .HasColumnType("char(36)")
+                        .UseCollation("utf8mb4_0900_ai_ci");
+
+                    MySqlPropertyBuilderExtensions.HasCharSet(b.Property<Guid>("ServiceId"), "utf8mb4");
+
+                    b.Property<Guid>("CategoryId")
+                        .HasColumnType("char(36)")
+                        .UseCollation("utf8mb4_0900_ai_ci");
+
+                    MySqlPropertyBuilderExtensions.HasCharSet(b.Property<Guid>("CategoryId"), "utf8mb4");
+
+                    b.HasKey("ServiceId", "CategoryId");
+
+                    b.HasIndex("CategoryId");
+
+                    b.ToTable("ServiceExtraCategories");
                 });
 
             modelBuilder.Entity("AgendaApp.Context.SiteAddon", b =>
@@ -4134,6 +4171,9 @@ namespace AgendaApp.Migrations
                     b.Property<int>("FailedLogins")
                         .HasColumnType("int");
 
+                    b.Property<bool>("FlexibleLunch")
+                        .HasColumnType("tinyint(1)");
+
                     b.Property<bool>("FollowsBusinessSchedule")
                         .HasColumnType("tinyint(1)");
 
@@ -4194,6 +4234,59 @@ namespace AgendaApp.Migrations
                         .IsUnique();
 
                     b.ToTable("Users");
+                });
+
+            modelBuilder.Entity("AgendaApp.Context.UserDayBreak", b =>
+                {
+                    b.Property<Guid>("DayBreakId")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("char(36)")
+                        .UseCollation("utf8mb4_0900_ai_ci");
+
+                    MySqlPropertyBuilderExtensions.HasCharSet(b.Property<Guid>("DayBreakId"), "utf8mb4");
+
+                    b.Property<string>("BreakEnd")
+                        .IsRequired()
+                        .HasColumnType("varchar(8)");
+
+                    b.Property<string>("BreakStart")
+                        .IsRequired()
+                        .HasColumnType("varchar(8)");
+
+                    b.Property<Guid>("BusinessId")
+                        .HasColumnType("char(36)")
+                        .UseCollation("utf8mb4_0900_ai_ci");
+
+                    MySqlPropertyBuilderExtensions.HasCharSet(b.Property<Guid>("BusinessId"), "utf8mb4");
+
+                    b.Property<DateTime>("CreatedAt")
+                        .HasColumnType("datetime(6)");
+
+                    b.Property<DateTime>("Date")
+                        .HasColumnType("date");
+
+                    b.Property<Guid?>("SetByUserId")
+                        .HasColumnType("char(36)")
+                        .UseCollation("utf8mb4_0900_ai_ci");
+
+                    MySqlPropertyBuilderExtensions.HasCharSet(b.Property<Guid?>("SetByUserId"), "utf8mb4");
+
+                    b.Property<DateTime>("UpdatedAt")
+                        .HasColumnType("datetime(6)");
+
+                    b.Property<Guid>("UserId")
+                        .HasColumnType("char(36)")
+                        .UseCollation("utf8mb4_0900_ai_ci");
+
+                    MySqlPropertyBuilderExtensions.HasCharSet(b.Property<Guid>("UserId"), "utf8mb4");
+
+                    b.HasKey("DayBreakId");
+
+                    b.HasIndex("UserId", "Date")
+                        .IsUnique()
+                        .HasDatabaseName("IX_UserDayBreaks_User_Date");
+
+                    b.ToTable("UserDayBreaks");
                 });
 
             modelBuilder.Entity("AgendaApp.Context.UserDayEnd", b =>
@@ -5201,6 +5294,25 @@ namespace AgendaApp.Migrations
                     b.Navigation("Category");
                 });
 
+            modelBuilder.Entity("AgendaApp.Context.ServiceExtraCategory", b =>
+                {
+                    b.HasOne("AgendaApp.Context.Category", "Category")
+                        .WithMany()
+                        .HasForeignKey("CategoryId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+
+                    b.HasOne("AgendaApp.Context.Service", "Service")
+                        .WithMany("AlsoCategories")
+                        .HasForeignKey("ServiceId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+
+                    b.Navigation("Category");
+
+                    b.Navigation("Service");
+                });
+
             modelBuilder.Entity("AgendaApp.Context.SubscriptionPayment", b =>
                 {
                     b.HasOne("AgendaApp.Context.Business", "Business")
@@ -5232,6 +5344,17 @@ namespace AgendaApp.Migrations
                         .IsRequired();
 
                     b.Navigation("Business");
+                });
+
+            modelBuilder.Entity("AgendaApp.Context.UserDayBreak", b =>
+                {
+                    b.HasOne("AgendaApp.Context.User", "User")
+                        .WithMany()
+                        .HasForeignKey("UserId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+
+                    b.Navigation("User");
                 });
 
             modelBuilder.Entity("AgendaApp.Context.UserDayEnd", b =>
@@ -5437,6 +5560,8 @@ namespace AgendaApp.Migrations
 
             modelBuilder.Entity("AgendaApp.Context.Service", b =>
                 {
+                    b.Navigation("AlsoCategories");
+
                     b.Navigation("UserServices");
                 });
 

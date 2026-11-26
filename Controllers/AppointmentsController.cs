@@ -340,6 +340,17 @@ namespace AgendaApp.Controllers
             return Ok(await _appointments.ToContactAsync(_tenant.BusinessId, userId));
         }
 
+        // GET /api/appointments/recover?days=7 — Inicio: clientes con un No asistió o Cancelado reciente que no volvieron
+        // a agendar (mismo alcance que to-contact: del equipo con gestionar o con ver contactos y contacto protegido)
+        [HttpGet("recover")]
+        public async Task<ActionResult<List<AppointmentDto>>> Recover([FromQuery] int days = 7)
+        {
+            var deTodos = await GestionaEquipo()
+                || (await _tenant.HasPermissionAsync(PermissionCodes.ClientsContactsView)
+                    && await _context.Businesses.AnyAsync(b => b.BusinessId == _tenant.BusinessId && b.ProtectClientContact));
+            return Ok(await _appointments.ToRecoverAsync(_tenant.BusinessId, deTodos ? null : _tenant.UserId, days));
+        }
+
         // POST /api/appointments/{id}/contacted { note }
         [HttpPost("{id:guid}/contacted")]
         public async Task<ActionResult<AppointmentDto>> Contacted(Guid id, [FromBody] AppointmentStatusDto? dto)

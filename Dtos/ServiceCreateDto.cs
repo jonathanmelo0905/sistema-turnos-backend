@@ -22,6 +22,10 @@ namespace AgendaApp.Dtos
         public Guid? CategoryId { get; set; }
         public bool AllowsSimultaneous { get; set; }
         public bool QuoteOnly { get; set; }
+        // null o "" = como su categoría; All = para todos; Women | Men
+        public string? Audience { get; set; }
+        // "También aparece en" (otras categorías, solo para la web)
+        public List<Guid>? AlsoCategoryIds { get; set; }
 
         // Opcional: trabajadores a quienes se les asigna de una vez (todo o nada con la creación)
         public List<Guid>? UserIds { get; set; }

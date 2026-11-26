@@ -65,6 +65,8 @@ namespace AgendaApp.Context
         public DbSet<BusinessDateOverrideStaff> BusinessDateOverrideStaff { get; set; }
         public DbSet<UserScheduleProposal> UserScheduleProposals { get; set; }
         public DbSet<UserDayEnd> UserDayEnds { get; set; }
+        public DbSet<UserDayBreak> UserDayBreaks { get; set; }
+        public DbSet<ServiceExtraCategory> ServiceExtraCategories { get; set; }
         public DbSet<BusinessPhoto> BusinessPhotos { get; set; }
         public DbSet<BusinessPost> BusinessPosts { get; set; }
         public DbSet<AuditLog> AuditLogs { get; set; }
@@ -234,6 +236,12 @@ namespace AgendaApp.Context
             modelBuilder.Entity<Category>().Property(c => c.CategoryId).HasCharSet("utf8mb4").UseCollation("utf8mb4_0900_ai_ci");
             modelBuilder.Entity<Category>().Property(c => c.BusinessId).HasCharSet("utf8mb4").UseCollation("utf8mb4_0900_ai_ci");
             modelBuilder.Entity<Service>().Property(s => s.CategoryId).HasCharSet("utf8mb4").UseCollation("utf8mb4_0900_ai_ci");
+            modelBuilder.Entity<Category>().Property(c => c.Audience).HasColumnType("varchar(10)");
+            // "También aparece en" (otras categorías del servicio, solo para la web)
+            modelBuilder.Entity<ServiceExtraCategory>().HasKey(x => new { x.ServiceId, x.CategoryId });
+            Col<ServiceExtraCategory>(x => x.ServiceId); Col<ServiceExtraCategory>(x => x.CategoryId);
+            modelBuilder.Entity<ServiceExtraCategory>().HasOne(x => x.Service).WithMany(s => s.AlsoCategories).HasForeignKey(x => x.ServiceId).OnDelete(DeleteBehavior.Cascade);
+            modelBuilder.Entity<ServiceExtraCategory>().HasOne(x => x.Category).WithMany().HasForeignKey(x => x.CategoryId).OnDelete(DeleteBehavior.Cascade);
 
             modelBuilder.Entity<PasswordResetToken>().Property(t => t.PasswordResetTokenId).HasCharSet("utf8mb4").UseCollation("utf8mb4_0900_ai_ci");
             modelBuilder.Entity<PasswordResetToken>().Property(t => t.UserId).HasCharSet("utf8mb4").UseCollation("utf8mb4_0900_ai_ci");
@@ -370,6 +378,11 @@ namespace AgendaApp.Context
             Col<UserDayEnd>(x => x.DayEndId); Col<UserDayEnd>(x => x.BusinessId); Col<UserDayEnd>(x => x.UserId);
             modelBuilder.Entity<UserDayEnd>().HasIndex(x => new { x.UserId, x.Date }).HasDatabaseName("IX_UserDayEnds_User_Date");
             modelBuilder.Entity<UserDayEnd>().HasOne(x => x.User).WithMany().HasForeignKey(x => x.UserId).OnDelete(DeleteBehavior.Cascade);
+            // Almuerzo variable: uno por persona y fecha
+            Col<UserDayBreak>(x => x.DayBreakId); Col<UserDayBreak>(x => x.BusinessId); Col<UserDayBreak>(x => x.UserId);
+            ColN<UserDayBreak>(x => x.SetByUserId);
+            modelBuilder.Entity<UserDayBreak>().HasIndex(x => new { x.UserId, x.Date }).IsUnique().HasDatabaseName("IX_UserDayBreaks_User_Date");
+            modelBuilder.Entity<UserDayBreak>().HasOne(x => x.User).WithMany().HasForeignKey(x => x.UserId).OnDelete(DeleteBehavior.Cascade);
             modelBuilder.Entity<User>().Property(u => u.ShowOnWeb).HasDefaultValue(true);
 
             // Galería de la página web de la empresa

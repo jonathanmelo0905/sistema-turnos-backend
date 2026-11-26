@@ -714,7 +714,7 @@ namespace AgendaApp.Services
             var siguientes = correccion ? new List<Appointment>() : await _context.Appointments
                 .Include(x => x.Client).Include(x => x.Service)
                 .Where(x => x.UserId == a.UserId && x.AppointmentId != id && x.BusinessId == businessId
-                    && x.Status != AppointmentStatus.Cancelled && x.Status != AppointmentStatus.RejectedOutOfHours
+                    && !AppointmentFreeStatus.All.Contains(x.Status)
                     && x.DateTimeStart >= start && x.DateTimeStart < finDia)
                 .OrderBy(x => x.DateTimeStart)
                 .ToListAsync();
@@ -1322,6 +1322,29 @@ namespace AgendaApp.Services
             return await query.OrderBy(a => a.DateTimeStart).Select(Projection()).ToListAsync();
         }
 
+        // Inicio · "Recupera a estos clientes" (2026-11-26): turnos que no se dieron (No asistió o Cancelado) en los
+        // últimos días cuyo cliente no volvió a agendar (sin turno abierto desde hoy ni uno atendido después). Uno por
+        // cliente (el más reciente), para llamarlo y ofrecerle reprogramar.
+        public async Task<List<AppointmentDto>> ToRecoverAsync(Guid businessId, Guid? userId, int days)
+        {
+            days = Math.Clamp(days, 1, 30);
+            var hoy = DateTime.Today;
+            var desde = hoy.AddDays(-days);
+            var perdidos = _context.Appointments.AsNoTracking()
+                .Where(a => a.BusinessId == businessId && a.DateTimeStart >= desde && a.DateTimeStart < hoy.AddDays(1)
+                    && (a.Status == AppointmentStatus.NoShow || a.Status == AppointmentStatus.Cancelled));
+            if (userId.HasValue) perdidos = perdidos.Where(a => a.UserId == userId.Value);
+            var lista = await perdidos
+                .Where(a => !_context.Appointments.Any(o => o.BusinessId == businessId && o.ClientId == a.ClientId
+                    && ((Abiertos.Contains(o.Status) && o.DateTimeStart >= hoy)
+                        || (o.Status == AppointmentStatus.Completed && o.DateTimeStart > a.DateTimeStart))))
+                .OrderByDescending(a => a.DateTimeStart).Select(Projection()).ToListAsync();
+            return lista.GroupBy(a => a.ClientId).Select(g => g.First()).ToList();
+        }
+
+        private static readonly string[] Abiertos =
+            { AppointmentStatus.Pending, AppointmentStatus.Confirmed, AppointmentStatus.PendingOutOfHours, AppointmentStatus.InProgress };
+
         public async Task<ServiceResult<AppointmentDto>> MarkContactedAsync(Guid businessId, Guid id, Guid byUserId, string? note)
         {
             var a = await _context.Appointments.FirstOrDefaultAsync(x => x.AppointmentId == id && x.BusinessId == businessId);
@@ -1431,7 +1454,7 @@ namespace AgendaApp.Services
             var fin = end.AddMinutes(margen);
             var otro = await _context.Appointments.AsNoTracking()
                 .Where(a => a.UserId == userId && a.AppointmentId != exclude
-                    && a.Status != "Cancelled" && a.Status != "RejectedOutOfHours"
+                    && !AppointmentFreeStatus.All.Contains(a.Status)
                     && a.DateTimeStart < fin && a.DateTimeEnd > ini)
                 .OrderBy(a => a.DateTimeStart)
                 .Select(a => new { a.DateTimeStart, a.DateTimeEnd })
@@ -1449,7 +1472,7 @@ namespace AgendaApp.Services
             var locked = await _context.Appointments
                 .FromSqlInterpolated($@"
                     SELECT * FROM Appointments
-                    WHERE Status <> 'Cancelled' AND Status <> 'RejectedOutOfHours'
+                    WHERE Status <> 'Cancelled' AND Status <> 'RejectedOutOfHours' AND Status <> 'NoShow'
                       AND AppointmentId <> {exclude}
                       AND (UserId = {userId} OR ClientId = {clientId})
                       AND DateTimeStart < {end}

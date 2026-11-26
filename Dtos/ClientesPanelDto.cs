@@ -5,10 +5,10 @@ namespace AgendaApp.Dtos
     public class ClientesFiltroDto
     {
         public string? Q { get; set; }
-        // todos | nuevos | frecuentes | inactivos | cuenta | faltas | bloqueados
+        // todos | nuevos | frecuentes | inactivos | cuenta | faltas | bloqueados | cumple (próximos 7 días)
         public string? Segment { get; set; }
         public Guid? StaffId { get; set; }
-        // ultima | visitas | gasto | nombre | recientes
+        // ultima | visitas | gasto | nombre | recientes | numero | cumple
         public string? Sort { get; set; }
         public int Page { get; set; } = 1;
         public int Size { get; set; } = 15;
@@ -33,6 +33,26 @@ namespace AgendaApp.Dtos
         public DateTime? NextAppointment { get; set; }
         public string? FavoriteStaff { get; set; }
         public string? FirstSource { get; set; }
+        // Número de cliente (2026-11-26): orden de llegada a la empresa (#1 = el primero), contando a todos los clientes
+        public int Number { get; set; }
+        public byte? BirthDay { get; set; }
+        public byte? BirthMonth { get; set; }
+        // Días para su cumpleaños (0 = hoy; null sin cumpleaños)
+        public int? BirthdayInDays { get; set; }
+    }
+
+    // Inicio: clientes que cumplen años hoy o en los próximos días (GET api/clients/birthdays)
+    public class ClienteCumpleDto
+    {
+        public Guid ClientId { get; set; }
+        public string? Name { get; set; }
+        public string? Phone { get; set; }
+        public byte BirthDay { get; set; }
+        public byte BirthMonth { get; set; }
+        public int InDays { get; set; }
+        public int Visits { get; set; }
+        public DateTime? LastVisit { get; set; }
+        public DateTime? NextAppointment { get; set; }
     }
 
     public class ClientesKpisDto

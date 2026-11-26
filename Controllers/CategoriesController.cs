@@ -39,6 +39,7 @@ namespace AgendaApp.Controllers
             return result.ErrorType switch
             {
                 ServiceErrorType.Conflict => Conflict(result.Error),
+                ServiceErrorType.BadRequest => BadRequest(result.Error),
                 _ => Ok(result.Data)
             };
         }
@@ -58,6 +59,7 @@ namespace AgendaApp.Controllers
             {
                 ServiceErrorType.NotFound => NotFound(result.Error),
                 ServiceErrorType.Conflict => Conflict(result.Error),
+                ServiceErrorType.BadRequest => BadRequest(result.Error),
                 _ => Ok(result.Data)
             };
         }

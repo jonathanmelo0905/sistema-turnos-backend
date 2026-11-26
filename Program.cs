@@ -88,6 +88,7 @@ builder.Services.AddScoped<IBusinessService, BusinessService>();
 builder.Services.AddScoped<IBusinessScheduleService, BusinessScheduleService>();
 builder.Services.AddScoped<IPlanService, PlanService>();
 builder.Services.AddScoped<ISchedulesService, SchedulesService>();
+builder.Services.AddScoped<AlmuerzoService>();
 builder.Services.AddScoped<IUserServicesService, UserServicesService>();
 builder.Services.AddScoped<ICuposService, CuposService>();
 builder.Services.AddScoped<ISuscripcionService, SuscripcionService>();

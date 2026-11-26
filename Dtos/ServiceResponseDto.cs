@@ -13,5 +13,8 @@
         public string? CategoryName { get; set; }
         public bool AllowsSimultaneous { get; set; }
         public bool QuoteOnly { get; set; }
+        // null = como su categoría; All | Women | Men
+        public string? Audience { get; set; }
+        public List<Guid> AlsoCategoryIds { get; set; } = new();
     }
 }

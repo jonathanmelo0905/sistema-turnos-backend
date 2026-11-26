@@ -26,13 +26,16 @@ namespace AgendaApp.Services
                     Name = c.Name,
                     Description = c.Description,
                     Active = c.Active,
-                    ServiceCount = c.Services.Count(s => s.Active)
+                    ServiceCount = c.Services.Count(s => s.Active),
+                    Audience = c.Audience
                 })
                 .ToListAsync();
         }
 
         public async Task<ServiceResult<CategoryResponseDto>> CreateCategoryAsync(Guid businessId, CategorySaveDto dto)
         {
+            if (!ServiceAudience.NormalizarCategoria(dto.Audience, out var audiencia))
+                return ServiceResult<CategoryResponseDto>.BadRequest(ServiceAudience.Invalido);
             var name = dto.Name.Trim();
             if (await NameTakenAsync(businessId, name, null))
                 return ServiceResult<CategoryResponseDto>.Conflict("Ya existe una categoría con ese nombre.");
@@ -43,7 +46,8 @@ namespace AgendaApp.Services
                 BusinessId = businessId,
                 Name = name,
                 Description = Clean(dto.Description),
-                Active = dto.Active
+                Active = dto.Active,
+                Audience = audiencia
             };
 
             _context.Categories.Add(category);
@@ -59,6 +63,8 @@ namespace AgendaApp.Services
             if (category == null)
                 return ServiceResult<CategoryResponseDto>.NotFound("Categoría no encontrada.");
 
+            if (!ServiceAudience.NormalizarCategoria(dto.Audience, out var audiencia))
+                return ServiceResult<CategoryResponseDto>.BadRequest(ServiceAudience.Invalido);
             var name = dto.Name.Trim();
             if (await NameTakenAsync(category.BusinessId, name, categoryId))
                 return ServiceResult<CategoryResponseDto>.Conflict("Ya existe una categoría con ese nombre.");
@@ -66,6 +72,7 @@ namespace AgendaApp.Services
             category.Name = name;
             category.Description = Clean(dto.Description);
             category.Active = dto.Active;
+            category.Audience = audiencia;
             await _context.SaveChangesAsync();
 
             var count = await _context.Services.CountAsync(s => s.CategoryId == categoryId && s.Active);
@@ -95,7 +102,8 @@ namespace AgendaApp.Services
             Name = c.Name,
             Description = c.Description,
             Active = c.Active,
-            ServiceCount = count
+            ServiceCount = count,
+            Audience = c.Audience
         };
     }
 }

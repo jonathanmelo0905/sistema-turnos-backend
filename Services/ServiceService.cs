@@ -37,7 +37,9 @@ namespace AgendaApp.Services
                     CategoryId = s.CategoryId,
                     CategoryName = s.Category != null ? s.Category.Name : null,
                     AllowsSimultaneous = s.AllowsSimultaneous,
-                    QuoteOnly = s.QuoteOnly
+                    QuoteOnly = s.QuoteOnly,
+                    Audience = s.Audience,
+                    AlsoCategoryIds = s.AlsoCategories.Select(x => x.CategoryId).ToList()
                 })
                 .ToListAsync();
         }
@@ -52,6 +54,8 @@ namespace AgendaApp.Services
                 return ServiceResult<ServiceResponseDto>.NotFound("El negocio especificado no existe.");
             if (dto.QuoteOnly && string.IsNullOrWhiteSpace(business.WhatsApp))
                 return ServiceResult<ServiceResponseDto>.BadRequest(SinWhatsApp);
+            if (!ServiceAudience.Normalizar(dto.Audience, out var audiencia))
+                return ServiceResult<ServiceResponseDto>.BadRequest(ServiceAudience.Invalido);
 
             var service = new ServiceEntity
             {
@@ -64,7 +68,10 @@ namespace AgendaApp.Services
                 CategoryId = dto.CategoryId,
                 AllowsSimultaneous = dto.AllowsSimultaneous,
                 QuoteOnly = dto.QuoteOnly,
-                Active = true
+                Audience = audiencia,
+                Active = true,
+                AlsoCategories = (dto.CategoryId == null ? new List<Guid>() : dto.AlsoCategoryIds ?? new())
+                    .Distinct().Select(c => new ServiceExtraCategory { CategoryId = c }).ToList()
             };
 
             // Trabajadores elegidos en la misma modal: se guardan con el servicio (todo o nada)
@@ -118,6 +125,24 @@ namespace AgendaApp.Services
                     return ServiceResult<ServiceResponseDto>.BadRequest(SinWhatsApp);
             }
             if (dto.QuoteOnly.HasValue) service.QuoteOnly = dto.QuoteOnly.Value;
+            if (dto.Audience != null)
+            {
+                if (!ServiceAudience.Normalizar(dto.Audience, out var audiencia))
+                    return ServiceResult<ServiceResponseDto>.BadRequest(ServiceAudience.Invalido);
+                service.Audience = audiencia;
+            }
+            // "También aparece en": se reemplazan (sin categoría principal no hay otras)
+            var actuales = await _context.ServiceExtraCategories.Where(x => x.ServiceId == id).ToListAsync();
+            if (dto.AlsoCategoryIds != null || service.CategoryId == null)
+            {
+                var nuevas = service.CategoryId == null ? new List<Guid>() : (dto.AlsoCategoryIds ?? new()).Distinct().Where(c => c != service.CategoryId).ToList();
+                _context.ServiceExtraCategories.RemoveRange(actuales.Where(x => !nuevas.Contains(x.CategoryId)));
+                foreach (var c in nuevas.Where(c => actuales.All(x => x.CategoryId != c)))
+                    _context.ServiceExtraCategories.Add(new ServiceExtraCategory { ServiceId = id, CategoryId = c });
+            }
+            else
+                // La principal cambió a una que estaba entre las otras: deja de estar repetida
+                _context.ServiceExtraCategories.RemoveRange(actuales.Where(x => x.CategoryId == service.CategoryId));
 
             await _context.SaveChangesAsync();
 
@@ -160,7 +185,9 @@ namespace AgendaApp.Services
                 CategoryId = service.CategoryId,
                 CategoryName = categoryName,
                 AllowsSimultaneous = service.AllowsSimultaneous,
-                QuoteOnly = service.QuoteOnly
+                QuoteOnly = service.QuoteOnly,
+                Audience = service.Audience,
+                AlsoCategoryIds = await _context.ServiceExtraCategories.Where(x => x.ServiceId == service.ServiceId).Select(x => x.CategoryId).ToListAsync()
             };
         }
     }

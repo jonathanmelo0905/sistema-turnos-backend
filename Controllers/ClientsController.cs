@@ -58,6 +58,12 @@ namespace AgendaApp.Controllers
         public async Task<ActionResult<ClientesListaDto>> List([FromQuery] ClientesFiltroDto filtro) =>
             Ok(await _clientService.ListarAsync(_tenant.BusinessId, filtro, await SoloDeAsync()));
 
+        // GET /api/clients/birthdays?days=7 — Inicio: quién cumple años hoy o en los próximos días
+        [HttpGet("birthdays")]
+        [Authorize(Policy = "clients.contacts.view")]
+        public async Task<ActionResult<List<ClienteCumpleDto>>> Birthdays([FromQuery] int days = 7) =>
+            Ok(await _clientService.CumpleanosAsync(_tenant.BusinessId, days, await SoloDeAsync()));
+
         // GET /api/clients/{id}/detail — ficha: datos, cifras, historial y reseñas
         [HttpGet("{clientId:guid}/detail")]
         [Authorize(Policy = "clients.contacts.view")]
