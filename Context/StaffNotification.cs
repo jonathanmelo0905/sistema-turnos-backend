@@ -38,6 +38,12 @@ namespace AgendaApp.Context
         public const string WebBooking = "WebBooking";
         public const string ClientCancelled = "ClientCancelled";
         public const string ClientRescheduled = "ClientRescheduled";
+        // Avisos al profesional en los mismos eventos en que el cliente recibe correo (mientras llega WhatsApp):
+        // turno agendado desde el panel, cambio de hora o cancelación hechos por el equipo, y recordatorio de 24 h / 2 h
+        public const string NewAppointment = "NewAppointment";
+        public const string AppointmentMoved = "AppointmentMoved";
+        public const string AppointmentCancelled = "AppointmentCancelled";
+        public const string UpcomingAppointment = "UpcomingAppointment";
         public const string OutOfHours = "OutOfHours";
         public const string TimeOffRequested = "TimeOffRequested";
         public const string TimeOffReviewed = "TimeOffReviewed";

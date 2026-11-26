@@ -414,7 +414,8 @@ namespace AgendaApp.Controllers
         {
             if (!_env.IsDevelopment()) return NotFound();
             var emails = await _reminders.AutomaticosAsync();
-            return Ok(new { emails, created = await _reminders.GenerarAsync() });
+            var created = await _reminders.GenerarAsync();
+            return Ok(new { emails, created, professionals = await _reminders.ProfesionalesAsync() });
         }
 
         // Aprobar / rechazar turnos fuera de horario: quien tenga flexibility.approve; el colaborador

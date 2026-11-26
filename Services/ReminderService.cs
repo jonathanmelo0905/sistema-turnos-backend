@@ -13,6 +13,9 @@ namespace AgendaApp.Services
         // Recordatorios automáticos por correo (24 h y 2 h antes, según la empresa). Devuelve cuántos encoló.
         Task<int> AutomaticosAsync(CancellationToken ct = default);
 
+        // Aviso en la campanita del profesional en los mismos momentos (24 h y 2 h antes). Devuelve cuántos creó.
+        Task<int> ProfesionalesAsync(CancellationToken ct = default);
+
         // Registra el recordatorio (WhatsApp: ya lo abrió el colaborador; Email: lo envía aquí)
         Task<ServiceResult<AppointmentDto>> RecordarAsync(Guid businessId, Guid id, Guid byUserId, string channel);
     }
@@ -134,6 +137,63 @@ namespace AgendaApp.Services
             return n;
         }
 
+        // Mismos momentos que el recordatorio automático del cliente (24 h y 2 h, según la empresa y con las mismas
+        // reglas de antelación), pero a la campanita del profesional y aunque el cliente no tenga correo.
+        // Sin columnas propias: el aviso UpcomingAppointment del turno es la marca (uno posterior al último cambio
+        // = ya se avisó el de 24 h; uno dentro de las 2 h previas = ya se avisó el de 2 h).
+        public async Task<int> ProfesionalesAsync(CancellationToken ct = default)
+        {
+            var ahora = DateTime.Now;
+            var hasta = ahora.AddHours(24);
+            var candidatos = await _context.Appointments.AsNoTracking()
+                .Where(a => a.DateTimeStart > ahora && a.DateTimeStart <= hasta
+                    && Activos.Contains(a.Status) && a.Business.Status == BusinessStatus.Approved
+                    && (a.Business.AutoReminder24h || a.Business.AutoReminder2h))
+                .Select(a => new
+                {
+                    a.AppointmentId, a.BusinessId, a.UserId, a.DateTimeStart, a.CreatedAt,
+                    a.Business.AutoReminder24h, a.Business.AutoReminder2h,
+                    Cliente = a.Client.Name, Servicio = a.Service.Name,
+                    UltimoCambio = a.History.Where(h => h.Action == "Rescheduled" || h.Action == "Reassigned")
+                        .Max(h => (DateTime?)h.At),
+                    UltimoAviso = _context.StaffNotifications
+                        .Where(n => n.AppointmentId == a.AppointmentId && n.Type == NotificationTypes.UpcomingAppointment)
+                        .Max(n => (DateTime?)n.CreatedAt)
+                })
+                .ToListAsync(ct);
+
+            static DateTime Local(DateTime utc) => DateTime.SpecifyKind(utc, DateTimeKind.Utc).ToLocalTime();
+            var n = 0;
+            foreach (var c in candidatos)
+            {
+                var desdeUtc = c.UltimoCambio is { } u && u > c.CreatedAt ? u : c.CreatedAt;
+                var desde = Local(desdeUtc);
+                var antelacion = c.DateTimeStart - desde;
+                var falta = c.DateTimeStart - ahora;
+                var avisado = c.UltimoAviso is { } x ? Local(x) : (DateTime?)null;
+                // Un aviso anterior al último cambio de hora o de profesional ya no cuenta
+                if (avisado < desde) avisado = null;
+
+                string? titulo = null;
+                if (c.AutoReminder2h && falta <= TimeSpan.FromHours(2))
+                {
+                    if (antelacion > TimeSpan.FromHours(3) && !(avisado >= c.DateTimeStart.AddHours(-2)))
+                        titulo = $"En 2 horas: {c.Cliente}";
+                }
+                else if (c.AutoReminder24h && antelacion >= TimeSpan.FromHours(24) && avisado == null)
+                {
+                    titulo = c.DateTimeStart.Date == ahora.Date ? $"Hoy: {c.Cliente}" : $"Mañana: {c.Cliente}";
+                }
+                if (titulo == null) continue;
+
+                await _notifications.NotifyAsync(c.BusinessId, new[] { c.UserId }, NotificationTypes.UpcomingAppointment,
+                    titulo, $"{c.Servicio} a las {c.DateTimeStart:h:mm tt}", $"turnos?fecha={c.DateTimeStart:yyyy-MM-dd}", c.AppointmentId);
+                n++;
+            }
+            if (n > 0) await _context.SaveChangesAsync(ct);
+            return n;
+        }
+
         public async Task<ServiceResult<AppointmentDto>> RecordarAsync(Guid businessId, Guid id, Guid byUserId, string channel)
         {
             var canal = channel?.Trim();
@@ -202,7 +262,9 @@ namespace AgendaApp.Services
                     var servicio = scope.ServiceProvider.GetRequiredService<IReminderService>();
                     var correos = await servicio.AutomaticosAsync(stoppingToken);
                     var n = await servicio.GenerarAsync(stoppingToken);
-                    if (correos > 0 || n > 0) _log.LogInformation("Recordatorios: {C} correos automáticos y {N} avisos en la campanita.", correos, n);
+                    var pro = await servicio.ProfesionalesAsync(stoppingToken);
+                    if (correos > 0 || n > 0 || pro > 0)
+                        _log.LogInformation("Recordatorios: {C} correos automáticos, {N} avisos para recordar y {P} avisos de próximo turno.", correos, n, pro);
                 }
                 catch (OperationCanceledException) { break; }
                 catch (Exception ex) { _log.LogError(ex, "Falló la generación de recordatorios."); }

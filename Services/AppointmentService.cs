@@ -354,6 +354,10 @@ namespace AgendaApp.Services
             if (source == "Web")
                 await _notify.NotifyAsync(businessId, (await _notify.OwnersAsync(businessId)).Concat(personas),
                     NotificationTypes.WebBooking, $"Nueva reserva en línea: {clienteNombre}", $"{nombres} · {cuando}", enlace, primero.AppointmentId, byUserId);
+            else if (!expres)
+                // Agendado desde el panel por otra persona: el profesional se entera (el cliente recibe la confirmación)
+                await _notify.NotifyAsync(businessId, personas, NotificationTypes.NewAppointment,
+                    $"Nuevo turno: {clienteNombre}", $"{nombres} · {cuando}", enlace, primero.AppointmentId, byUserId);
             if (fueraDeHorario[0])
                 await _notify.NotifyAsync(businessId, (await _notify.WithPermissionAsync(businessId, PermissionCodes.FlexibilityApprove)).Concat(personas),
                     NotificationTypes.OutOfHours, "Turno fuera de horario por aprobar", $"{clienteNombre} · {nombres} · {cuando}", enlace, primero.AppointmentId, byUserId);
@@ -493,6 +497,18 @@ namespace AgendaApp.Services
                     .Select(x => new { Cliente = x.Client.Name, Servicio = x.Service.Name }).FirstAsync();
                 await _notify.NotifyAsync(businessId, new[] { newUserId }, NotificationTypes.Reassigned,
                     $"Te asignaron un turno: {info.Cliente}", $"{info.Servicio} · {start:dddd d 'de' MMMM, h:mm tt}",
+                    $"turnos?fecha={start:yyyy-MM-dd}", id, byUserId);
+                await _notify.NotifyAsync(businessId, new[] { oldUser }, NotificationTypes.AppointmentMoved,
+                    $"Un turno tuyo pasó a otra persona: {info.Cliente}", $"{info.Servicio} · era el {oldStart:dddd d 'de' MMMM, h:mm tt}",
+                    $"turnos?fecha={oldStart:yyyy-MM-dd}", id, byUserId);
+            }
+            else if (!porCliente)
+            {
+                // Lo movió el equipo: el profesional se entera del cambio de hora (el cliente recibe el correo)
+                var info = await _context.Appointments.Where(x => x.AppointmentId == id)
+                    .Select(x => new { Cliente = x.Client.Name, Servicio = x.Service.Name }).FirstAsync();
+                await _notify.NotifyAsync(businessId, new[] { newUserId }, NotificationTypes.AppointmentMoved,
+                    $"Cambió la hora de tu turno: {info.Cliente}", $"{info.Servicio} · ahora {start:dddd d 'de' MMMM, h:mm tt} (antes {oldStart:dddd d, h:mm tt})",
                     $"turnos?fecha={start:yyyy-MM-dd}", id, byUserId);
             }
 
@@ -973,6 +989,9 @@ namespace AgendaApp.Services
                     if (t.Status != AppointmentStatus.PendingOutOfHours) t.Status = AppointmentStatus.Pending;
                     AddHistory(t.AppointmentId, "Rescheduled", oldStatus, t.Status, byUserId,
                         $"Corrido {minutos} min por cambio de servicio del turno anterior · Antes: {oldStart:dd/MM/yyyy HH:mm}");
+                    await _notify.NotifyAsync(businessId, new[] { t.UserId }, NotificationTypes.AppointmentMoved,
+                        "Se corrió la hora de tu turno", $"Ahora a las {ini:h:mm tt} (antes {oldStart:h:mm tt}) por un cambio de servicio del turno anterior",
+                        $"turnos?fecha={ini:yyyy-MM-dd}", t.AppointmentId, byUserId);
 
                     if (dto.Notify == "Email" && fila.HasEmail)
                         porCorreo.Add((t.AppointmentId, oldStart));
@@ -1103,6 +1122,15 @@ namespace AgendaApp.Services
                 await _notify.NotifyAsync(businessId, (await _notify.OwnersAsync(businessId)).Append(a.UserId), NotificationTypes.ClientCancelled,
                     $"{info.Cliente} canceló su turno", $"{info.Servicio} · {a.DateTimeStart:dddd d 'de' MMMM, h:mm tt}. {dto.Note}",
                     $"turnos?fecha={a.DateTimeStart:yyyy-MM-dd}", id);
+            }
+            else if (to == AppointmentStatus.Cancelled)
+            {
+                // Lo canceló el equipo: el profesional se entera (el cliente recibe el correo)
+                var info = await _context.Appointments.Where(x => x.AppointmentId == id)
+                    .Select(x => new { Cliente = x.Client.Name, Servicio = x.Service.Name }).FirstAsync();
+                await _notify.NotifyAsync(businessId, new[] { a.UserId }, NotificationTypes.AppointmentCancelled,
+                    $"Se canceló tu turno: {info.Cliente}", $"{info.Servicio} · {a.DateTimeStart:dddd d 'de' MMMM, h:mm tt}. {dto.Note}",
+                    $"turnos?fecha={a.DateTimeStart:yyyy-MM-dd}", id, byUserId);
             }
             if (to == AppointmentStatus.InProgress) a.StartedAt = now;
             if (to == AppointmentStatus.Completed) a.CompletedAt = now;
