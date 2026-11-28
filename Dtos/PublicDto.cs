@@ -105,6 +105,8 @@ namespace AgendaApp.Dtos
         public bool QuoteOnly { get; set; }
         // Para quién es en la práctica (el del servicio o el de su categoría): Women | Men | null = para todos
         public string? Audience { get; set; }
+        // Jornadas en que se reserva en línea (Mañana 1, Tarde 2, Noche 4; 7 = todas)
+        public byte AllowedShifts { get; set; } = 7;
         // "También aparece en" (categorías activas)
         public List<Guid> AlsoCategoryIds { get; set; } = new();
         public Guid? CategoryId { get; set; }

@@ -137,6 +137,10 @@ namespace AgendaApp.Controllers
         {
             if (!ModelState.IsValid) return BadRequest(ModelState);
             if (await SinPermisoParaAgendar(dto.UserId) is { } sinAgendar) return sinAgendar;
+            // Ajustar el tiempo al agendar: mismo permiso que «Ajustar duración» (gestionar el equipo no lo reemplaza)
+            if (dto.DurationMin is int pedida && await _availability.DuracionServicioAsync(_tenant.BusinessId, dto.ServiceId) is int delServicio
+                && pedida != delServicio && !await _tenant.HasPermissionAsync(PermissionCodes.AppointmentsAdjustDuration))
+                return StatusCode(403, new { message = "No tienes permiso para ajustar la duración de los turnos. Pídeselo al dueño en Equipo › Permisos." });
 
             var actualizarContacto = await _tenant.HasPermissionAsync(PermissionCodes.ClientsContactsView);
             return Map(await _appointments.BookAsync(_tenant.BusinessId, _tenant.UserId, "Mostrador", dto, actualizarContacto));
@@ -250,6 +254,47 @@ namespace AgendaApp.Controllers
             if (await SinPermisoPropio(PermissionCodes.AppointmentsTransfer) is { } sinCeder) return sinCeder;
 
             return Map(await _appointments.ChangeProfessionalAsync(_tenant.BusinessId, id, _tenant.UserId, dto));
+        }
+
+        // Intercambiar turnos (2026-11-28): appointments.swap siempre (gestionar el equipo no lo reemplaza; el dueño sí lo
+        // tiene) y poder modificar los turnos de las dos personas (los del dueño solo otro dueño).
+        private async Task<ActionResult?> SinPermisoIntercambio(Guid duenoDelTurno)
+        {
+            if (await SinPermisoSobre(duenoDelTurno) is { } prohibido) return prohibido;
+            if (!await _tenant.HasPermissionAsync(PermissionCodes.AppointmentsSwap))
+                return StatusCode(403, new { message = "No tienes permiso para intercambiar turnos. Pídeselo al dueño en Equipo › Permisos." });
+            return null;
+        }
+
+        // GET /api/appointments/{id}/swap/options — turnos de otras personas que se cruzan con este y si se pueden intercambiar
+        [HttpGet("{id:guid}/swap/options")]
+        public async Task<ActionResult<List<SwapOptionDto>>> SwapOptions(Guid id)
+        {
+            var actual = await _appointments.GetDetailAsync(_tenant.BusinessId, id);
+            if (actual == null) return NotFound();
+            if (await SinPermisoIntercambio(actual.UserId) is { } prohibido) return prohibido;
+
+            var r = await _appointments.SwapOptionsAsync(_tenant.BusinessId, id);
+            if (!r.Success) return r.ErrorType == ServiceErrorType.NotFound ? NotFound(r.Error) : BadRequest(r.Error);
+            // Solo los turnos de personas que quien llama puede gestionar (los del dueño, solo otro dueño)
+            var lista = new List<SwapOptionDto>();
+            foreach (var o in r.Data!)
+                if (!await _tenant.EsDuenoAjenoAsync(o.UserId)) lista.Add(o);
+            return Ok(lista);
+        }
+
+        // POST /api/appointments/{id}/swap { otherAppointmentId, note } — los dos turnos cambian de persona, misma hora
+        [HttpPost("{id:guid}/swap")]
+        public async Task<ActionResult<AppointmentDto>> Swap(Guid id, [FromBody] SwapAppointmentsDto dto)
+        {
+            if (!ModelState.IsValid) return BadRequest(ModelState);
+            var actual = await _appointments.GetDetailAsync(_tenant.BusinessId, id);
+            var otro = await _appointments.GetDetailAsync(_tenant.BusinessId, dto.OtherAppointmentId);
+            if (actual == null || otro == null) return NotFound("Turno no encontrado.");
+            if (await SinPermisoIntercambio(actual.UserId) is { } prohibido) return prohibido;
+            if (await SinPermisoSobre(otro.UserId) is { } prohibidoOtro) return prohibidoOtro;
+
+            return Map(await _appointments.SwapAsync(_tenant.BusinessId, id, _tenant.UserId, dto));
         }
 
         // POST /api/appointments/{id}/change-service/preview { serviceId } — calcula sin guardar

@@ -87,6 +87,7 @@ namespace AgendaApp.Services
                     // A cotizar (§5.4): el precio base no sale a la web
                     Price = s.QuoteOnly ? null : s.Price,
                     QuoteOnly = s.QuoteOnly,
+                    AllowedShifts = s.AllowedShifts,
                     // Efectivo (ServiceAudience.Efectivo): el del servicio o, si sigue a su categoría (null), el de ella
                     Audience = s.Audience == ServiceAudience.All ? null
                         : s.Audience ?? (s.Category != null && s.Category.Active ? s.Category.Audience : null),
@@ -318,7 +319,9 @@ namespace AgendaApp.Services
                     huecos[p] = d?.Slots.Select(s => (s.Start.TimeOfDay, s.End.Date > dia ? TimeSpan.FromDays(1) : s.End.TimeOfDay)).ToList() ?? new();
                 }
                 var inicios = personas.SelectMany(p => IntervaloReservas.Inicios(huecos[p], masCorto, paso));
-                var opciones = Itinerarios.Buscar(pasos, huecos, maxSeguidos, inicios);
+                // Cada servicio empieza en una jornada en que la web lo deja reservar (si no, se prueba otro orden)
+                var opciones = Itinerarios.Buscar(pasos, huecos, maxSeguidos, inicios,
+                    (i, ini) => JornadasServicio.Permite(v.Servicios[i].AllowedShifts, ini));
                 if (opciones.Count == 0) continue;
                 r.Days.Add(new ExperienciaDiaDto
                 {

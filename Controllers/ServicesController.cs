@@ -55,7 +55,7 @@ namespace AgendaApp.Controllers
                     return StatusCode(403, new { message = "No tienes permiso para asignar servicios a otras personas del equipo." });
             }
 
-            var result = await _serviceService.CreateServiceAsync(dto);
+            var result = await _serviceService.CreateServiceAsync(dto, _tenant.UserId);
 
             return result.ErrorType switch
             {
@@ -79,7 +79,7 @@ namespace AgendaApp.Controllers
                 return BadRequest("La categoría no pertenece a tu empresa.");
             if (await OtrasCategoriasInvalidas(dto.CategoryId, dto.AlsoCategoryIds) is { } malas) return BadRequest(malas);
 
-            var result = await _serviceService.UpdateServiceAsync(id, dto);
+            var result = await _serviceService.UpdateServiceAsync(id, dto, _tenant.UserId);
 
             return result.ErrorType switch
             {
@@ -107,7 +107,7 @@ namespace AgendaApp.Controllers
             if (!await _tenant.ServiceInBusinessAsync(id))
                 return NotFound("Servicio no encontrado.");
 
-            var result = await _serviceService.DeactivateServiceAsync(id);
+            var result = await _serviceService.DeactivateServiceAsync(id, _tenant.UserId);
 
             return result.ErrorType switch
             {

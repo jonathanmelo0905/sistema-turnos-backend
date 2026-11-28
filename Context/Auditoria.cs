@@ -118,6 +118,7 @@ namespace AgendaApp.Context
         public const string Payout = "Payout";
         public const string ClosureAdjustment = "ClosureAdjustment";
         public const string PersonalData = "PersonalData";
+        public const string Service = "Service";       // 2026-11-28: crear, editar o desactivar un servicio (precio, duración, jornadas…)
         public const string Promotion = "Promotion";   // P2: crear, editar o activar una promoción (cambia precios futuros)
         public const string GiftCard = "GiftCard";     // P5: crear, vender, usar, devolver, vencer o anular una tarjeta de regalo
         public const string Export = "Export";         // T16: exportación para el contador (con el hash del manifiesto)

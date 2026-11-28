@@ -49,7 +49,7 @@ namespace AgendaApp.Controllers
         [EnableRateLimiting(RateLimitPolicies.PublicoLectura)]
         public async Task<ActionResult<List<StaffAvailabilityDto>>> GetServiceAvailability(
             [FromQuery] Guid businessId, [FromQuery] Guid? serviceId, [FromQuery] DateTime date, [FromQuery] Guid? excludeAppointmentId,
-            [FromQuery] string? serviceIds, [FromQuery] Guid? clientId)
+            [FromQuery] string? serviceIds, [FromQuery] Guid? clientId, [FromQuery] int? durationMin)
         {
             var publico = User.Identity?.IsAuthenticated != true;
             // serviceIds=a,b,c: servicios seguidos con la misma persona (bloque continuo, máx. 4)
@@ -67,9 +67,18 @@ namespace AgendaApp.Controllers
             }
             var principal = bloque?.FirstOrDefault() ?? serviceId;
             if (principal == null) return BadRequest("Falta el servicio.");
+            // durationMin solo con sesión, un servicio y sin reprogramar: ajustar el tiempo al agendar desde el panel
+            int? ajustada = null;
+            if (durationMin is int pedida && !publico && bloque == null && excludeAppointmentId == null)
+            {
+                var delServicio = await _availabilityService.DuracionServicioAsync(businessId, principal.Value);
+                if (delServicio == null) return NotFound("El servicio no existe o está desactivado.");
+                if (AppointmentService.MotivoDuracionInvalida(pedida, delServicio.Value) is { } motivo) return BadRequest(motivo);
+                ajustada = pedida;
+            }
             // clientId solo con sesión (panel): sus turnos con la misma persona no exigen el margen
             var result = await _availabilityService.GetServiceAvailabilityAsync(businessId, principal.Value, date, publico, excludeAppointmentId,
-                bloque, publico ? null : clientId);
+                bloque, publico ? null : clientId, ajustada);
             return result.ErrorType switch
             {
                 ServiceErrorType.NotFound => NotFound(result.Error),

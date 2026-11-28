@@ -136,6 +136,11 @@ namespace AgendaApp.Dtos
         // Código promocional (P2); las promociones automáticas del panel se aplican solas
         [MaxLength(30)]
         public string? PromoCode { get; set; }
+
+        // Ajustar el tiempo al agendar (2026-11-28, solo panel y un servicio): minutos de 5 en 5, hasta el doble del
+        // servicio. Distinto de la duración del servicio exige appointments.adjustduration. El precio no cambia.
+        [Range(5, 1440)]
+        public int? DurationMin { get; set; }
     }
 
     // Turno exprés desde el panel: cliente que llega sin reserva, solo hoy, con el nombre y el teléfono opcional
@@ -196,6 +201,32 @@ namespace AgendaApp.Dtos
 
         [MaxLength(250)]
         public string? Note { get; set; }
+    }
+
+    // Intercambiar este turno con otro que se cruza (2026-11-28): cada uno conserva su hora y pasa a la otra persona
+    public class SwapAppointmentsDto
+    {
+        [Required]
+        public Guid OtherAppointmentId { get; set; }
+
+        [MaxLength(250)]
+        public string? Note { get; set; }
+    }
+
+    // Un turno de otra persona que se cruza con este y si se pueden intercambiar (Reason dice por qué no)
+    public class SwapOptionDto
+    {
+        public Guid AppointmentId { get; set; }
+        public Guid UserId { get; set; }
+        public string UserName { get; set; } = "";
+        public string? PhotoUrl { get; set; }
+        public string ClientName { get; set; } = "";
+        public string ServiceName { get; set; } = "";
+        public DateTime Start { get; set; }
+        public DateTime End { get; set; }
+        public string Status { get; set; } = "";
+        public bool Available { get; set; }
+        public string? Reason { get; set; }
     }
 
     // Ajustar la duración de un turno abierto (la profesional valoró y sabe cuánto tarda): el resto queda libre

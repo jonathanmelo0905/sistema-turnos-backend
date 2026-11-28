@@ -19,6 +19,8 @@ namespace AgendaApp.Services
         // Cambiar solo el profesional con la misma hora (aunque ya haya pasado, si es de hoy)
         Task<ServiceResult<List<ProfessionalOptionDto>>> ProfessionalOptionsAsync(Guid businessId, Guid id);
         Task<ServiceResult<AppointmentDto>> ChangeProfessionalAsync(Guid businessId, Guid id, Guid byUserId, ChangeProfessionalDto dto);
+        Task<ServiceResult<List<SwapOptionDto>>> SwapOptionsAsync(Guid businessId, Guid id);
+        Task<ServiceResult<AppointmentDto>> SwapAsync(Guid businessId, Guid id, Guid byUserId, SwapAppointmentsDto dto);
 
         // Ajustar la duración de un turno abierto (hasta la agendada): el resto queda libre en la agenda y en la web
         Task<ServiceResult<AppointmentDto>> AdjustDurationAsync(Guid businessId, Guid id, Guid byUserId, AppointmentDurationDto dto);

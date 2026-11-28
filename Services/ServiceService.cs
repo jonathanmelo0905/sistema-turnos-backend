@@ -1,5 +1,6 @@
 ﻿using AgendaApp.Context;
 using AgendaApp.Dtos;
+using AgendaApp.Services.Auditoria;
 using Microsoft.EntityFrameworkCore;
 using ServiceEntity = AgendaApp.Context.Service;
 using UserServiceEntity = AgendaApp.Context.UserService;
@@ -10,15 +11,24 @@ namespace AgendaApp.Services
     {
         private readonly AgendaProDbContext _context;
         private readonly ILogger<ServiceService> _logger;
+        private readonly IAuditoria _audit;
 
         private const string SinWhatsApp =
             "Para usar «Precio a cotizar» primero agrega el WhatsApp de tu empresa en Contacto: el botón Cotizar lleva a ese número.";
 
-        public ServiceService(AgendaProDbContext context, ILogger<ServiceService> logger)
+        public ServiceService(AgendaProDbContext context, ILogger<ServiceService> logger, IAuditoria audit)
         {
             _context = context;
             _logger = logger;
+            _audit = audit;
         }
+
+        // Lo que queda en la bitácora al crear, editar o desactivar (2026-11-28: quién cambió precio, duración, jornadas…)
+        private static object Foto(ServiceEntity s) => new
+        {
+            s.Name, s.DurationMin, s.Price, s.Active, s.CategoryId, s.AllowsSimultaneous, s.QuoteOnly, s.Audience,
+            AllowedShifts = JornadasServicio.Normal(s.AllowedShifts)
+        };
 
         public async Task<List<ServiceResponseDto>> GetServicesAsync(Guid businessId)
         {
@@ -39,12 +49,13 @@ namespace AgendaApp.Services
                     AllowsSimultaneous = s.AllowsSimultaneous,
                     QuoteOnly = s.QuoteOnly,
                     Audience = s.Audience,
+                    AllowedShifts = s.AllowedShifts,
                     AlsoCategoryIds = s.AlsoCategories.Select(x => x.CategoryId).ToList()
                 })
                 .ToListAsync();
         }
 
-        public async Task<ServiceResult<ServiceResponseDto>> CreateServiceAsync(ServiceCreateDto dto)
+        public async Task<ServiceResult<ServiceResponseDto>> CreateServiceAsync(ServiceCreateDto dto, Guid? byUserId = null)
         {
             var business = await _context.Businesses
                 .Where(b => b.BusinessId == dto.BusinessId)
@@ -56,6 +67,8 @@ namespace AgendaApp.Services
                 return ServiceResult<ServiceResponseDto>.BadRequest(SinWhatsApp);
             if (!ServiceAudience.Normalizar(dto.Audience, out var audiencia))
                 return ServiceResult<ServiceResponseDto>.BadRequest(ServiceAudience.Invalido);
+            if (!JornadasServicio.Normalizar(dto.AllowedShifts, out var jornadas))
+                return ServiceResult<ServiceResponseDto>.BadRequest(JornadasServicio.Invalido);
 
             var service = new ServiceEntity
             {
@@ -69,6 +82,7 @@ namespace AgendaApp.Services
                 AllowsSimultaneous = dto.AllowsSimultaneous,
                 QuoteOnly = dto.QuoteOnly,
                 Audience = audiencia,
+                AllowedShifts = jornadas,
                 Active = true,
                 AlsoCategories = (dto.CategoryId == null ? new List<Guid>() : dto.AlsoCategoryIds ?? new())
                     .Distinct().Select(c => new ServiceExtraCategory { CategoryId = c }).ToList()
@@ -94,6 +108,8 @@ namespace AgendaApp.Services
             _context.Services.Add(service);
             foreach (var userId in userIds)
                 _context.UserServices.Add(new UserServiceEntity { UserId = userId, ServiceId = service.ServiceId });
+            _audit.Registrar(service.BusinessId, byUserId, AuditEntities.Service, service.ServiceId, AuditActions.Create,
+                despues: Foto(service));
             await _context.SaveChangesAsync();
 
             _logger.LogInformation("Servicio {ServiceId} creado para negocio {BusinessId}; asignado a {Asignados} persona(s).",
@@ -102,11 +118,13 @@ namespace AgendaApp.Services
             return ServiceResult<ServiceResponseDto>.Ok(await ToDtoAsync(service));
         }
 
-        public async Task<ServiceResult<ServiceResponseDto>> UpdateServiceAsync(Guid id, ServiceUpdateDto dto)
+        public async Task<ServiceResult<ServiceResponseDto>> UpdateServiceAsync(Guid id, ServiceUpdateDto dto, Guid? byUserId = null)
         {
             var service = await _context.Services.FindAsync(id);
             if (service == null)
                 return ServiceResult<ServiceResponseDto>.NotFound("Servicio no encontrado.");
+            var antes = Foto(service);
+            var antesJson = System.Text.Json.JsonSerializer.Serialize(antes);
 
             service.Name = dto.Name.Trim();
             service.Description = dto.Description;
@@ -131,6 +149,12 @@ namespace AgendaApp.Services
                     return ServiceResult<ServiceResponseDto>.BadRequest(ServiceAudience.Invalido);
                 service.Audience = audiencia;
             }
+            if (dto.AllowedShifts != null)
+            {
+                if (!JornadasServicio.Normalizar(dto.AllowedShifts, out var jornadas))
+                    return ServiceResult<ServiceResponseDto>.BadRequest(JornadasServicio.Invalido);
+                service.AllowedShifts = jornadas;
+            }
             // "También aparece en": se reemplazan (sin categoría principal no hay otras)
             var actuales = await _context.ServiceExtraCategories.Where(x => x.ServiceId == id).ToListAsync();
             if (dto.AlsoCategoryIds != null || service.CategoryId == null)
@@ -144,6 +168,11 @@ namespace AgendaApp.Services
                 // La principal cambió a una que estaba entre las otras: deja de estar repetida
                 _context.ServiceExtraCategories.RemoveRange(actuales.Where(x => x.CategoryId == service.CategoryId));
 
+            // Solo si cambió algo de lo que se registra (guardar sin cambios no llena la bitácora)
+            var despues = Foto(service);
+            if (System.Text.Json.JsonSerializer.Serialize(despues) != antesJson)
+                _audit.Registrar(service.BusinessId, byUserId, AuditEntities.Service, service.ServiceId, AuditActions.Update,
+                    antes: antes, despues: despues);
             await _context.SaveChangesAsync();
 
             _logger.LogInformation("Servicio {ServiceId} actualizado.", id);
@@ -151,13 +180,17 @@ namespace AgendaApp.Services
             return ServiceResult<ServiceResponseDto>.Ok(await ToDtoAsync(service));
         }
 
-        public async Task<ServiceResult<bool>> DeactivateServiceAsync(Guid id)
+        public async Task<ServiceResult<bool>> DeactivateServiceAsync(Guid id, Guid? byUserId = null)
         {
             var service = await _context.Services.FindAsync(id);
             if (service == null)
                 return ServiceResult.NotFound("Servicio no encontrado.");
 
+            var antes = Foto(service);
             service.Active = false;
+            if (antes.ToString() != Foto(service).ToString())
+                _audit.Registrar(service.BusinessId, byUserId, AuditEntities.Service, service.ServiceId, AuditActions.Update,
+                    antes: antes, despues: Foto(service));
             await _context.SaveChangesAsync();
 
             _logger.LogInformation("Servicio {ServiceId} desactivado.", id);
@@ -187,6 +220,7 @@ namespace AgendaApp.Services
                 AllowsSimultaneous = service.AllowsSimultaneous,
                 QuoteOnly = service.QuoteOnly,
                 Audience = service.Audience,
+                AllowedShifts = service.AllowedShifts,
                 AlsoCategoryIds = await _context.ServiceExtraCategories.Where(x => x.ServiceId == service.ServiceId).Select(x => x.CategoryId).ToListAsync()
             };
         }

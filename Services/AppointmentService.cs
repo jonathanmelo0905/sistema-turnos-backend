@@ -206,6 +206,15 @@ namespace AgendaApp.Services
             if (!clientResult.Success) return ServiceResult<List<AppointmentDto>>.BadRequest(clientResult.Error!);
             var clientId = clientResult.Data;
 
+            // Duración ajustada al agendar (2026-11-28, solo panel y un servicio): el precio no cambia
+            int? ajustada = null;
+            if (dto.DurationMin is int pedida && source != "Web" && !expres && !varios && !itinerario && pedida != servicios[0].DurationMin)
+            {
+                if (MotivoDuracionInvalida(pedida, servicios[0].DurationMin) is { } motivo)
+                    return ServiceResult<List<AppointmentDto>>.BadRequest(motivo);
+                ajustada = pedida;
+            }
+
             var ahoraLocal = DateTime.Now;
             if (yaFinalizo && (!expres || ahoraLocal < dto.Start.AddMinutes(servicios[0].DurationMin * 0.8)))
                 return ServiceResult<List<AppointmentDto>>.BadRequest("Solo se registra como finalizado si ya pasó al menos el 80 % del tiempo del servicio.");
@@ -221,8 +230,9 @@ namespace AgendaApp.Services
                     if (i > 0 && inicioPaso != t) return ServiceResult<List<AppointmentDto>>.BadRequest("Los servicios deben quedar seguidos, uno tras otro.");
                     t = inicioPaso;
                 }
-                tramos.Add((sv, t, t.AddMinutes(sv.DurationMin), pasos[i].UserId));
-                t = t.AddMinutes(sv.DurationMin);
+                var dur = ajustada ?? sv.DurationMin;
+                tramos.Add((sv, t, t.AddMinutes(dur), pasos[i].UserId));
+                t = t.AddMinutes(dur);
             }
             // En varios, el error dice qué tramo falló
             string Tramo((Service Servicio, DateTime Ini, DateTime Fin, Guid User) x, string msg) =>
@@ -270,7 +280,7 @@ namespace AgendaApp.Services
 
                 // Horas Valle: el descuento lo calcula siempre el servidor (no se confía en el del cliente).
                 // Un servicio a cotizar (REGLAS §5.4) va al precio base, sin Horas Valle ni promociones.
-                var valle = outOfHours || service.QuoteOnly ? null : await _valley.QuoteAsync(businessId, start, service.DurationMin);
+                var valle = outOfHours || service.QuoteOnly ? null : await _valley.QuoteAsync(businessId, start, (int)(end - start).TotalMinutes);
 
                 // Promociones (P2): con código o automáticas del canal, ya con el bloqueo de la empresa tomado.
                 // Una por turno (REGLAS §12.1): en servicios seguidos se intenta en cada uno.
@@ -305,6 +315,9 @@ namespace AgendaApp.Services
                     serviceId = service.ServiceId,
                     DateTimeStart = start,
                     DateTimeEnd = end,
+                    // Agendado más corto que el servicio: el fin del servicio queda como agendado (se puede volver con
+                    // «Ajustar duración», igual que un turno acortado después)
+                    ScheduledEnd = ajustada < service.DurationMin ? start.AddMinutes(service.DurationMin) : null,
                     Notes = string.IsNullOrWhiteSpace(dto.Notes) ? null : dto.Notes.Trim(),
                     Source = source,
                     CreatedByUserId = byUserId,
@@ -322,6 +335,9 @@ namespace AgendaApp.Services
                     : outOfHours ? "Fuera del horario del colaborador: requiere aprobación."
                     : varios ? $"{(itinerario ? "Experiencia completa" : "Servicios seguidos")} ({k + 1} de {tramos.Count}): {string.Join(" + ", servicios.Select(x => x.Name))}."
                     : null);
+                if (ajustada is int minAjustados)
+                    AddHistory(appointment.AppointmentId, "DurationAdjusted", appointment.Status, appointment.Status, byUserId,
+                        $"Agendado con duración ajustada: {TextoMinutos(minAjustados)} (el servicio dura {TextoMinutos(service.DurationMin)}).");
                 if (yaFinalizo)
                 {
                     // Se prestó antes de registrarlo: inicio en su hora y fin real (sin pasar de ahora)
@@ -377,6 +393,18 @@ namespace AgendaApp.Services
             foreach (var a in creados) lista.Add((await GetDetailAsync(businessId, a.AppointmentId))!);
             return ServiceResult<List<AppointmentDto>>.Ok(lista);
         }
+
+        // Ajustar el tiempo al agendar: de 5 en 5 min, entre 5 min y el doble de lo que dura el servicio
+        public static string? MotivoDuracionInvalida(int minutos, int duracionServicio)
+        {
+            if (minutos < 5 || minutos % 5 != 0) return "La duración va de 5 en 5 minutos.";
+            if (minutos > duracionServicio * 2) return $"La duración no puede pasar del doble del servicio ({TextoMinutos(duracionServicio * 2)}).";
+            return null;
+        }
+
+        // 90 → "1 h 30 min"; 120 → "2 h"; 45 → "45 min"
+        public static string TextoMinutos(int min) =>
+            min < 60 ? $"{min} min" : min % 60 == 0 ? $"{min / 60} h" : $"{min / 60} h {min % 60} min";
 
         // Contrato anterior: se respeta el inicio y se recalcula el fin con el servicio
         public Task<ServiceResult<AppointmentDto>> CreateAppointmentAsync(AppointmentCreateDto dto, Guid byUserId) =>
@@ -532,12 +560,12 @@ namespace AgendaApp.Services
 
         private const string MotivoChoque = "Tiene otro turno a esa hora.";
 
-        // null = puede tomarlo; si no, el motivo
-        private async Task<string?> MotivoNoPuedeTomarAsync(Appointment a, Guid userId)
+        // null = puede tomarlo; si no, el motivo. excludeOtro: el turno con que se intercambia (se va de su agenda).
+        private async Task<string?> MotivoNoPuedeTomarAsync(Appointment a, Guid userId, Guid? excludeOtro = null)
         {
             var esHoy = a.DateTimeStart.Date == FechaColombia.Hoy;
             var v = await _availabilityService.IsUserAvailable(userId, a.DateTimeStart, a.DateTimeEnd, a.serviceId,
-                a.AppointmentId, expres: esHoy, clientId: a.ClientId);
+                a.AppointmentId, expres: esHoy, clientId: a.ClientId, excludeAppointmentId2: excludeOtro);
             if (v.Status) return null;
             return v.Reason switch
             {
@@ -635,6 +663,147 @@ namespace AgendaApp.Services
             _logger.LogInformation("Turno {Id}: cambio de profesional por {By}.", id, byUserId);
             if (!esHoy)
                 await _correos.EnviarAsync(id, TipoCorreoCita.Reprogramacion, $"Ahora te atiende {destino.Name}, a la misma hora.");
+            return ServiceResult<AppointmentDto>.Ok((await GetDetailAsync(businessId, id))!);
+        }
+
+        // ---------------------------------------------------------------- Intercambiar dos turnos (2026-11-28)
+
+        // ¿Puede cada persona tomar el turno de la otra? null = sí; si no, el motivo (con el nombre de quien no puede)
+        private async Task<(string? Motivo, bool Choque)> MotivoIntercambioAsync(Appointment a, Appointment b,
+            IReadOnlyDictionary<Guid, string> nombres)
+        {
+            string N(Guid id) => nombres.TryGetValue(id, out var n) ? n : "La otra persona";
+            if (!await _context.UserServices.AnyAsync(us => us.UserId == b.UserId && us.ServiceId == a.serviceId))
+                return ($"{N(b.UserId)} no presta {await NombreServicioAsync(a.serviceId)}.", false);
+            if (!await _context.UserServices.AnyAsync(us => us.UserId == a.UserId && us.ServiceId == b.serviceId))
+                return ($"{N(a.UserId)} no presta {await NombreServicioAsync(b.serviceId)}.", false);
+            var m1 = await MotivoNoPuedeTomarAsync(a, b.UserId, b.AppointmentId);
+            if (m1 != null) return ($"{N(b.UserId)}: {m1}", m1 == MotivoChoque);
+            var m2 = await MotivoNoPuedeTomarAsync(b, a.UserId, a.AppointmentId);
+            if (m2 != null) return ($"{N(a.UserId)}: {m2}", m2 == MotivoChoque);
+            return (null, false);
+        }
+
+        private Task<string> NombreServicioAsync(Guid serviceId) =>
+            _context.Services.AsNoTracking().Where(s => s.ServiceId == serviceId).Select(s => s.Name).FirstOrDefaultAsync()!;
+
+        // Turnos de otras personas que se cruzan con este (empiezan a la misma hora o se pisan) y si se pueden intercambiar
+        public async Task<ServiceResult<List<SwapOptionDto>>> SwapOptionsAsync(Guid businessId, Guid id)
+        {
+            var a = await _context.Appointments.AsNoTracking().FirstOrDefaultAsync(x => x.AppointmentId == id && x.BusinessId == businessId);
+            if (a == null) return ServiceResult<List<SwapOptionDto>>.NotFound("Turno no encontrado.");
+            if (!IntercambioTurnos.Admite(a.Status)) return ServiceResult<List<SwapOptionDto>>.BadRequest(IntercambioTurnos.NoAdmite);
+
+            var otros = await _context.Appointments.AsNoTracking()
+                .Where(x => x.BusinessId == businessId && x.AppointmentId != id && x.UserId != a.UserId
+                    && (x.Status == AppointmentStatus.Pending || x.Status == AppointmentStatus.Confirmed || x.Status == AppointmentStatus.PendingOutOfHours)
+                    && (x.DateTimeStart == a.DateTimeStart || (x.DateTimeStart < a.DateTimeEnd && a.DateTimeStart < x.DateTimeEnd)))
+                .OrderBy(x => x.DateTimeStart)
+                .ToListAsync();
+            var personas = otros.Select(x => x.UserId).Append(a.UserId).Distinct().ToList();
+            var usuarios = await _context.Users.AsNoTracking().Where(u => personas.Contains(u.UserId))
+                .Select(u => new { u.UserId, u.Name, u.PhotoUrl, u.Active, u.IsWorker }).ToListAsync();
+            var nombres = usuarios.ToDictionary(u => u.UserId, u => u.Name);
+            var ids = otros.Select(x => x.AppointmentId).ToList();
+            var info = await _context.Appointments.AsNoTracking().Where(x => ids.Contains(x.AppointmentId))
+                .Select(x => new { x.AppointmentId, Cliente = x.Client.Name, Servicio = x.Service.Name }).ToDictionaryAsync(x => x.AppointmentId);
+
+            var lista = new List<SwapOptionDto>();
+            foreach (var b in otros)
+            {
+                var u = usuarios.FirstOrDefault(x => x.UserId == b.UserId);
+                if (u == null || !u.Active || !u.IsWorker) continue;
+                var (motivo, _) = await MotivoIntercambioAsync(a, b, nombres);
+                lista.Add(new SwapOptionDto
+                {
+                    AppointmentId = b.AppointmentId, UserId = b.UserId, UserName = u.Name, PhotoUrl = u.PhotoUrl,
+                    ClientName = info.TryGetValue(b.AppointmentId, out var i) ? i.Cliente : "", ServiceName = i?.Servicio ?? "",
+                    Start = b.DateTimeStart, End = b.DateTimeEnd, Status = b.Status, Available = motivo == null, Reason = motivo
+                });
+            }
+            return ServiceResult<List<SwapOptionDto>>.Ok(lista.OrderByDescending(x => x.Available).ThenBy(x => x.Start).ThenBy(x => x.UserName).ToList());
+        }
+
+        // Cada turno pasa a la otra persona con su misma hora, servicio, estado y precio. Todo o nada.
+        public async Task<ServiceResult<AppointmentDto>> SwapAsync(Guid businessId, Guid id, Guid byUserId, SwapAppointmentsDto dto)
+        {
+            if (dto.OtherAppointmentId == id) return ServiceResult<AppointmentDto>.BadRequest("Elige otro turno para intercambiar.");
+            var a = await _context.Appointments.FirstOrDefaultAsync(x => x.AppointmentId == id && x.BusinessId == businessId);
+            var b = await _context.Appointments.FirstOrDefaultAsync(x => x.AppointmentId == dto.OtherAppointmentId && x.BusinessId == businessId);
+            if (a == null || b == null) return ServiceResult<AppointmentDto>.NotFound("Turno no encontrado.");
+            if (!IntercambioTurnos.Admite(a.Status) || !IntercambioTurnos.Admite(b.Status))
+                return ServiceResult<AppointmentDto>.BadRequest(IntercambioTurnos.NoAdmite);
+            if (a.UserId == b.UserId) return ServiceResult<AppointmentDto>.BadRequest("Los dos turnos son de la misma persona.");
+            if (!IntercambioTurnos.SeCruzan(a.DateTimeStart, a.DateTimeEnd, b.DateTimeStart, b.DateTimeEnd))
+                return ServiceResult<AppointmentDto>.BadRequest(IntercambioTurnos.NoSeCruzan);
+
+            var personas = new[] { a.UserId, b.UserId };
+            var usuarios = await _context.Users.AsNoTracking().Where(u => personas.Contains(u.UserId) && u.BusinessId == businessId)
+                .Select(u => new { u.UserId, u.Name, u.Active, u.IsWorker }).ToListAsync();
+            if (usuarios.Count != 2 || usuarios.Any(u => !u.Active || !u.IsWorker))
+                return ServiceResult<AppointmentDto>.BadRequest("Las dos personas deben estar activas y atender clientes.");
+            var nombres = usuarios.ToDictionary(u => u.UserId, u => u.Name);
+
+            var bloqueoP = await _periodos.BloqueoAsync(businessId, a.DateTimeStart) ?? await _periodos.BloqueoAsync(businessId, b.DateTimeStart);
+            if (bloqueoP != null) return ServiceResult<AppointmentDto>.Conflict(bloqueoP);
+
+            var (motivo, choque) = await MotivoIntercambioAsync(a, b, nombres);
+            if (motivo != null)
+                return choque ? ServiceResult<AppointmentDto>.Conflict(motivo) : ServiceResult<AppointmentDto>.BadRequest(motivo);
+
+            await using var tx = await _context.Database.BeginTransactionAsync();
+            await using (var bl = await _bloqueo.EntrarAsync(businessId, (a.DateTimeStart, "Ese turno"), (b.DateTimeStart, "El otro turno")))
+                if (bl.Bloqueado) { await tx.RollbackAsync(); return ServiceResult<AppointmentDto>.Conflict(bl.Error!); }
+            // Bajo bloqueo: cada persona en el horario del otro turno, sin contar los dos turnos que se intercambian
+            var conflict = await LockConflictsAsync(b.UserId, a.ClientId, a.serviceId, a.DateTimeStart, a.DateTimeEnd, a.AppointmentId, b.AppointmentId)
+                ?? await LockConflictsAsync(a.UserId, b.ClientId, b.serviceId, b.DateTimeStart, b.DateTimeEnd, b.AppointmentId, a.AppointmentId);
+            if (conflict != null)
+            {
+                await tx.RollbackAsync();
+                return ServiceResult<AppointmentDto>.Conflict(conflict);
+            }
+            // Releer bajo bloqueo: otro pudo moverlos o iniciarlos entre tanto
+            await _context.Entry(a).ReloadAsync();
+            await _context.Entry(b).ReloadAsync();
+            if (!IntercambioTurnos.Admite(a.Status) || !IntercambioTurnos.Admite(b.Status) || a.UserId != personas[0] || b.UserId != personas[1])
+            {
+                await tx.RollbackAsync();
+                return ServiceResult<AppointmentDto>.Conflict("Uno de los turnos cambió mientras tanto. Vuelve a abrirlo.");
+            }
+
+            var info = await _context.Appointments.AsNoTracking().Where(x => x.AppointmentId == a.AppointmentId || x.AppointmentId == b.AppointmentId)
+                .Select(x => new { x.AppointmentId, Cliente = x.Client.Name, Servicio = x.Service.Name }).ToDictionaryAsync(x => x.AppointmentId);
+            var nota = string.IsNullOrWhiteSpace(dto.Note) ? "" : $" · {dto.Note.Trim()}";
+            var ahora = DateTime.UtcNow;
+            var cambios = new[] { (T: a, Otro: b), (T: b, Otro: a) };
+            var antes = cambios.ToDictionary(c => c.T.AppointmentId, c => c.T.UserId);
+            foreach (var (t, otro) in cambios)
+            {
+                var anterior = antes[t.AppointmentId];
+                t.UserId = antes[otro.AppointmentId];
+                t.UpdatedAt = ahora;
+                AddHistory(t.AppointmentId, "Swapped", t.Status, t.Status, byUserId,
+                    $"Intercambio con el turno de {info[otro.AppointmentId].Cliente} ({info[otro.AppointmentId].Servicio}): antes lo atendía {nombres[anterior]}, ahora {nombres[t.UserId]}{nota}");
+                if (t.DateTimeStart.Date != FechaColombia.Hoy)
+                {
+                    t.NeedsContact = true;
+                    t.ContactReason = "Ahora lo atiende otra persona (intercambio): avísale al cliente.";
+                    t.ContactedAt = null;
+                }
+                await _notify.NotifyAsync(businessId, new[] { t.UserId }, NotificationTypes.Reassigned,
+                    $"Te asignaron un turno (intercambio): {info[t.AppointmentId].Cliente}",
+                    $"{info[t.AppointmentId].Servicio} · {t.DateTimeStart:dddd d 'de' MMMM, h:mm tt}",
+                    $"turnos?fecha={t.DateTimeStart:yyyy-MM-dd}", t.AppointmentId, byUserId);
+            }
+
+            await AgendaApp.Middleware.PuntoDePrueba.EsperarAsync();
+            await _context.SaveChangesAsync();
+            await tx.CommitAsync();
+
+            _logger.LogInformation("Turnos {A} y {B} intercambiados por {By}.", a.AppointmentId, b.AppointmentId, byUserId);
+            foreach (var (t, _) in cambios)
+                if (t.DateTimeStart.Date != FechaColombia.Hoy)
+                    await _correos.EnviarAsync(t.AppointmentId, TipoCorreoCita.Reprogramacion, $"Ahora te atiende {nombres[t.UserId]}, a la misma hora.");
             return ServiceResult<AppointmentDto>.Ok((await GetDetailAsync(businessId, id))!);
         }
 
@@ -1494,14 +1663,17 @@ namespace AgendaApp.Services
                 : ConPunto($"{u.Name} ya tiene un turno {Rango(otro.DateTimeStart, otro.DateTimeEnd)}");
         }
 
-        private async Task<string?> LockConflictsAsync(Guid userId, Guid clientId, Guid serviceId, DateTime start, DateTime end, Guid? excludeId)
+        // excludeId2: el otro turno de un intercambio (los dos cambian de persona a la vez)
+        private async Task<string?> LockConflictsAsync(Guid userId, Guid clientId, Guid serviceId, DateTime start, DateTime end, Guid? excludeId, Guid? excludeId2 = null)
         {
             var exclude = excludeId ?? Guid.Empty;
+            var exclude2 = excludeId2 ?? Guid.Empty;
             var locked = await _context.Appointments
                 .FromSqlInterpolated($@"
                     SELECT * FROM Appointments
                     WHERE Status <> 'Cancelled' AND Status <> 'RejectedOutOfHours' AND Status <> 'NoShow'
                       AND AppointmentId <> {exclude}
+                      AND AppointmentId <> {exclude2}
                       AND (UserId = {userId} OR ClientId = {clientId})
                       AND DateTimeStart < {end}
                       AND DateTimeEnd > {start}

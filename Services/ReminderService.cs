@@ -89,7 +89,7 @@ namespace AgendaApp.Services
                 {
                     a.AppointmentId, a.DateTimeStart, a.CreatedAt, a.ReminderSentAt, a.Reminder2hSentAt,
                     a.Business.AutoReminder24h, a.Business.AutoReminder2h,
-                    UltimoCambio = a.History.Where(h => h.Action == "Rescheduled" || h.Action == "Reassigned")
+                    UltimoCambio = a.History.Where(h => h.Action == "Rescheduled" || h.Action == "Reassigned" || h.Action == "Swapped")
                         .Max(h => (DateTime?)h.At)
                 })
                 .ToListAsync(ct);
@@ -154,7 +154,7 @@ namespace AgendaApp.Services
                     a.AppointmentId, a.BusinessId, a.UserId, a.DateTimeStart, a.CreatedAt,
                     a.Business.AutoReminder24h, a.Business.AutoReminder2h,
                     Cliente = a.Client.Name, Servicio = a.Service.Name,
-                    UltimoCambio = a.History.Where(h => h.Action == "Rescheduled" || h.Action == "Reassigned")
+                    UltimoCambio = a.History.Where(h => h.Action == "Rescheduled" || h.Action == "Reassigned" || h.Action == "Swapped")
                         .Max(h => (DateTime?)h.At),
                     UltimoAviso = _context.StaffNotifications
                         .Where(n => n.AppointmentId == a.AppointmentId && n.Type == NotificationTypes.UpcomingAppointment)

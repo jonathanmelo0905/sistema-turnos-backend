@@ -3073,6 +3073,12 @@ namespace AgendaApp.Migrations
                             PermissionId = 21,
                             Code = "appointments.correctservice",
                             Description = "Corregir el servicio de un turno finalizado (cambia el precio y el cobro)"
+                        },
+                        new
+                        {
+                            PermissionId = 22,
+                            Code = "appointments.swap",
+                            Description = "Intercambiar turnos que se cruzan entre dos personas (antes de empezar)"
                         });
                 });
 
@@ -3668,6 +3674,9 @@ namespace AgendaApp.Migrations
 
                     b.Property<bool>("Active")
                         .HasColumnType("tinyint(1)");
+
+                    b.Property<byte>("AllowedShifts")
+                        .HasColumnType("tinyint unsigned");
 
                     b.Property<bool>("AllowsSimultaneous")
                         .HasColumnType("tinyint(1)");

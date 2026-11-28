@@ -5,8 +5,9 @@ namespace AgendaApp.Services
     public interface IServiceService
     {
         Task<List<ServiceResponseDto>> GetServicesAsync(Guid businessId);
-        Task<ServiceResult<ServiceResponseDto>> CreateServiceAsync(ServiceCreateDto dto);
-        Task<ServiceResult<ServiceResponseDto>> UpdateServiceAsync(Guid id, ServiceUpdateDto dto);
-        Task<ServiceResult<bool>> DeactivateServiceAsync(Guid id);
+        // byUserId: quién hizo el cambio (queda en la bitácora)
+        Task<ServiceResult<ServiceResponseDto>> CreateServiceAsync(ServiceCreateDto dto, Guid? byUserId = null);
+        Task<ServiceResult<ServiceResponseDto>> UpdateServiceAsync(Guid id, ServiceUpdateDto dto, Guid? byUserId = null);
+        Task<ServiceResult<bool>> DeactivateServiceAsync(Guid id, Guid? byUserId = null);
     }
 }

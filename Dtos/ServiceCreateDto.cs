@@ -24,6 +24,8 @@ namespace AgendaApp.Dtos
         public bool QuoteOnly { get; set; }
         // null o "" = como su categoría; All = para todos; Women | Men
         public string? Audience { get; set; }
+        // Jornadas en que la web deja reservarlo: Mañana 1, Tarde 2, Noche 4 (suma; sin enviar = todas, 7)
+        public int? AllowedShifts { get; set; }
         // "También aparece en" (otras categorías, solo para la web)
         public List<Guid>? AlsoCategoryIds { get; set; }
 

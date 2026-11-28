@@ -15,6 +15,8 @@
         public bool QuoteOnly { get; set; }
         // null = como su categoría; All | Women | Men
         public string? Audience { get; set; }
+        // Jornadas en que la web deja reservarlo (Mañana 1, Tarde 2, Noche 4)
+        public byte AllowedShifts { get; set; }
         public List<Guid> AlsoCategoryIds { get; set; } = new();
     }
 }

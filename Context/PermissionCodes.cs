@@ -49,6 +49,11 @@ namespace AgendaApp.Context
         // Colaborador (solo sobre sus turnos; los de otros exigen además gestionar el equipo).
         public const string AppointmentsCorrectService = "appointments.correctservice";
 
+        // Intercambiar dos turnos que se cruzan entre dos personas (2026-11-28): cada turno conserva su hora y su servicio
+        // y solo cambia quién atiende. Toca el turno de otra persona, así que no se ofrece al Colaborador; el dueño siempre
+        // y el Encargado por defecto (se le puede quitar). Gestionar el equipo no lo reemplaza.
+        public const string AppointmentsSwap = "appointments.swap";
+
         // Permisos que recibe por defecto quien queda como Encargado (el dueño puede quitarle alguno en Equipo › Permisos).
         // Todo menos gestionar la contabilidad, registrar gastos y corregir el servicio de un finalizado, que el dueño da aparte
         // (decisiones del usuario, 2026-11-17, 2026-11-20 y 2026-11-24). Lo exclusivo del dueño (Permisos, anular cierres, contingencia de caja) no es un permiso: sigue siendo
@@ -95,7 +100,8 @@ namespace AgendaApp.Context
             [GiftCardsManage] = "Gestionar tarjetas de regalo (crear, entregar y anular)",
             [ExpensesRegister] = "Registrar gastos (pagos de la caja o de la empresa, con fecha de hoy)",
             [AppointmentsAdjustDuration] = "Ajustar la duración de sus turnos (liberar el tiempo que sobra)",
-            [AppointmentsCorrectService] = "Corregir el servicio de un turno finalizado (cambia el precio y el cobro)"
+            [AppointmentsCorrectService] = "Corregir el servicio de un turno finalizado (cambia el precio y el cobro)",
+            [AppointmentsSwap] = "Intercambiar turnos que se cruzan entre dos personas (antes de empezar)"
         };
     }
 }

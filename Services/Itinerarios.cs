@@ -22,8 +22,10 @@ namespace AgendaApp.Services
         /// <param name="huecos">Huecos libres de cada persona ese día.</param>
         /// <param name="maxSeguidos">Máximo de servicios seguidos de cada persona con la misma clienta (sin dato = sin límite).</param>
         /// <param name="inicios">Inicios a probar (en fila según el intervalo de la web).</param>
+        /// <param name="permite">¿El servicio del paso (por su índice) puede empezar a esa hora? (jornadas del servicio en la
+        /// web; sin dato, siempre). Si no, se prueba otro orden.</param>
         public static List<Opcion> Buscar(IReadOnlyList<Paso> pasos, IReadOnlyDictionary<Guid, List<(TimeSpan Start, TimeSpan End)>> huecos,
-            IReadOnlyDictionary<Guid, int> maxSeguidos, IEnumerable<TimeSpan> inicios)
+            IReadOnlyDictionary<Guid, int> maxSeguidos, IEnumerable<TimeSpan> inicios, Func<int, TimeSpan, bool>? permite = null)
         {
             var opciones = new List<Opcion>();
             if (pasos.Count == 0) return opciones;
@@ -33,7 +35,7 @@ namespace AgendaApp.Services
                 foreach (var orden in ordenes)
                 {
                     var tramos = new List<Tramo>();
-                    if (!Asignar(pasos, orden, 0, t, huecos, maxSeguidos, tramos)) continue;
+                    if (!Asignar(pasos, orden, 0, t, huecos, maxSeguidos, tramos, permite)) continue;
                     var reordenado = !orden.SequenceEqual(Enumerable.Range(0, pasos.Count));
                     opciones.Add(new Opcion(t, tramos[^1].Fin, tramos.ToList(), reordenado));
                     break;
@@ -45,10 +47,12 @@ namespace AgendaApp.Services
         // Búsqueda en profundidad: el paso k del orden empieza en t; primero con la misma persona del tramo anterior
         // (menos cambios), luego con las demás en el orden recibido
         private static bool Asignar(IReadOnlyList<Paso> pasos, int[] orden, int k, TimeSpan t,
-            IReadOnlyDictionary<Guid, List<(TimeSpan Start, TimeSpan End)>> huecos, IReadOnlyDictionary<Guid, int> maxSeguidos, List<Tramo> tramos)
+            IReadOnlyDictionary<Guid, List<(TimeSpan Start, TimeSpan End)>> huecos, IReadOnlyDictionary<Guid, int> maxSeguidos, List<Tramo> tramos,
+            Func<int, TimeSpan, bool>? permite)
         {
             if (k == orden.Length) return true;
             var paso = pasos[orden[k]];
+            if (permite != null && !permite(paso.Indice, t)) return false;
             var fin = t + TimeSpan.FromMinutes(paso.DurMin);
             var anterior = tramos.Count > 0 ? tramos[^1].Persona : (Guid?)null;
             var candidatas = anterior is Guid a && paso.Personas.Contains(a)
@@ -63,7 +67,7 @@ namespace AgendaApp.Services
                 if (maxSeguidos.TryGetValue(p, out var max) && racha > max) continue;
                 // La misma persona no puede tener dos tramos que se crucen (no pasa: van seguidos)
                 tramos.Add(new Tramo(paso.Indice, p, t, fin));
-                if (Asignar(pasos, orden, k + 1, fin, huecos, maxSeguidos, tramos)) return true;
+                if (Asignar(pasos, orden, k + 1, fin, huecos, maxSeguidos, tramos, permite)) return true;
                 tramos.RemoveAt(tramos.Count - 1);
             }
             return false;

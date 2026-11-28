@@ -25,6 +25,8 @@ namespace AgendaApp.Dtos
         public bool? QuoteOnly { get; set; }
         // Sin enviar se conserva; "" = como su categoría; All = para todos; Women | Men
         public string? Audience { get; set; }
+        // Sin enviar se conserva; Mañana 1, Tarde 2, Noche 4 (suma, 1 a 7)
+        public int? AllowedShifts { get; set; }
         // Sin enviar se conservan; [] = ninguna
         public List<Guid>? AlsoCategoryIds { get; set; }
     }

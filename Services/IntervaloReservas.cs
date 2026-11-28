@@ -62,7 +62,35 @@ namespace AgendaApp.Services
             return inicios;
         }
 
+        /// <summary>
+        /// Inicios de la web con las jornadas del servicio (2026-11-28): solo los que empiezan en una jornada permitida
+        /// (<see cref="AgendaApp.Context.JornadasServicio"/>) y, en cada jornada, de a su propio paso (con Automático, el
+        /// servicio más corto que se puede reservar en esa jornada). Cada jornada arranca su grilla en su inicio (12:00,
+        /// 18:00) si el hueco viene de antes. Con las tres jornadas y el mismo paso es igual que <see cref="Inicios"/>.
+        /// </summary>
+        public static List<TimeSpan> IniciosPorJornadas(IReadOnlyCollection<(TimeSpan Start, TimeSpan End)> huecos, int duracionMin,
+            byte jornadas, Func<byte, int> pasoDe)
+        {
+            jornadas = AgendaApp.Context.JornadasServicio.Normal(jornadas);
+            var lista = AgendaApp.Context.JornadasServicio.Lista.Where(j => (jornadas & j.Bandera) != 0).ToList();
+            var pasos = lista.Select(j => pasoDe(j.Bandera)).ToList();
+            if (lista.Count == 3 && pasos.Distinct().Count() == 1) return Inicios(huecos, duracionMin, pasos[0]);
+
+            var res = new SortedSet<TimeSpan>();
+            for (var k = 0; k < lista.Count; k++)
+            {
+                var (_, desde, hasta) = lista[k];
+                // El hueco se recorta solo por el inicio: el turno puede terminar en la jornada siguiente
+                var recortados = huecos.Where(h => h.End > desde && h.Start < hasta)
+                    .Select(h => (h.Start < desde ? desde : h.Start, h.End)).ToList();
+                foreach (var t in Inicios(recortados, duracionMin, pasos[k]))
+                    if (t >= desde && t < hasta) res.Add(t);
+            }
+            return res.ToList();
+        }
+
         /// <summary>Dos inicios ofrecidos del mismo hueco quedan al menos a esta distancia (6:10 y 6:15 no salen juntas).</summary>
+
         public const int MinEntreInicios = 10;
 
         private static int Techo(int minutos, int paso) => (minutos + paso - 1) / paso * paso;
