@@ -20,6 +20,7 @@ namespace AgendaApp.Services
         Task<ServiceResult<List<ProfessionalOptionDto>>> ProfessionalOptionsAsync(Guid businessId, Guid id);
         Task<ServiceResult<AppointmentDto>> ChangeProfessionalAsync(Guid businessId, Guid id, Guid byUserId, ChangeProfessionalDto dto);
         Task<ServiceResult<List<SwapOptionDto>>> SwapOptionsAsync(Guid businessId, Guid id);
+        Task<ServiceResult<ReschedulePreviewDto>> PreviewRescheduleAsync(Guid businessId, Guid id, ReschedulePreviewRequestDto dto);
         Task<ServiceResult<AppointmentDto>> SwapAsync(Guid businessId, Guid id, Guid byUserId, SwapAppointmentsDto dto);
 
         // Ajustar la duración de un turno abierto (hasta la agendada): el resto queda libre en la agenda y en la web

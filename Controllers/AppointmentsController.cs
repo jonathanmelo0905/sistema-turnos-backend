@@ -209,6 +209,29 @@ namespace AgendaApp.Controllers
             return Map(await _appointments.RescheduleAsync(_tenant.BusinessId, id, _tenant.UserId, dto));
         }
 
+        // POST /api/appointments/{id}/reschedule/preview { start, userId } — qué turnos del mismo cliente se corren o qué lo impide
+        [HttpPost("{id:guid}/reschedule/preview")]
+        public async Task<ActionResult<ReschedulePreviewDto>> PreviewReschedule(Guid id, [FromBody] ReschedulePreviewRequestDto dto)
+        {
+            if (!ModelState.IsValid) return BadRequest(ModelState);
+            var actual = await _appointments.GetDetailAsync(_tenant.BusinessId, id);
+            if (actual == null) return NotFound();
+            if (await SinPermisoSobre(actual.UserId) is { } prohibido) return prohibido;
+            if (dto.UserId.HasValue && !await _tenant.UserInBusinessAsync(dto.UserId.Value)) return NotFound("Colaborador no encontrado.");
+            if (dto.UserId.HasValue && dto.UserId.Value != actual.UserId
+                && await SinPermisoPropio(PermissionCodes.AppointmentsTransfer) is { } sinCeder) return sinCeder;
+            if (Minuto(dto.Start) != Minuto(actual.DateTimeStart)
+                && await SinPermisoPropio(PermissionCodes.AppointmentsReschedule) is { } sinMover) return sinMover;
+
+            var r = await _appointments.PreviewRescheduleAsync(_tenant.BusinessId, id, dto);
+            return r.ErrorType switch
+            {
+                ServiceErrorType.None => Ok(r.Data),
+                ServiceErrorType.NotFound => NotFound(r.Error),
+                _ => BadRequest(r.Error)
+            };
+        }
+
         // POST /api/appointments/{id}/duration { minutes, note } — la profesional ya sabe cuánto tarda: el resto queda libre.
         // Gestionar el equipo no reemplaza este permiso (el dueño sí lo tiene siempre); lo ajeno exige además gestionar el equipo.
         [HttpPost("{id:guid}/duration")]

@@ -135,6 +135,7 @@ namespace AgendaApp.Services
                 return ServiceResult<AvailabilityResponseDto>.NotFound("Esta persona no recibe reservas en línea.");
 
             int? durationMin = null;
+            Guid? clienteReprogramar = null;
             // Servicios de la persona (duración y jornadas): con Automático, el paso de cada jornada sale del más corto
             // que la web deja reservar en ella
             var serviciosPersona = new List<(int Dur, byte Jornadas)>();
@@ -199,11 +200,13 @@ namespace AgendaApp.Services
             {
                 var turno = await _context.Appointments.AsNoTracking()
                     .Where(a => a.AppointmentId == excludeAppointmentId.Value && a.serviceId == serviceId.Value)
-                    .Select(a => new { a.DateTimeStart, a.DateTimeEnd }).FirstOrDefaultAsync();
+                    .Select(a => new { a.DateTimeStart, a.DateTimeEnd, a.ClientId }).FirstOrDefaultAsync();
                 if (turno != null)
                 {
                     var min = (int)(turno.DateTimeEnd - turno.DateTimeStart).TotalMinutes;
                     if (min > 0) durationMin = min;
+                    // Panel (2026-11-28): además de las horas libres, las que sirven corriendo sus otros turnos y las que no, con el porqué
+                    if (!publico) clienteReprogramar = turno.ClientId;
                 }
             }
 
@@ -233,6 +236,7 @@ namespace AgendaApp.Services
             for (var date = startDate; date <= endDate; date = date.AddDays(1))
             {
                 var dayIntervals = await GetDayIntervalsAsync(userId, user.BusinessId, date, publico);
+                var jornadaDia = dayIntervals.ToList();
 
                 // Restar citas existentes de ese día
                 var appointments = await _context.Appointments
@@ -305,11 +309,76 @@ namespace AgendaApp.Services
                             if ((tramos.Count > 1 ? ValleBloque(valle, s, tramos) : _valley.Quote(valle, s, durationMin.Value)) is { Pct: > 0 } q) day.Valley.Add(q);
                 }
 
+                if (clienteReprogramar is Guid cliente && durationMin.HasValue && date >= desde.Date)
+                    await HorasReprogramarAsync(day, date, jornadaDia, appointments, cliente, durationMin.Value, politica.BufferMinutes,
+                        user.Name, date == desde.Date ? RoundUp5(desde.TimeOfDay) : TimeSpan.Zero);
+
                 response.Days.Add(day);
             }
 
             return ServiceResult<AvailabilityResponseDto>.Ok(response);
         }
+
+        // Reprogramar en el panel (2026-11-28): cada hora de la grilla (de a 15) donde el turno cabe en la jornada pero no
+        // está libre: o sirve corriendo sus otros turnos del mismo cliente (ShiftStarts), o no y se dice por qué (Blocked)
+        private async Task HorasReprogramarAsync(AvailabilityDayDto day, DateTime date, List<(TimeSpan Start, TimeSpan End)> jornada,
+            List<Appointment> delDia, Guid cliente, int durMin, int margen, string persona, TimeSpan desde)
+        {
+            day.ShiftStarts = new();
+            day.Blocked = new();
+            var turnos = delDia.Select(x => new CorrimientoTurnos.Turno(x.AppointmentId, x.DateTimeStart, x.DateTimeEnd, x.ClientId,
+                CorrimientoTurnos.Movible(x.Status))).ToList();
+            var libres = day.Starts.ToHashSet();
+            var dur = TimeSpan.FromMinutes(durMin);
+            Dictionary<Guid, (string Cliente, string Servicio)>? nombres = null;
+            var paso = TimeSpan.FromMinutes(SlotStepMin);
+            for (var t = TimeSpan.FromMinutes(Math.Ceiling(desde.TotalMinutes / SlotStepMin) * SlotStepMin); t + dur <= TimeSpan.FromHours(24); t += paso)
+            {
+                var ini = date + t;
+                var fin = ini + dur;
+                if (libres.Contains(ini) || !CorrimientoTurnos.Cabe(jornada, ini, fin)) continue;
+                var plan = CorrimientoTurnos.Planear(ini, fin, cliente, margen, turnos, (i, f) => CorrimientoTurnos.Cabe(jornada, i, f));
+                if (plan.Ok)
+                {
+                    if (plan.Corridos.Count > 0) day.ShiftStarts.Add(new HoraConCorrimientoDto { Start = ini, Moves = plan.Corridos.Count });
+                    continue;
+                }
+                nombres ??= await NombresTurnosAsync(delDia.Select(x => x.AppointmentId).ToList());
+                day.Blocked.Add(Bloqueo(plan, ini, date, jornada, margen, persona, nombres));
+            }
+        }
+
+        public async Task<Dictionary<Guid, (string Cliente, string Servicio)>> NombresTurnosAsync(List<Guid> ids) =>
+            (await _context.Appointments.AsNoTracking().Where(x => ids.Contains(x.AppointmentId))
+                .Select(x => new { x.AppointmentId, Cliente = x.Client.Name, Servicio = x.Service.Name }).ToListAsync())
+            .ToDictionary(x => x.AppointmentId, x => (x.Cliente, x.Servicio));
+
+        // Por qué no se puede a esa hora (lo comparten la disponibilidad, la vista previa y el 409 al guardar)
+        public static HoraBloqueadaDto Bloqueo(CorrimientoTurnos.Plan plan, DateTime ini, DateTime dia, List<(TimeSpan Start, TimeSpan End)> jornada,
+            int margen, string persona, IReadOnlyDictionary<Guid, (string Cliente, string Servicio)> nombres)
+        {
+            if (plan.Bloquea is { } b)
+            {
+                var (cli, ser) = nombres.TryGetValue(b.Id, out var n) ? n : ("otro cliente", "otro servicio");
+                return new HoraBloqueadaDto
+                {
+                    Start = ini, Kind = "OtherClient", AppointmentId = b.Id, ClientName = cli, ServiceName = ser, From = b.Ini, To = b.Fin,
+                    Reason = CorrimientoTurnos.TextoBloqueo(cli, ser, b.Ini, b.Fin, persona, plan.SoloMargen, margen)
+                };
+            }
+            var c = plan.FueraDeHorario!;
+            var (cliente, servicio) = nombres.TryGetValue(c.Id, out var m) ? m : ("el cliente", "su otro servicio");
+            var cierre = CorrimientoTurnos.Cierre(dia, jornada, c.Ini);
+            return new HoraBloqueadaDto
+            {
+                Start = ini, Kind = "AfterClose", AppointmentId = c.Id, ClientName = cliente, ServiceName = servicio, From = c.Ini, To = c.Fin,
+                CloseAt = cierre, Reason = CorrimientoTurnos.TextoCierre(servicio, c.Fin, persona, cierre)
+            };
+        }
+
+        /// <summary>Tramos en que la persona atiende ese día (horario, pausa, horas extra; sin restar turnos). Panel.</summary>
+        public Task<List<(TimeSpan Start, TimeSpan End)>> JornadaAsync(Guid userId, Guid businessId, DateTime date) =>
+            GetDayIntervalsAsync(userId, businessId, date);
 
         // Horas Valle de un bloque de servicios seguidos: cada tramo se cotiza en su hora y el % que se muestra es
         // el descuento total sobre la suma de los precios (al reservar, cada turno guarda el suyo).
@@ -376,7 +445,9 @@ namespace AgendaApp.Services
                     Name = u.Name,
                     Starts = d?.Starts ?? new List<DateTime>(),
                     TimeOff = d?.TimeOff,
-                    Valley = d?.Valley ?? new List<ValleyQuoteDto>()
+                    Valley = d?.Valley ?? new List<ValleyQuoteDto>(),
+                    ShiftStarts = d?.ShiftStarts,
+                    Blocked = d?.Blocked
                 });
             }
             return ServiceResult<List<StaffAvailabilityDto>>.Ok(result);

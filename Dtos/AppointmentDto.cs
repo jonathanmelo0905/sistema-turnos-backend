@@ -191,6 +191,49 @@ namespace AgendaApp.Dtos
 
         [MaxLength(250)]
         public string? Note { get; set; }
+
+        // Panel (2026-11-28): correr en cadena los turnos siguientes del mismo cliente con esa persona que quedarían pisados.
+        // Sin esto y con turnos por correr, 409 { code: "CorrerTurnos" }.
+        public bool ShiftSameClient { get; set; }
+    }
+
+    // Vista previa de reprogramar (2026-11-28): qué turnos del mismo cliente se corren o qué lo impide
+    public class ReschedulePreviewRequestDto
+    {
+        [Required]
+        public DateTime Start { get; set; }
+        public Guid? UserId { get; set; }
+    }
+
+    public class ReschedulePreviewDto
+    {
+        public DateTime Start { get; set; }
+        public DateTime End { get; set; }
+        // Turnos del mismo cliente que se corren (hora vieja → nueva)
+        public List<ChangeServiceTurnoDto> Shift { get; set; } = new();
+        // Lo impide: OtherClient (un turno de otro cliente o que ya empezó) o AfterClose (la cadena se sale de la jornada)
+        public HoraBloqueadaDto? Blocked { get; set; }
+    }
+
+    // Hora en que no se puede reprogramar y por qué (2026-11-28): para que el panel lo explique y ofrezca la salida
+    public class HoraBloqueadaDto
+    {
+        public DateTime Start { get; set; }
+        public string Kind { get; set; } = "";          // OtherClient | AfterClose
+        public string Reason { get; set; } = "";
+        public Guid? AppointmentId { get; set; }        // el turno que estorba (OtherClient) o el que se sale (AfterClose)
+        public string? ClientName { get; set; }
+        public string? ServiceName { get; set; }
+        public DateTime? From { get; set; }
+        public DateTime? To { get; set; }
+        public DateTime? CloseAt { get; set; }          // AfterClose: hasta qué hora atiende la persona
+    }
+
+    // Hora que sirve corriendo N turnos del mismo cliente
+    public class HoraConCorrimientoDto
+    {
+        public DateTime Start { get; set; }
+        public int Moves { get; set; }
     }
 
     // Cambiar solo quién atiende, con la misma hora (el profesional no llegó y lo atiende otro)

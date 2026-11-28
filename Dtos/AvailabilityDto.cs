@@ -19,6 +19,11 @@ namespace AgendaApp.Dtos
 
         // Horas Valle: inicios con descuento (solo con servicio y si la empresa las tiene activas)
         public List<ValleyQuoteDto> Valley { get; set; } = new();
+
+        // Reprogramar en el panel (2026-11-28): horas que sirven corriendo sus otros turnos del mismo cliente y horas que
+        // caben en la jornada pero no se pueden, con el porqué. Null fuera de ese caso.
+        public List<HoraConCorrimientoDto>? ShiftStarts { get; set; }
+        public List<HoraBloqueadaDto>? Blocked { get; set; }
     }
 
     public class StaffAvailabilityDto
@@ -28,6 +33,8 @@ namespace AgendaApp.Dtos
         public List<DateTime> Starts { get; set; } = new();
         public string? TimeOff { get; set; }
         public List<ValleyQuoteDto> Valley { get; set; } = new();
+        public List<HoraConCorrimientoDto>? ShiftStarts { get; set; }
+        public List<HoraBloqueadaDto>? Blocked { get; set; }
     }
 
     public class AvailabilityResponseDto

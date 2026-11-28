@@ -442,8 +442,27 @@ namespace AgendaApp.Services
             var business = await _context.Businesses.AsNoTracking().FirstAsync(b => b.BusinessId == businessId);
             // Guid.Empty = lo reprograma el cliente desde la web: solo horas dentro del horario
             var porCliente = byUserId == Guid.Empty;
-            var validacion = await _availabilityService.IsUserAvailable(newUserId, start, end, a.serviceId, id, publico: porCliente);
+            // Desde el panel, los turnos del mismo cliente con esa persona no exigen el margen (igual que la disponibilidad)
+            var validacion = await _availabilityService.IsUserAvailable(newUserId, start, end, a.serviceId, id, publico: porCliente,
+                clientId: porCliente ? null : a.ClientId);
             var outOfHours = false;
+            // Panel (2026-11-28): un choque con turnos del mismo cliente se resuelve corriéndolos; con otro cliente, se dice cuál
+            var corriendo = false;
+            if (!validacion.Status && validacion.Reason == AvailabilityReason.OverlapsAppointment && !porCliente)
+            {
+                var previo = await PlanReprogramarAsync(businessId, a, newUserId, start, end, tracked: false);
+                if (!previo.Plan.Ok) return ServiceResult<AppointmentDto>.Conflict(previo.Bloqueo!.Reason, "HoraBloqueada", 0);
+                if (previo.Plan.Corridos.Count > 0)
+                {
+                    if (!dto.ShiftSameClient)
+                        return ServiceResult<AppointmentDto>.Conflict(
+                            $"Se pisa con {previo.Plan.Corridos.Count} turno(s) del mismo cliente. Elige correrlos para reprogramar a esa hora.", "CorrerTurnos", 0);
+                    // El choque es solo con los que se corren (el plan mira todos los turnos de esa persona ese día). El choque es la
+                    // última revisión de IsUserAvailable: lo demás (horario, ausencias, pasado) ya pasó.
+                    corriendo = true;
+                    validacion = new ResultadoService { Status = true, Mensaje = "Disponible corriendo los turnos del mismo cliente.", Reason = AvailabilityReason.Available };
+                }
+            }
             if (!validacion.Status)
             {
                 if (validacion.Reason == AvailabilityReason.OutOfSchedule && business.AllowOutOfHoursBooking && !porCliente)
@@ -461,7 +480,27 @@ namespace AgendaApp.Services
             await using var tx = await _context.Database.BeginTransactionAsync();
             await using (var b = await _bloqueo.EntrarAsync(businessId, (a.DateTimeStart, "Ese turno"), (start, "La nueva fecha")))
                 if (b.Bloqueado) { await tx.RollbackAsync(); return ServiceResult<AppointmentDto>.Conflict(b.Error!); }
-            var conflict = await LockConflictsAsync(newUserId, a.ClientId, a.serviceId, start, end, id);
+
+            // Corriendo los del mismo cliente: bajo bloqueo se toman los turnos de esa persona ese día y se recalcula el plan
+            var corridos = new List<(Appointment T, CorrimientoTurnos.Corrido C)>();
+            if (corriendo)
+            {
+                var dia = start.Date;
+                await _context.Appointments.FromSqlInterpolated($@"
+                    SELECT * FROM Appointments WHERE UserId = {newUserId} AND DateTimeStart < {dia.AddDays(1)} AND DateTimeEnd > {dia} FOR UPDATE")
+                    .IgnoreQueryFilters().ToListAsync();
+                var fresco = await PlanReprogramarAsync(businessId, a, newUserId, start, end, tracked: true);
+                if (!fresco.Plan.Ok)
+                {
+                    await tx.RollbackAsync();
+                    return ServiceResult<AppointmentDto>.Conflict(fresco.Bloqueo!.Reason, "HoraBloqueada", 0);
+                }
+                corridos = fresco.Plan.Corridos.Select(c => (fresco.DelDia.First(x => x.AppointmentId == c.Id), c)).ToList();
+            }
+            var excluir = corridos.Select(x => x.T.AppointmentId).Append(id).ToList();
+            var conflict = await LockConflictsAsync(newUserId, a.ClientId, a.serviceId, start, end, id, excluir: excluir);
+            foreach (var (t, c) in corridos)
+                conflict ??= await LockConflictsAsync(newUserId, t.ClientId, t.serviceId, c.Ini, c.Fin, t.AppointmentId, excluir: excluir);
             if (conflict != null)
             {
                 await tx.RollbackAsync();
@@ -498,8 +537,32 @@ namespace AgendaApp.Services
             a.Status = outOfHours ? AppointmentStatus.PendingOutOfHours : AppointmentStatus.Pending;
 
             var cambio = newUserId != oldUser ? "Reassigned" : "Rescheduled";
-            var nota = $"Antes: {oldStart:dd/MM/yyyy HH:mm}" + (string.IsNullOrWhiteSpace(dto.Note) ? "" : $" · {dto.Note.Trim()}");
+            var nota = $"Antes: {oldStart:dd/MM/yyyy HH:mm}" + (string.IsNullOrWhiteSpace(dto.Note) ? "" : $" · {dto.Note.Trim()}")
+                + (corridos.Count > 0 ? $" · Se corrieron {corridos.Count} turno(s) del mismo cliente" : "");
             AddHistory(id, cambio, oldStatus, a.Status, byUserId, nota);
+
+            // Los turnos del mismo cliente que estorbaban se corren detrás, seguidos (precio y promoción no cambian)
+            foreach (var (t, c) in corridos)
+            {
+                var antes = t.DateTimeStart;
+                var estadoAntes = t.Status;
+                if (t.ScheduledEnd.HasValue) t.ScheduledEnd = t.ScheduledEnd.Value + (c.Ini - antes);
+                t.DateTimeStart = c.Ini;
+                t.DateTimeEnd = c.Fin;
+                t.UpdatedAt = DateTime.UtcNow;
+                ReiniciarRecordatorios(t);
+                if (t.Status != AppointmentStatus.PendingOutOfHours) t.Status = AppointmentStatus.Pending;
+                t.NeedsContact = true;
+                t.ContactReason = "Se corrió la hora (se reprogramó su turno anterior): avísale al cliente.";
+                t.ContactedAt = null;
+                AddHistory(t.AppointmentId, "Rescheduled", estadoAntes, t.Status, byUserId,
+                    $"Corrido {c.Minutos} min por la reprogramación de su turno anterior · Antes: {antes:dd/MM/yyyy HH:mm}");
+                var info = await _context.Appointments.Where(x => x.AppointmentId == t.AppointmentId)
+                    .Select(x => new { Cliente = x.Client.Name, Servicio = x.Service.Name }).FirstAsync();
+                await _notify.NotifyAsync(businessId, new[] { newUserId }, NotificationTypes.AppointmentMoved,
+                    $"Se corrió la hora de tu turno: {info.Cliente}", $"{info.Servicio} · ahora {c.Ini:h:mm tt} (antes {antes:h:mm tt}) por la reprogramación de su turno anterior",
+                    $"turnos?fecha={c.Ini:yyyy-MM-dd}", t.AppointmentId, byUserId);
+            }
 
             if (porCliente)
             {
@@ -546,7 +609,61 @@ namespace AgendaApp.Services
             _logger.LogInformation("Turno {Id} {Accion} por {By}.", id, cambio, byUserId);
             await _correos.EnviarAsync(id, TipoCorreoCita.Reprogramacion,
                 $"Antes era el {oldStart.ToString("dddd d 'de' MMMM 'a las' h:mm tt", new System.Globalization.CultureInfo("es-CO"))}.");
+            foreach (var (t, c) in corridos)
+                await _correos.EnviarAsync(t.AppointmentId, TipoCorreoCita.Reprogramacion,
+                    $"Antes era a las {c.IniAntes.ToString("h:mm tt", new System.Globalization.CultureInfo("es-CO"))}: se corrió porque cambió la hora de tu turno anterior.");
             return ServiceResult<AppointmentDto>.Ok((await GetDetailAsync(businessId, id))!);
+        }
+
+        // ---------------------------------------------------------------- Reprogramar corriendo los del mismo cliente (2026-11-28)
+
+        private sealed record PlanReprogramar(CorrimientoTurnos.Plan Plan, List<Appointment> DelDia, HoraBloqueadaDto? Bloqueo);
+
+        // Plan de reprogramar el turno a esa hora con esa persona: qué turnos del mismo cliente se corren o qué lo impide
+        private async Task<PlanReprogramar> PlanReprogramarAsync(Guid businessId, Appointment a, Guid userId, DateTime start, DateTime end, bool tracked)
+        {
+            var dia = start.Date;
+            var q = _context.Appointments.Where(x => x.BusinessId == businessId && x.UserId == userId && x.AppointmentId != a.AppointmentId
+                && !AppointmentFreeStatus.All.Contains(x.Status) && x.DateTimeStart < dia.AddDays(1) && x.DateTimeEnd > dia);
+            var delDia = tracked ? await q.ToListAsync() : await q.AsNoTracking().ToListAsync();
+            var margen = await _context.Businesses.AsNoTracking().Where(b => b.BusinessId == businessId).Select(b => b.BufferMinutes).FirstAsync();
+            var jornada = await _availabilityService.JornadaAsync(userId, businessId, dia);
+            var plan = CorrimientoTurnos.Planear(start, end, a.ClientId, margen,
+                delDia.Select(x => new CorrimientoTurnos.Turno(x.AppointmentId, x.DateTimeStart, x.DateTimeEnd, x.ClientId, CorrimientoTurnos.Movible(x.Status))),
+                (i, f) => CorrimientoTurnos.Cabe(jornada, i, f));
+            HoraBloqueadaDto? bloqueo = null;
+            if (!plan.Ok)
+            {
+                var persona = await _context.Users.AsNoTracking().Where(u => u.UserId == userId).Select(u => u.Name).FirstAsync();
+                var nombres = await _availabilityService.NombresTurnosAsync(delDia.Select(x => x.AppointmentId).ToList());
+                bloqueo = AvailabilityService.Bloqueo(plan, start, dia, jornada, margen, persona, nombres);
+            }
+            return new PlanReprogramar(plan, delDia, bloqueo);
+        }
+
+        // POST appointments/{id}/reschedule/preview: lo que pasaría al reprogramar a esa hora (sin guardar)
+        public async Task<ServiceResult<ReschedulePreviewDto>> PreviewRescheduleAsync(Guid businessId, Guid id, ReschedulePreviewRequestDto dto)
+        {
+            var a = await _context.Appointments.AsNoTracking().FirstOrDefaultAsync(x => x.AppointmentId == id && x.BusinessId == businessId);
+            if (a == null) return ServiceResult<ReschedulePreviewDto>.NotFound("Turno no encontrado.");
+            if (AppointmentStatus.IsClosed(a.Status) || a.Status == AppointmentStatus.InProgress)
+                return ServiceResult<ReschedulePreviewDto>.BadRequest("Este turno ya no se puede reprogramar.");
+            var userId = dto.UserId ?? a.UserId;
+            var end = dto.Start + (a.DateTimeEnd - a.DateTimeStart);
+            var p = await PlanReprogramarAsync(businessId, a, userId, dto.Start, end, tracked: false);
+            var r = new ReschedulePreviewDto { Start = dto.Start, End = end, Blocked = p.Bloqueo };
+            if (p.Plan.Ok && p.Plan.Corridos.Count > 0)
+            {
+                var ids = p.Plan.Corridos.Select(c => c.Id).ToList();
+                var info = await _context.Appointments.AsNoTracking().Where(x => ids.Contains(x.AppointmentId))
+                    .Select(x => new { x.AppointmentId, Cliente = x.Client.Name, Servicio = x.Service.Name, x.Client.Email }).ToDictionaryAsync(x => x.AppointmentId);
+                r.Shift = p.Plan.Corridos.Select(c => new ChangeServiceTurnoDto
+                {
+                    AppointmentId = c.Id, ClientName = info[c.Id].Cliente, ServiceName = info[c.Id].Servicio,
+                    OldStart = c.IniAntes, OldEnd = c.FinAntes, NewStart = c.Ini, NewEnd = c.Fin, HasEmail = !string.IsNullOrWhiteSpace(info[c.Id].Email)
+                }).ToList();
+            }
+            return ServiceResult<ReschedulePreviewDto>.Ok(r);
         }
 
         // ---------------------------------------------------------------- Cambiar solo el profesional
@@ -1664,7 +1781,9 @@ namespace AgendaApp.Services
         }
 
         // excludeId2: el otro turno de un intercambio (los dos cambian de persona a la vez)
-        private async Task<string?> LockConflictsAsync(Guid userId, Guid clientId, Guid serviceId, DateTime start, DateTime end, Guid? excludeId, Guid? excludeId2 = null)
+        // excluir: turnos que se mueven en la misma operación (reprogramar corriendo los del mismo cliente)
+        private async Task<string?> LockConflictsAsync(Guid userId, Guid clientId, Guid serviceId, DateTime start, DateTime end, Guid? excludeId, Guid? excludeId2 = null,
+            IReadOnlyCollection<Guid>? excluir = null)
         {
             var exclude = excludeId ?? Guid.Empty;
             var exclude2 = excludeId2 ?? Guid.Empty;
@@ -1680,6 +1799,7 @@ namespace AgendaApp.Services
                     FOR UPDATE")
                 .IgnoreQueryFilters()
                 .ToListAsync();
+            if (excluir != null) locked = locked.Where(x => !excluir.Contains(x.AppointmentId)).ToList();
 
             var delColaborador = locked.Where(a => a.UserId == userId).OrderBy(a => a.DateTimeStart).FirstOrDefault();
             if (delColaborador != null)
