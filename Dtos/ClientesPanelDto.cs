@@ -83,6 +83,9 @@ namespace AgendaApp.Dtos
         public string Status { get; set; } = "";
         public decimal? Price { get; set; }
         public string Source { get; set; } = "";
+        public string? BundleKind { get; set; }
+        public string? GuestName { get; set; }
+        public string? GuestRelation { get; set; }
     }
 
     public class ClienteResenaDto

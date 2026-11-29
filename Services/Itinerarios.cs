@@ -24,12 +24,14 @@ namespace AgendaApp.Services
         /// <param name="inicios">Inicios a probar (en fila según el intervalo de la web).</param>
         /// <param name="permite">¿El servicio del paso (por su índice) puede empezar a esa hora? (jornadas del servicio en la
         /// web; sin dato, siempre). Si no, se prueba otro orden.</param>
+        /// <param name="soloOrdenElegido">El cliente pidió los servicios en su orden: no se prueba otro.</param>
         public static List<Opcion> Buscar(IReadOnlyList<Paso> pasos, IReadOnlyDictionary<Guid, List<(TimeSpan Start, TimeSpan End)>> huecos,
-            IReadOnlyDictionary<Guid, int> maxSeguidos, IEnumerable<TimeSpan> inicios, Func<int, TimeSpan, bool>? permite = null)
+            IReadOnlyDictionary<Guid, int> maxSeguidos, IEnumerable<TimeSpan> inicios, Func<int, TimeSpan, bool>? permite = null, bool soloOrdenElegido = false)
         {
             var opciones = new List<Opcion>();
             if (pasos.Count == 0) return opciones;
-            var ordenes = Permutaciones(pasos.Count).ToList();   // la primera es el orden elegido
+            // La primera es el orden elegido
+            var ordenes = soloOrdenElegido ? new List<int[]> { Enumerable.Range(0, pasos.Count).ToArray() } : Permutaciones(pasos.Count).ToList();
             foreach (var t in inicios.Distinct().OrderBy(x => x))
             {
                 foreach (var orden in ordenes)

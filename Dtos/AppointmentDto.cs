@@ -30,6 +30,16 @@ namespace AgendaApp.Dtos
         public string? Notes { get; set; }
         public string? CancelReason { get; set; }
         public string Source { get; set; } = "Mostrador";
+        // Paquete reservado junto (Experiencia completa o servicios seguidos): tipo, posición y total de turnos
+        public Guid? BundleId { get; set; }
+        public string? BundleKind { get; set; }
+        public int? BundleIndex { get; set; }
+        public int? BundleCount { get; set; }
+        // Para otra persona (null = la titular, el cliente). GuestPhone pasa por ContactoClienteFilter.
+        public string? GuestName { get; set; }
+        public string? GuestRelation { get; set; }
+        public string? GuestPhone { get; set; }
+        public int? GuestSlot { get; set; }
         public DateTime CreatedAt { get; set; }
         public DateTime? StartedAt { get; set; }
         public DateTime? CompletedAt { get; set; }
@@ -76,6 +86,29 @@ namespace AgendaApp.Dtos
         // Líneas de descuento vigentes (REGLAS §5.3). Vacía en turnos anteriores a la tabla: ahí el descuento
         // de Horas Valle sale de ListPrice − Price.
         public List<AppointmentDiscountDto> Discounts { get; set; } = new();
+        // Todos los turnos del paquete en orden (incluido este); vacía si es un turno suelto
+        public List<AppointmentBundleItemDto> BundleItems { get; set; } = new();
+    }
+
+    public class AppointmentBundleItemDto
+    {
+        public Guid AppointmentId { get; set; }
+        public int? Index { get; set; }
+        public string? ServiceName { get; set; }
+        public string? UserName { get; set; }
+        public DateTime DateTimeStart { get; set; }
+        public DateTime DateTimeEnd { get; set; }
+        public string Status { get; set; } = null!;
+        public string? GuestName { get; set; }
+        public int? GuestSlot { get; set; }
+    }
+
+    // Persona que vendrá en lugar del cliente (o con él): nombre obligatorio, parentesco y celular opcionales
+    public class GuestDto
+    {
+        [MaxLength(100)] public string Name { get; set; } = "";
+        [MaxLength(30)] public string? Relation { get; set; }
+        [MaxLength(30)] public string? Phone { get; set; }
     }
 
     public class AppointmentDiscountDto
@@ -141,6 +174,9 @@ namespace AgendaApp.Dtos
         // servicio. Distinto de la duración del servicio exige appointments.adjustduration. El precio no cambia.
         [Range(5, 1440)]
         public int? DurationMin { get; set; }
+
+        // Para otra persona (acompañante del cliente). Desde el panel no marca experiencia.
+        public GuestDto? Guest { get; set; }
     }
 
     // Turno exprés desde el panel: cliente que llega sin reserva, solo hoy, con el nombre y el teléfono opcional

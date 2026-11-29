@@ -28,6 +28,19 @@ namespace AgendaApp.Migrations
                         .ValueGeneratedOnAdd()
                         .HasColumnType("char(36)");
 
+                    b.Property<Guid?>("BundleId")
+                        .HasColumnType("char(36)")
+                        .UseCollation("utf8mb4_0900_ai_ci");
+
+                    MySqlPropertyBuilderExtensions.HasCharSet(b.Property<Guid?>("BundleId"), "utf8mb4");
+
+                    b.Property<int?>("BundleIndex")
+                        .HasColumnType("int");
+
+                    b.Property<string>("BundleKind")
+                        .HasMaxLength(20)
+                        .HasColumnType("varchar(20)");
+
                     b.Property<Guid>("BusinessId")
                         .HasColumnType("char(36)");
 
@@ -84,6 +97,21 @@ namespace AgendaApp.Migrations
 
                     b.Property<DateTime>("DateTimeStart")
                         .HasColumnType("datetime(6)");
+
+                    b.Property<string>("GuestName")
+                        .HasMaxLength(100)
+                        .HasColumnType("varchar(100)");
+
+                    b.Property<string>("GuestPhone")
+                        .HasMaxLength(30)
+                        .HasColumnType("varchar(30)");
+
+                    b.Property<string>("GuestRelation")
+                        .HasMaxLength(30)
+                        .HasColumnType("varchar(30)");
+
+                    b.Property<int?>("GuestSlot")
+                        .HasColumnType("int");
 
                     b.Property<bool>("IsQuoted")
                         .HasColumnType("tinyint(1)");
@@ -151,6 +179,9 @@ namespace AgendaApp.Migrations
                         .HasColumnType("char(36)");
 
                     b.HasKey("AppointmentId");
+
+                    b.HasIndex("BundleId")
+                        .HasDatabaseName("IX_Appointments_BundleId");
 
                     b.HasIndex("serviceId");
 

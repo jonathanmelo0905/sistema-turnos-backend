@@ -1,4 +1,4 @@
-﻿using System.ComponentModel.DataAnnotations;
+using System.ComponentModel.DataAnnotations;
 
 namespace AgendaApp.Dtos
 {
@@ -18,6 +18,8 @@ namespace AgendaApp.Dtos
         // Desde qué día buscar (null = hoy); se devuelven hasta Days días con opciones
         public DateTime? From { get; set; }
         [Range(1, 14)] public int Days { get; set; } = 10;
+        // true: en el orden que eligió el cliente; false: la agenda puede reordenarlos para que todo quepa
+        public bool KeepOrder { get; set; }
     }
 
     public class ExperienciaPasoDto
@@ -32,6 +34,8 @@ namespace AgendaApp.Dtos
         public decimal Price { get; set; }
         public int ValleyPct { get; set; }
         public bool QuoteOnly { get; set; }
+        // Experiencia compartida: de quién es (0 = titular; 1..n = acompañante en el orden enviado)
+        public int GuestSlot { get; set; }
     }
 
     public class ExperienciaOpcionDto
@@ -64,5 +68,24 @@ namespace AgendaApp.Dtos
         [Required] public Guid ServiceId { get; set; }
         [Required] public Guid UserId { get; set; }
         [Required] public DateTime Start { get; set; }
+        // Experiencia compartida: de quién es (0 = titular; 1..n = PublicBookDto.Guests[slot-1])
+        [Range(0, 4)] public int GuestSlot { get; set; }
+    }
+
+    // ---- Experiencia compartida (web): la titular y de 1 a 4 acompañantes, todas a la misma hora ----
+
+    public class CompartidaPersonaDto
+    {
+        // Servicios de esta persona (1 al máximo de la experiencia), seguidos y sin repetir
+        [Required] public List<ExperienciaItemDto> Items { get; set; } = new();
+    }
+
+    // POST public/businesses/{slug}/shared/options: People[0] es la titular
+    public class CompartidaOpcionesRequestDto
+    {
+        [Required] public List<CompartidaPersonaDto> People { get; set; } = new();
+        public DateTime? From { get; set; }
+        [Range(1, 14)] public int Days { get; set; } = 10;
+        public bool KeepOrder { get; set; }
     }
 }

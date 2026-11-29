@@ -1,4 +1,4 @@
-﻿using System.ComponentModel.DataAnnotations;
+using System.ComponentModel.DataAnnotations;
 
 namespace AgendaApp.Dtos
 {
@@ -52,6 +52,7 @@ namespace AgendaApp.Dtos
         public PublicServiceNoticeDto? ServiceNotice { get; set; }
         // Experiencia completa (paquete de servicios seguidos); null = la empresa no la ofrece
         public PublicExperienceDto? Experience { get; set; }
+        public PublicSharedDto? Shared { get; set; }
 
         // Colores de la marca para la web (null = el índigo de Azuenda)
         public PublicThemeDto? Theme { get; set; }
@@ -117,6 +118,16 @@ namespace AgendaApp.Dtos
     public class PublicExperienceDto
     {
         public int MaxServices { get; set; }
+        // Dónde se ofrece (LugaresExperiencia: 1 banner, 2 al empezar a reservar, 4 al terminar una reserva)
+        public int Placements { get; set; }
+    }
+
+    // Experiencia compartida: quien reserva y de 1 a MaxGuests acompañantes, cada una con 1 a MaxServices servicios
+    public class PublicSharedDto
+    {
+        public int MaxGuests { get; set; }
+        public int MaxServices { get; set; }
+        public int Placements { get; set; }
     }
 
     public class PublicStaffDto : IPersonaWeb
@@ -217,6 +228,12 @@ namespace AgendaApp.Dtos
         // Código promocional (P2); si no aplica, la reserva responde 400 con el motivo
         [MaxLength(30)]
         public string? PromoCode { get; set; }
+
+        // Para otra persona: el turno (o los seguidos, o la experiencia completa) es de un acompañante de quien reserva
+        public GuestDto? Guest { get; set; }
+
+        // Experiencia compartida: los acompañantes (Steps[i].GuestSlot 1..n apunta aquí; 0 = quien reserva)
+        public List<GuestDto>? Guests { get; set; }
     }
 
     // Pista al salir del campo correo en Reservar: si ya tiene reservas y los 4 últimos dígitos de su WhatsApp
@@ -262,6 +279,10 @@ namespace AgendaApp.Dtos
         public string? CancelReason { get; set; }
         public bool CanReview { get; set; }
         public int? MyRating { get; set; }
+        // Para otra persona (null = quien reservó) y paquete (Experiencia | Compartida | Seguidos)
+        public string? GuestName { get; set; }
+        public string? GuestRelation { get; set; }
+        public string? BundleKind { get; set; }
     }
 
     public class PublicBookResultDto

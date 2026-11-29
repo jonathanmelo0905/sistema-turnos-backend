@@ -35,6 +35,15 @@ namespace AgendaApp.Tests
         }
 
         [Fact]
+        public void SoloOrdenElegido_NoReordena()
+        {
+            // Mismo caso de Reordena_ParaQueQuepa: en el orden elegido no cabe, y el cliente pidió no cambiarlo
+            var pasos = new[] { new Paso(0, 60, new[] { X }), new Paso(1, 60, new[] { X }), new Paso(2, 60, new[] { Y }) };
+            Assert.Empty(Buscar(pasos, Huecos((X, 9, 11), (Y, 8, 9)), SinLimite, new[] { H(8) }, soloOrdenElegido: true));
+            Assert.Single(Buscar(pasos, Huecos((X, 8, 10), (Y, 10, 11)), SinLimite, new[] { H(8) }, soloOrdenElegido: true));
+        }
+
+        [Fact]
         public void MaximoSeguidos_IntercalaOtraPersona()
         {
             // X hace máximo 2 seguidos: con 3 servicios de X y uno de Y, Y debe quedar en medio

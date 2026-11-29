@@ -1,4 +1,4 @@
-﻿using System.Security.Cryptography;
+using System.Security.Cryptography;
 using AgendaApp.Context;
 using AgendaApp.Dtos;
 using Microsoft.EntityFrameworkCore;
@@ -13,6 +13,7 @@ namespace AgendaApp.Services
         Task<PublicStaffDetailDto?> StaffDetailAsync(string slug, Guid userId);
         Task<ServiceResult<PublicBookResultDto>> BookAsync(string slug, string? accessToken, PublicBookDto dto);
         Task<ServiceResult<ExperienciaOpcionesDto>> ExperienciaOpcionesAsync(string slug, ExperienciaOpcionesRequestDto dto);
+        Task<ServiceResult<ExperienciaOpcionesDto>> CompartidaOpcionesAsync(string slug, CompartidaOpcionesRequestDto dto);
         Task<PublicContactHintResultDto> ContactHintAsync(string slug, string email);
         Task<ServiceResult<PublicMyAppointmentsDto>> MyAppointmentsAsync(string slug, string accessToken);
         Task<ServiceResult<PublicInsightsDto>> InsightsAsync(string slug, string accessToken);
@@ -226,7 +227,10 @@ namespace AgendaApp.Services
                     ? new PublicServiceNoticeDto { Title = b.ServiceNoticeTitle!, Text = b.ServiceNoticeText }
                     : null,
                 Theme = PublicThemeDto.De(b.BrandOnWeb, b.BrandPrimary, b.BrandSecondary, b.BrandAccent),
-                Experience = !pausada && PaginaService.Experiencia(b.PageJson) is int maxExp ? new PublicExperienceDto { MaxServices = maxExp } : null,
+                Experience = !pausada && PaginaService.Experiencia(b.PageJson) is int maxExp
+                    ? new PublicExperienceDto { MaxServices = maxExp, Placements = PaginaService.LugaresCompleta(b.PageJson) } : null,
+                Shared = !pausada && PaginaService.ExperienciaCompartida(b.PageJson) is { } comp
+                    ? new PublicSharedDto { MaxGuests = comp.MaxAcompanantes, MaxServices = comp.MaxServicios, Placements = comp.Lugares } : null,
                 Page = PaginaService.Publica(b.PageJson, await _context.BusinessPhotos.AsNoTracking()
                     .Where(p => p.BusinessId == b.BusinessId).OrderBy(p => p.SortOrder).ThenBy(p => p.CreatedAt)
                     .Select(p => new PaginaFotoDto { PhotoId = p.PhotoId, Url = p.Url }).ToListAsync()),
@@ -321,7 +325,7 @@ namespace AgendaApp.Services
                 var inicios = personas.SelectMany(p => IntervaloReservas.Inicios(huecos[p], masCorto, paso));
                 // Cada servicio empieza en una jornada en que la web lo deja reservar (si no, se prueba otro orden)
                 var opciones = Itinerarios.Buscar(pasos, huecos, maxSeguidos, inicios,
-                    (i, ini) => JornadasServicio.Permite(v.Servicios[i].AllowedShifts, ini));
+                    (i, ini) => JornadasServicio.Permite(v.Servicios[i].AllowedShifts, ini), dto.KeepOrder);
                 if (opciones.Count == 0) continue;
                 r.Days.Add(new ExperienciaDiaDto
                 {
@@ -344,6 +348,121 @@ namespace AgendaApp.Services
                         return new ExperienciaOpcionDto
                         {
                             Start = dia + o.Inicio, End = dia + o.Fin, Reordered = o.Reordenado, Steps = steps,
+                            ListTotal = steps.Sum(x => x.ListPrice), Total = steps.Sum(x => x.Price)
+                        };
+                    }).ToList()
+                });
+            }
+            r.Next = dia <= ultimo ? dia : null;
+            return ServiceResult<ExperienciaOpcionesDto>.Ok(r);
+        }
+
+        // ---------------------------------------------------------------- Experiencia compartida
+        private sealed record ValidacionComp(string? Error, List<List<Service>> Servicios, List<List<List<Guid>>> Candidatas, List<PersonaExp> Equipo);
+
+        // Reglas: la empresa la ofrece; quien reserva y de 1 al máximo de acompañantes; cada persona con 1 al máximo de
+        // servicios, sin repetir los suyos (entre personas sí se repiten), cada uno con quien lo presta en la web
+        private async Task<ValidacionComp> ValidarCompartidaAsync(Business b, List<List<ExperienciaItemDto>> personas)
+        {
+            ValidacionComp Mal(string e) => new(e, new(), new(), new());
+            if (PaginaService.ExperienciaCompartida(b.PageJson) is not { } comp) return Mal("Esta empresa no ofrece la experiencia compartida.");
+            if (personas.Count < 2) return Mal("Agrega al menos a una persona que venga contigo.");
+            if (personas.Count > comp.MaxAcompanantes + 1) return Mal($"Puedes venir con hasta {comp.MaxAcompanantes} {(comp.MaxAcompanantes == 1 ? "persona" : "personas")}.");
+            if (personas.Any(p => p.Count == 0)) return Mal("Elige al menos un servicio para cada persona.");
+            if (personas.Any(p => p.Count > comp.MaxServicios)) return Mal($"Cada persona puede elegir hasta {comp.MaxServicios} {(comp.MaxServicios == 1 ? "servicio" : "servicios")}.");
+            if (personas.Any(p => p.Select(i => i.ServiceId).Distinct().Count() != p.Count)) return Mal("Una persona tiene un servicio repetido.");
+
+            var ids = personas.SelectMany(p => p.Select(i => i.ServiceId)).Distinct().ToList();
+            var catalogo = await _context.Services.AsNoTracking().Where(s => ids.Contains(s.ServiceId) && s.BusinessId == b.BusinessId && s.Active).ToListAsync();
+            if (catalogo.Count != ids.Count) return Mal("Uno de los servicios ya no está disponible.");
+            var equipo = (await EquipoWeb(b.BusinessId)
+                .Select(u => new { u.UserId, u.Name, u.MaxConsecutiveServices, Servicios = u.UserServices.Where(us => us.Service.Active).Select(us => us.ServiceId).ToList() })
+                .ToListAsync())
+                .Select(u => new PersonaExp(u.UserId, u.Name, u.MaxConsecutiveServices, u.Servicios)).ToList();
+
+            var servicios = new List<List<Service>>();
+            var candidatas = new List<List<List<Guid>>>();
+            foreach (var items in personas)
+            {
+                var sv = items.Select(i => catalogo.First(s => s.ServiceId == i.ServiceId)).ToList();
+                var cand = new List<List<Guid>>();
+                for (var i = 0; i < items.Count; i++)
+                {
+                    if (items[i].UserId is Guid u)
+                    {
+                        var p = equipo.FirstOrDefault(e => e.UserId == u);
+                        if (p == null) return Mal("Esa persona no recibe reservas en línea.");
+                        if (!p.ServiceIds.Contains(sv[i].ServiceId)) return Mal($"{p.Name} no hace {sv[i].Name}.");
+                        cand.Add(new List<Guid> { u });
+                    }
+                    else
+                    {
+                        var l = equipo.Where(e => e.ServiceIds.Contains(sv[i].ServiceId)).Select(e => e.UserId).ToList();
+                        if (l.Count == 0) return Mal($"Por ahora nadie hace {sv[i].Name} en línea.");
+                        cand.Add(l);
+                    }
+                }
+                servicios.Add(sv);
+                candidatas.Add(cand);
+            }
+            return new ValidacionComp(null, servicios, candidatas, equipo);
+        }
+
+        // Opciones por día: todas empiezan a la misma hora, cada persona con sus servicios seguidos
+        public async Task<ServiceResult<ExperienciaOpcionesDto>> CompartidaOpcionesAsync(string slug, CompartidaOpcionesRequestDto dto)
+        {
+            var b = await FindBusinessAsync(slug);
+            if (b == null) return ServiceResult<ExperienciaOpcionesDto>.NotFound("Empresa no encontrada.");
+            if (b.ReservasBloqueadas(DateTime.UtcNow, FechaColombia.Hoy)) return ServiceResult<ExperienciaOpcionesDto>.BadRequest(ReservasPausadas);
+            var v = await ValidarCompartidaAsync(b, dto.People.Select(p => p.Items).ToList());
+            if (v.Error != null) return ServiceResult<ExperienciaOpcionesDto>.BadRequest(v.Error);
+
+            var pasos = v.Servicios.Select((sv, p) => (IReadOnlyList<Itinerarios.Paso>)sv.Select((s, i) => new Itinerarios.Paso(i, s.DurationMin, v.Candidatas[p][i])).ToList()).ToList();
+            var personas = v.Candidatas.SelectMany(c => c.SelectMany(x => x)).Distinct().ToList();
+            var maxSeguidos = v.Equipo.Where(e => personas.Contains(e.UserId)).ToDictionary(e => e.UserId, e => e.MaxConsecutiveServices);
+            var nombres = v.Equipo.ToDictionary(e => e.UserId, e => e.Name);
+            var duraciones = v.Servicios.SelectMany(s => s.Select(x => x.DurationMin)).ToList();
+            var paso = IntervaloReservas.PasoWeb(b.SlotIntervalMin, duraciones, b.BufferMinutes);
+            var masCorto = duraciones.Min();
+            var valle = await _valley.GetStateAsync(b.BusinessId);
+
+            var hoy = DateTime.Today;
+            var ultimo = hoy.AddDays(Math.Max(1, b.MaxDaysAhead) - 1);
+            var dia = dto.From?.Date is DateTime f && f > hoy ? f : hoy;
+            var r = new ExperienciaOpcionesDto();
+            for (; dia <= ultimo && r.Days.Count < dto.Days; dia = dia.AddDays(1))
+            {
+                var huecos = new Dictionary<Guid, List<(TimeSpan Start, TimeSpan End)>>();
+                foreach (var p in personas)
+                {
+                    var d = (await _availability.GetAvailableSlotsAsync(p, null, dia, dia, publico: true)).Data?.Days.FirstOrDefault();
+                    huecos[p] = d?.Slots.Select(s => (s.Start.TimeOfDay, s.End.Date > dia ? TimeSpan.FromDays(1) : s.End.TimeOfDay)).ToList() ?? new();
+                }
+                var inicios = personas.SelectMany(p => IntervaloReservas.Inicios(huecos[p], masCorto, paso));
+                var opciones = ExperienciaCompartida.Buscar(pasos, huecos, maxSeguidos, inicios,
+                    (persona, i, ini) => JornadasServicio.Permite(v.Servicios[persona][i].AllowedShifts, ini), dto.KeepOrder);
+                if (opciones.Count == 0) continue;
+                r.Days.Add(new ExperienciaDiaDto
+                {
+                    Date = dia,
+                    Options = opciones.Select(o =>
+                    {
+                        var steps = o.Personas.SelectMany((it, slot) => it.Tramos.Select(t =>
+                        {
+                            var s = v.Servicios[slot][t.Indice];
+                            var ini = dia + t.Ini;
+                            var pct = s.QuoteOnly ? 0 : _valley.Quote(valle, ini, s.DurationMin)?.Pct ?? 0;
+                            return new ExperienciaPasoDto
+                            {
+                                ServiceId = s.ServiceId, ServiceName = s.Name, UserId = t.Persona, UserName = nombres[t.Persona],
+                                Start = ini, End = dia + t.Fin, ListPrice = s.QuoteOnly ? 0 : s.Price, ValleyPct = pct, QuoteOnly = s.QuoteOnly,
+                                Price = s.QuoteOnly ? 0 : AgendaApp.Services.Promociones.MotorDescuentos.Calcular(s.Price, pct > 0 ? pct : null).Neto,
+                                GuestSlot = slot
+                            };
+                        })).ToList();
+                        return new ExperienciaOpcionDto
+                        {
+                            Start = dia + o.Inicio, End = dia + o.Fin, Reordered = o.Personas.Any(x => x.Reordenado), Steps = steps,
                             ListTotal = steps.Sum(x => x.ListPrice), Total = steps.Sum(x => x.Price)
                         };
                     }).ToList()
@@ -447,8 +566,39 @@ namespace AgendaApp.Services
             if (!dto.AcceptTerms)
                 return ServiceResult<PublicBookResultDto>.BadRequest("Acepta los términos y la política de privacidad para reservar.");
 
+            // Experiencia compartida: quien reserva (GuestSlot 0) y sus acompañantes, todas a la misma hora
+            var compartida = dto.Guests is { Count: > 0 } && dto.Steps is { Count: > 1 }
+                ? dto.Steps.OrderBy(x => x.GuestSlot).ThenBy(x => x.Start).ToList() : null;
+            if (dto.Guests is { Count: > 0 } && compartida == null)
+                return ServiceResult<PublicBookResultDto>.BadRequest("Elige el horario de la experiencia compartida.");
+            if (compartida != null)
+            {
+                dto.Guest = null;
+                if (compartida.Select(x => x.GuestSlot).Distinct().Count() != dto.Guests!.Count + 1)
+                    return ServiceResult<PublicBookResultDto>.BadRequest("Cada persona necesita al menos un servicio.");
+                var v = await ValidarCompartidaAsync(b, compartida.GroupBy(x => x.GuestSlot).OrderBy(g => g.Key)
+                    .Select(g => g.Select(x => new ExperienciaItemDto { ServiceId = x.ServiceId, UserId = x.UserId }).ToList()).ToList());
+                if (v.Error != null) return ServiceResult<PublicBookResultDto>.BadRequest(v.Error);
+                // Nadie más seguido de lo que permite con la misma persona
+                foreach (var g in compartida.GroupBy(x => x.GuestSlot))
+                {
+                    var fila = g.OrderBy(x => x.Start).ToList();
+                    for (int i = 0, racha = 1; i < fila.Count; i++)
+                    {
+                        racha = i > 0 && fila[i].UserId == fila[i - 1].UserId ? racha + 1 : 1;
+                        var p = v.Equipo.First(e => e.UserId == fila[i].UserId);
+                        if (racha > p.MaxConsecutiveServices)
+                            return ServiceResult<PublicBookResultDto>.BadRequest($"{p.Name} hace hasta {p.MaxConsecutiveServices} servicios seguidos. Elige otro horario.");
+                    }
+                }
+                dto.ServiceId = compartida[0].ServiceId;
+                dto.UserId = compartida[0].UserId;
+                dto.Start = compartida[0].Start;
+                dto.ServiceIds = null;
+            }
+
             // Experiencia completa: el itinerario elegido; el primer paso hace de servicio, persona y hora
-            var itinerario = dto.Steps is { Count: > 1 } ? dto.Steps.OrderBy(x => x.Start).ToList() : null;
+            var itinerario = compartida == null && dto.Steps is { Count: > 1 } ? dto.Steps.OrderBy(x => x.Start).ToList() : null;
             if (itinerario != null)
             {
                 var v = await ValidarExperienciaAsync(b, itinerario.Select(x => new ExperienciaItemDto { ServiceId = x.ServiceId, UserId = x.UserId }).ToList());
@@ -582,7 +732,7 @@ namespace AgendaApp.Services
 
             // "Cualquiera": quien tenga libre esa hora y menos turnos ese día
             var userId = dto.UserId;
-            if (userId == null && itinerario == null)
+            if (userId == null && itinerario == null && compartida == null)
             {
                 // Con servicios seguidos, solo quien los presta todos y tiene el bloque completo libre
                 var opciones = await _availability.GetServiceAvailabilityAsync(b.BusinessId, dto.ServiceId, dto.Start.Date, publico: true, bloque: bloque);
@@ -612,9 +762,13 @@ namespace AgendaApp.Services
                 ServiceId = dto.ServiceId,
                 Start = dto.Start,
                 Notes = dto.Notes,
-                PromoCode = dto.PromoCode
+                PromoCode = dto.PromoCode,
+                Guest = dto.Guest
             };
-            var result = itinerario != null
+            var result = compartida != null
+                ? await _appointments.BookSharedAsync(b.BusinessId, null, "Web", reserva,
+                    compartida.Select(x => new AppointmentService.PasoReserva(x.ServiceId, x.UserId, x.Start, x.GuestSlot)).ToList(), dto.Guests!)
+                : itinerario != null
                 ? await _appointments.BookItineraryAsync(b.BusinessId, null, "Web", reserva,
                     itinerario.Select(x => new AppointmentService.PasoReserva(x.ServiceId, x.UserId, x.Start)).ToList())
                 : bloque != null
@@ -624,6 +778,15 @@ namespace AgendaApp.Services
             if (!result.Success)
                 return result.ErrorType switch
                 {
+                    // Ya tiene un turno que no se combina con este: la web ofrece reservarlo a nombre de quien viene con ella
+                    ServiceErrorType.Conflict when result.Code == AppointmentService.MismaPersona && dto.Guest == null && compartida == null =>
+                        ServiceResult<PublicBookResultDto>.Conflict(AppointmentService.EsTresALaVez(result.Error)
+                            ? "Ya tienes 2 servicios a esa hora. Si este es para alguien que viene contigo, resérvalo a su nombre."
+                            : "Ya tienes un turno a esa hora. Si este es para alguien que viene contigo, resérvalo a su nombre.", AppointmentService.MismaPersona, 0),
+                    ServiceErrorType.Conflict when result.Code == AppointmentService.MismaPersona && dto.Guest != null =>
+                        ServiceResult<PublicBookResultDto>.Conflict($"{dto.Guest.Name} ya tiene un turno a esa hora que no se puede combinar con este. Elige otra hora."),
+                    ServiceErrorType.Conflict when compartida != null =>
+                        ServiceResult<PublicBookResultDto>.Conflict("Ese horario de tu experiencia compartida acaba de ocuparse. Elige otro."),
                     ServiceErrorType.Conflict when AppointmentService.EsTresALaVez(result.Error) =>
                         ServiceResult<PublicBookResultDto>.Conflict("Ya tienes 2 servicios a esa hora: solo se pueden 2 al mismo tiempo. Elige otra hora."),
                     ServiceErrorType.Conflict when AppointmentService.EsClienteOcupado(result.Error) =>
@@ -1209,6 +1372,9 @@ namespace AgendaApp.Services
                     ListPrice = a.IsQuoted && a.QuotedAt == null ? null : a.ListPrice,
                     ValleyDiscountPct = a.ValleyDiscountPct,
                     IsQuoted = a.IsQuoted,
+                    GuestName = a.GuestName,
+                    GuestRelation = a.GuestRelation,
+                    BundleKind = a.BundleKind,
                     // Promoción del turno (P3): nombre y descuento de su línea vigente
                     PromotionName = _context.AppointmentDiscounts.Where(d => d.AppointmentId == a.AppointmentId && d.VoidedAt == null && d.Origin == DiscountOrigins.Promotion)
                         .Select(d => _context.Promotions.Where(p => p.PromotionId == d.PromotionId).Select(p => p.Name).FirstOrDefault()).FirstOrDefault(),

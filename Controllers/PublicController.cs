@@ -78,6 +78,15 @@ namespace AgendaApp.Controllers
             return Map(await _public.ExperienciaOpcionesAsync(slug, dto));
         }
 
+        // Experiencia compartida: opciones por día para quien reserva y sus acompañantes, todas a la misma hora
+        [HttpPost("businesses/{slug}/shared/options")]
+        [EnableRateLimiting(RateLimitPolicies.PublicoLectura)]
+        public async Task<ActionResult<ExperienciaOpcionesDto>> SharedOptions(string slug, [FromBody] CompartidaOpcionesRequestDto dto)
+        {
+            if (!ModelState.IsValid) return BadRequest(ModelState);
+            return Map(await _public.CompartidaOpcionesAsync(slug, dto));
+        }
+
         // Reserva como invitado
         [HttpPost("businesses/{slug}/book")]
         [EnableRateLimiting(RateLimitPolicies.PublicoEscritura)]
@@ -254,6 +263,8 @@ namespace AgendaApp.Controllers
         {
             ServiceErrorType.NotFound => NotFound(r.Error),
             ServiceErrorType.BadRequest => BadRequest(r.Error),
+            // Con código (p. ej. MismaPersona: la web ofrece reservarlo a nombre de quien viene)
+            ServiceErrorType.Conflict when r.Code != null => Conflict(new { message = r.Error, code = r.Code }),
             ServiceErrorType.Conflict => Conflict(r.Error),
             ServiceErrorType.Unauthorized => Unauthorized(r.Error),
             _ => Ok(r.Data)

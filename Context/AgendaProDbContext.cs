@@ -278,6 +278,8 @@ namespace AgendaApp.Context
             modelBuilder.Entity<AppointmentHistory>().Property(h => h.AppointmentId).HasCharSet("utf8mb4").UseCollation("utf8mb4_0900_ai_ci");
             modelBuilder.Entity<AppointmentHistory>().Property(h => h.ByUserId).HasCharSet("utf8mb4").UseCollation("utf8mb4_0900_ai_ci");
             modelBuilder.Entity<Appointment>().Property(a => a.CreatedByUserId).HasCharSet("utf8mb4").UseCollation("utf8mb4_0900_ai_ci");
+            modelBuilder.Entity<Appointment>().Property(a => a.BundleId).HasCharSet("utf8mb4").UseCollation("utf8mb4_0900_ai_ci");
+            modelBuilder.Entity<Appointment>().HasIndex(a => a.BundleId).HasDatabaseName("IX_Appointments_BundleId");
             modelBuilder.Entity<AppointmentHistory>()
                 .HasOne(h => h.Appointment)
                 .WithMany(a => a.History)

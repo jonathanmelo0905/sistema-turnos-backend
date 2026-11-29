@@ -33,6 +33,21 @@ namespace AgendaApp.Services
             return c.ExperienceEnabled ? Math.Clamp(c.ExperienceMaxServices, ExperienciaMaxMin, ExperienciaMaxTope) : null;
         }
 
+        // Experiencia compartida: acompañantes (1–4) y servicios por persona (1–4)
+        public const int CompartidaAcompanantesDefecto = 3, CompartidaServiciosDefecto = 2, CompartidaTope = 4;
+        public sealed record Compartida(int MaxAcompanantes, int MaxServicios, int Lugares);
+
+        // null = apagada
+        public static Compartida? ExperienciaCompartida(string? json)
+        {
+            var c = Leer(json);
+            return c.SharedEnabled
+                ? new Compartida(Math.Clamp(c.SharedMaxGuests, 1, CompartidaTope), Math.Clamp(c.SharedMaxServices, 1, CompartidaTope), LugaresExperiencia.Limpio(c.SharedPlacements))
+                : null;
+        }
+
+        public static int LugaresCompleta(string? json) => LugaresExperiencia.Limpio(Leer(json).ExperiencePlacements);
+
         // Orden del equipo en la web
         public const string OrdenEquipoDefecto = "default";
         public static readonly string[] OrdenesEquipo = { "default", "rating", "manual" };
@@ -63,7 +78,8 @@ namespace AgendaApp.Services
             return orden.ThenBy(x => x.i).Select(x => x.p).ToList();
         }
 
-        public static readonly string[] Secciones = { "equipo", "publicaciones", "servicios", "destacados", "nosotros", "resenas", "preguntas" };
+        // experiencia / compartida: los banners de las experiencias (se ven si la experiencia está encendida y con el banner)
+        public static readonly string[] Secciones = { "experiencia", "compartida", "equipo", "publicaciones", "servicios", "destacados", "nosotros", "resenas", "preguntas" };
 
         // Íconos permitidos en los destacados (Material Symbols): lista cerrada, la misma del panel
         public static readonly HashSet<string> Iconos = new()
@@ -143,6 +159,11 @@ namespace AgendaApp.Services
                 Sections = secciones,
                 ExperienceEnabled = dto.ExperienceEnabled,
                 ExperienceMaxServices = Math.Clamp(dto.ExperienceMaxServices, ExperienciaMaxMin, ExperienciaMaxTope),
+                ExperiencePlacements = LugaresExperiencia.Limpio(dto.ExperiencePlacements),
+                SharedEnabled = dto.SharedEnabled,
+                SharedMaxGuests = Math.Clamp(dto.SharedMaxGuests, 1, CompartidaTope),
+                SharedMaxServices = Math.Clamp(dto.SharedMaxServices, 1, CompartidaTope),
+                SharedPlacements = LugaresExperiencia.Limpio(dto.SharedPlacements),
                 StaffOrder = ordenEquipo,
                 StaffIds = idsEquipo
             };

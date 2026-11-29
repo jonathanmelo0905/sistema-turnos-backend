@@ -37,6 +37,7 @@ namespace AgendaApp.Authorization
             if (Visible(quienMira, tienePermiso, a.UserId, a.CreatedByUserId, a.ClientIsNewFromBooking, protegido)) return;
             a.ClientPhone = Enmascarar(a.ClientPhone);
             a.ClientEmail = Enmascarar(a.ClientEmail);
+            a.GuestPhone = Enmascarar(a.GuestPhone);
             a.ClientContactHidden = true;
         }
 

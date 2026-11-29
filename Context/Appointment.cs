@@ -66,6 +66,19 @@ namespace AgendaApp.Context
         public string Source { get; set; } = "Mostrador";
 
         public Guid? CreatedByUserId { get; set; }
+
+        // Paquete: turnos que se reservaron juntos (varios servicios seguidos). Mismo BundleId en todos,
+        // BundleKind = BundleKinds.* y BundleIndex = posición 1..N. null = turno suelto.
+        public Guid? BundleId { get; set; }
+        [MaxLength(20)] public string? BundleKind { get; set; }
+        public int? BundleIndex { get; set; }
+
+        // Para otra persona: el turno es de un acompañante del cliente (Acompanantes). null = la titular.
+        // GuestSlot agrupa a cada persona dentro de una experiencia compartida (0 = titular, 1..n acompañantes).
+        [MaxLength(100)] public string? GuestName { get; set; }
+        [MaxLength(30)] public string? GuestRelation { get; set; }
+        [MaxLength(30)] public string? GuestPhone { get; set; }
+        public int? GuestSlot { get; set; }
         public DateTime? StartedAt { get; set; }
         public DateTime? CompletedAt { get; set; }
         // Fin agendado cuando el turno terminó antes y se liberó el resto de la agenda (DateTimeEnd quedó en el fin real).
@@ -116,6 +129,13 @@ namespace AgendaApp.Context
 
         [ForeignKey("serviceId")]
         public Service Service { get; set; } = null!;
+    }
+
+    public static class BundleKinds
+    {
+        public const string Experiencia = "Experiencia"; // Experiencia completa de la web (cada servicio con su hora y su persona)
+        public const string Seguidos = "Seguidos";       // servicios seguidos con la misma persona (panel o web)
+        public const string Compartida = "Compartida";   // Experiencia compartida de la web: varias personas a la vez
     }
 
     public static class ChargeStatuses

@@ -34,6 +34,15 @@ namespace AgendaApp.Dtos
         // Experiencia completa: banner en la web y paquete de 2 a ExperienceMaxServices servicios seguidos
         public bool ExperienceEnabled { get; set; }
         public int ExperienceMaxServices { get; set; } = AgendaApp.Services.PaginaService.ExperienciaMaxDefecto;
+        // Dónde se ofrece (LugaresExperiencia: 1 banner de la página, 2 al empezar a reservar, 4 al terminar una reserva)
+        public int ExperiencePlacements { get; set; } = AgendaApp.Services.LugaresExperiencia.PorDefectoCompleta;
+
+        // Experiencia compartida: quien reserva y de 1 a SharedMaxGuests acompañantes, cada una con 1 a
+        // SharedMaxServices servicios seguidos, todas a la misma hora
+        public bool SharedEnabled { get; set; }
+        public int SharedMaxGuests { get; set; } = AgendaApp.Services.PaginaService.CompartidaAcompanantesDefecto;
+        public int SharedMaxServices { get; set; } = AgendaApp.Services.PaginaService.CompartidaServiciosDefecto;
+        public int SharedPlacements { get; set; } = AgendaApp.Services.LugaresExperiencia.PorDefectoCompartida;
 
         // Orden del equipo en la web: "default" (dueño primero y por nombre), "rating" (mejor calificación primero)
         // o "manual" (StaffIds en orden; quien no esté va al final en el orden por defecto)

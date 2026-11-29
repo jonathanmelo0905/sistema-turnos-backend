@@ -108,7 +108,18 @@ namespace AgendaApp.Services
                 })
                 .ToListAsync();
 
-            var detail = new AppointmentDetailDto { History = history, ClientVisits = visits, Discounts = discounts };
+            var paquete = a.BundleId == null ? new List<AppointmentBundleItemDto>() : await _context.Appointments.AsNoTracking()
+                .Where(x => x.BundleId == a.BundleId && x.BusinessId == businessId)
+                .OrderBy(x => x.GuestSlot).ThenBy(x => x.BundleIndex).ThenBy(x => x.DateTimeStart)
+                .Select(x => new AppointmentBundleItemDto
+                {
+                    AppointmentId = x.AppointmentId, Index = x.BundleIndex, ServiceName = x.Service.Name, UserName = x.User.Name,
+                    DateTimeStart = x.DateTimeStart, DateTimeEnd = x.DateTimeEnd, Status = x.Status,
+                    GuestName = x.GuestName, GuestSlot = x.GuestSlot
+                })
+                .ToListAsync();
+
+            var detail = new AppointmentDetailDto { History = history, ClientVisits = visits, Discounts = discounts, BundleItems = paquete };
             foreach (var p in typeof(AppointmentDto).GetProperties()) p.SetValue(detail, p.GetValue(a));
             return detail;
         }
@@ -155,19 +166,52 @@ namespace AgendaApp.Services
             return await ReservarAsync(businessId, byUserId, source, dto, pasos, actualizarContacto, false, false, itinerario: true);
         }
 
+        // Experiencia compartida (web): la titular (GuestSlot 0) y sus acompañantes (1..n, en acompanantes[slot-1]),
+        // cada persona con uno o varios servicios seguidos y todas empezando a la misma hora. Todo o nada.
+        public async Task<ServiceResult<List<AppointmentDto>>> BookSharedAsync(Guid businessId, Guid? byUserId, string source, AppointmentBookDto dto, List<PasoReserva> pasos, List<GuestDto> acompanantes, bool actualizarContacto = true)
+        {
+            if (acompanantes.Count is < 1 or > Acompanantes.MaxAcompanantes)
+                return ServiceResult<List<AppointmentDto>>.BadRequest($"Una experiencia compartida es contigo y de 1 a {Acompanantes.MaxAcompanantes} personas más.");
+            foreach (var g in acompanantes)
+                if (Acompanantes.Validar(g) is { } e) return ServiceResult<List<AppointmentDto>>.BadRequest(e);
+            if (acompanantes.Select(g => Acompanantes.Clave(g.Name)).Distinct().Count() != acompanantes.Count)
+                return ServiceResult<List<AppointmentDto>>.BadRequest("Dos acompañantes tienen el mismo nombre: escribe un nombre distinto para cada uno.");
+            if (pasos.Any(x => x.Start == null)) return ServiceResult<List<AppointmentDto>>.BadRequest("Falta la hora de un servicio.");
+            if (pasos.Any(x => x.GuestSlot < 0 || x.GuestSlot > acompanantes.Count))
+                return ServiceResult<List<AppointmentDto>>.BadRequest("Un servicio no dice para quién es.");
+            var porPersona = pasos.GroupBy(x => x.GuestSlot).ToList();
+            if (porPersona.Count != acompanantes.Count + 1) return ServiceResult<List<AppointmentDto>>.BadRequest("Cada persona necesita al menos un servicio.");
+            if (porPersona.Any(g => g.Select(x => x.ServiceId).Distinct().Count() != g.Count()))
+                return ServiceResult<List<AppointmentDto>>.BadRequest("Una persona tiene un servicio repetido.");
+            if (porPersona.Select(g => g.Min(x => x.Start)).Distinct().Count() != 1)
+                return ServiceResult<List<AppointmentDto>>.BadRequest("En la experiencia compartida todas empiezan a la misma hora.");
+            dto.Guest = null;
+            var ordenados = pasos.OrderBy(x => x.GuestSlot).ThenBy(x => x.Start).ToList();
+            return await ReservarAsync(businessId, byUserId, source, dto, ordenados, actualizarContacto, false, false, itinerario: true, acompanantes: acompanantes);
+        }
+
+        // Choque del cliente (no de la profesional): el front ofrece reservarlo a nombre de otra persona
+        public const string MismaPersona = "MismaPersona";
+
         private static ServiceResult<T> Error<T, U>(ServiceResult<U> r) => new()
         {
             Error = r.Error, ErrorType = r.ErrorType, Code = r.Code, Amount = r.Amount, RetryAfterSeconds = r.RetryAfterSeconds
         };
 
         // Un servicio de la reserva: quién lo hace y a qué hora (null = cuando termina el anterior; el primero, dto.Start)
-        public sealed record PasoReserva(Guid ServiceId, Guid UserId, DateTime? Start);
+        // GuestSlot: de quién es en una experiencia compartida (0 = titular; 1..n = acompanantes[slot-1])
+        public sealed record PasoReserva(Guid ServiceId, Guid UserId, DateTime? Start, int GuestSlot = 0);
 
         // Reserva de uno o varios servicios seguidos (pasos en orden; dto.ServiceId y dto.UserId se ignoran).
         // itinerario: cada paso trae su hora y deben quedar seguidos (Experiencia completa)
-        private async Task<ServiceResult<List<AppointmentDto>>> ReservarAsync(Guid businessId, Guid? byUserId, string source, AppointmentBookDto dto, List<PasoReserva> pasos, bool actualizarContacto, bool expres, bool yaFinalizo, bool itinerario = false)
+        private async Task<ServiceResult<List<AppointmentDto>>> ReservarAsync(Guid businessId, Guid? byUserId, string source, AppointmentBookDto dto, List<PasoReserva> pasos, bool actualizarContacto, bool expres, bool yaFinalizo, bool itinerario = false, List<GuestDto>? acompanantes = null)
         {
             var serviceIds = pasos.Select(x => x.ServiceId).ToList();
+            var compartida = acompanantes is { Count: > 0 };
+            // Para otra persona (un turno o seguidos): todos los tramos son de ese acompañante
+            if (expres) dto.Guest = null;
+            if (!compartida && Acompanantes.Validar(dto.Guest) is { } errorGuest) return ServiceResult<List<AppointmentDto>>.BadRequest(errorGuest);
+            GuestDto? PersonaDe(PasoReserva p) => compartida ? (p.GuestSlot == 0 ? null : acompanantes![p.GuestSlot - 1]) : dto.Guest;
             if (itinerario) dto.Start = pasos[0].Start!.Value;
             if (expres && dto.Start.Date != FechaColombia.Hoy)
                 return ServiceResult<List<AppointmentDto>>.BadRequest("El turno exprés es solo para hoy.");
@@ -219,21 +263,29 @@ namespace AgendaApp.Services
             if (yaFinalizo && (!expres || ahoraLocal < dto.Start.AddMinutes(servicios[0].DurationMin * 0.8)))
                 return ServiceResult<List<AppointmentDto>>.BadRequest("Solo se registra como finalizado si ya pasó al menos el 80 % del tiempo del servicio.");
 
-            // Tramos: cada servicio empieza cuando termina el anterior (o a la hora del paso, que debe coincidir)
+            // Tramos: cada servicio empieza cuando termina el anterior de la misma persona (o a la hora del paso, que
+            // debe coincidir). En la compartida cada persona arranca su propia fila a la misma hora.
             var tramos = new List<(Service Servicio, DateTime Ini, DateTime Fin, Guid User)>();
-            var t = dto.Start;
+            var finPorPersona = new Dictionary<int, DateTime>();
             for (var i = 0; i < servicios.Count; i++)
             {
                 var sv = servicios[i];
+                var slot = compartida ? pasos[i].GuestSlot : 0;
+                var t = finPorPersona.TryGetValue(slot, out var finAnterior) ? finAnterior : dto.Start;
                 if (pasos[i].Start is DateTime inicioPaso)
                 {
-                    if (i > 0 && inicioPaso != t) return ServiceResult<List<AppointmentDto>>.BadRequest("Los servicios deben quedar seguidos, uno tras otro.");
+                    if (finPorPersona.ContainsKey(slot) && inicioPaso != t) return ServiceResult<List<AppointmentDto>>.BadRequest("Los servicios deben quedar seguidos, uno tras otro.");
                     t = inicioPaso;
                 }
                 var dur = ajustada ?? sv.DurationMin;
                 tramos.Add((sv, t, t.AddMinutes(dur), pasos[i].UserId));
-                t = t.AddMinutes(dur);
+                finPorPersona[slot] = t.AddMinutes(dur);
             }
+            // Entre tramos del mismo bloque (aún sin guardar): una profesional no atiende a dos personas a la vez
+            for (var i = 0; i < tramos.Count; i++)
+                for (var j = i + 1; j < tramos.Count; j++)
+                    if (tramos[i].User == tramos[j].User && tramos[i].Ini < tramos[j].Fin && tramos[j].Ini < tramos[i].Fin)
+                        return ServiceResult<List<AppointmentDto>>.Conflict($"{tramos[j].Servicio.Name} {Rango(tramos[j].Ini, tramos[j].Fin)}: la misma profesional no puede atender a dos personas a la vez.");
             // En varios, el error dice qué tramo falló
             string Tramo((Service Servicio, DateTime Ini, DateTime Fin, Guid User) x, string msg) =>
                 varios ? $"{x.Servicio.Name} {Rango(x.Ini, x.Fin)}: {msg}" : msg;
@@ -265,17 +317,21 @@ namespace AgendaApp.Services
 
             var canal = source == "Web" ? PromotionChannels.Web : PromotionChannels.Panel;
             var creados = new List<Appointment>();
+            Guid? paquete = varios ? Guid.NewGuid() : null;
             for (var k = 0; k < tramos.Count; k++)
             {
                 var (service, start, end, userTramo) = tramos[k];
                 var outOfHours = fueraDeHorario[k];
                 // Los tramos anteriores de este mismo bloque aún no están guardados: LockConflictsAsync no los ve
                 // (van seguidos, no se cruzan con este)
-                var conflict = await LockConflictsAsync(userTramo, clientId, service.ServiceId, start, end, null);
-                if (conflict != null)
+                var persona = PersonaDe(pasos[k]);
+                var choque = await ChoqueAsync(userTramo, clientId, persona?.Name, service.ServiceId, start, end, null);
+                if (choque.Mensaje != null)
                 {
                     await tx.RollbackAsync();
-                    return ServiceResult<List<AppointmentDto>>.Conflict(Tramo(tramos[k], conflict));
+                    return choque.DelCliente
+                        ? ServiceResult<List<AppointmentDto>>.Conflict(Tramo(tramos[k], choque.Mensaje), MismaPersona, 0)
+                        : ServiceResult<List<AppointmentDto>>.Conflict(Tramo(tramos[k], choque.Mensaje));
                 }
 
                 // Horas Valle: el descuento lo calcula siempre el servidor (no se confía en el del cliente).
@@ -320,6 +376,13 @@ namespace AgendaApp.Services
                     ScheduledEnd = ajustada < service.DurationMin ? start.AddMinutes(service.DurationMin) : null,
                     Notes = string.IsNullOrWhiteSpace(dto.Notes) ? null : dto.Notes.Trim(),
                     Source = source,
+                    BundleId = paquete,
+                    BundleKind = !varios ? null : compartida ? BundleKinds.Compartida : itinerario ? BundleKinds.Experiencia : BundleKinds.Seguidos,
+                    BundleIndex = varios ? k + 1 : null,
+                    GuestName = persona?.Name,
+                    GuestRelation = persona?.Relation,
+                    GuestPhone = persona?.Phone,
+                    GuestSlot = compartida ? pasos[k].GuestSlot : null,
                     CreatedByUserId = byUserId,
                     IsQuoted = service.QuoteOnly,
                     QuoteBasePrice = service.QuoteOnly ? service.Price : null,
@@ -333,7 +396,9 @@ namespace AgendaApp.Services
                 AddHistory(appointment.AppointmentId, "Created", null, yaFinalizo ? AppointmentStatus.Confirmed : appointment.Status, byUserId,
                     expres ? "Turno exprés (cliente sin reserva)."
                     : outOfHours ? "Fuera del horario del colaborador: requiere aprobación."
-                    : varios ? $"{(itinerario ? "Experiencia completa" : "Servicios seguidos")} ({k + 1} de {tramos.Count}): {string.Join(" + ", servicios.Select(x => x.Name))}."
+                    : compartida ? $"Experiencia compartida ({(persona == null ? "titular" : Acompanantes.Texto(persona.Name, persona.Relation))}, {acompanantes!.Count + 1} personas): {string.Join(" + ", servicios.Select(x => x.Name))}."
+                    : varios ? $"{(itinerario ? "Experiencia completa" : "Servicios seguidos")} ({k + 1} de {tramos.Count}): {string.Join(" + ", servicios.Select(x => x.Name))}.{(persona == null ? "" : $" Para {Acompanantes.Texto(persona.Name, persona.Relation)}.")}"
+                    : persona != null ? $"Para {Acompanantes.Texto(persona.Name, persona.Relation)}."
                     : null);
                 if (ajustada is int minAjustados)
                     AddHistory(appointment.AppointmentId, "DurationAdjusted", appointment.Status, appointment.Status, byUserId,
@@ -367,6 +432,10 @@ namespace AgendaApp.Services
             var cuando = $"{primero.DateTimeStart:dddd d 'de' MMMM, h:mm tt}";
             var enlace = $"turnos?fecha={primero.DateTimeStart:yyyy-MM-dd}";
             var nombres = string.Join(" + ", servicios.Select(x => x.Name));
+            // Para quién: «Ana (Mamá), de Laura» o la compartida con cuántas personas
+            if (compartida) clienteNombre = $"{clienteNombre} y {acompanantes!.Count} {(acompanantes.Count == 1 ? "persona más" : "personas más")} (experiencia compartida)";
+            else if (dto.Guest != null) clienteNombre = $"{Acompanantes.Texto(dto.Guest.Name, dto.Guest.Relation)}, de {clienteNombre}";
+            if (compartida) nombres = string.Join(" + ", servicios.Select(x => x.Name).Distinct());
             if (source == "Web")
                 await _notify.NotifyAsync(businessId, (await _notify.OwnersAsync(businessId)).Concat(personas),
                     NotificationTypes.WebBooking, $"Nueva reserva en línea: {clienteNombre}", $"{nombres} · {cuando}", enlace, primero.AppointmentId, byUserId);
@@ -498,9 +567,9 @@ namespace AgendaApp.Services
                 corridos = fresco.Plan.Corridos.Select(c => (fresco.DelDia.First(x => x.AppointmentId == c.Id), c)).ToList();
             }
             var excluir = corridos.Select(x => x.T.AppointmentId).Append(id).ToList();
-            var conflict = await LockConflictsAsync(newUserId, a.ClientId, a.serviceId, start, end, id, excluir: excluir);
+            var conflict = await LockConflictsAsync(newUserId, a.ClientId, a.serviceId, start, end, id, excluir: excluir, persona: a.GuestName);
             foreach (var (t, c) in corridos)
-                conflict ??= await LockConflictsAsync(newUserId, t.ClientId, t.serviceId, c.Ini, c.Fin, t.AppointmentId, excluir: excluir);
+                conflict ??= await LockConflictsAsync(newUserId, t.ClientId, t.serviceId, c.Ini, c.Fin, t.AppointmentId, excluir: excluir, persona: t.GuestName);
             if (conflict != null)
             {
                 await tx.RollbackAsync();
@@ -745,7 +814,7 @@ namespace AgendaApp.Services
             await using var tx = await _context.Database.BeginTransactionAsync();
             await using (var b = await _bloqueo.EntrarAsync(businessId, (a.DateTimeStart, "Ese turno")))
                 if (b.Bloqueado) { await tx.RollbackAsync(); return ServiceResult<AppointmentDto>.Conflict(b.Error!); }
-            var conflict = await LockConflictsAsync(dto.UserId, a.ClientId, a.serviceId, a.DateTimeStart, a.DateTimeEnd, id);
+            var conflict = await LockConflictsAsync(dto.UserId, a.ClientId, a.serviceId, a.DateTimeStart, a.DateTimeEnd, id, persona: a.GuestName);
             if (conflict != null)
             {
                 await tx.RollbackAsync();
@@ -872,8 +941,8 @@ namespace AgendaApp.Services
             await using (var bl = await _bloqueo.EntrarAsync(businessId, (a.DateTimeStart, "Ese turno"), (b.DateTimeStart, "El otro turno")))
                 if (bl.Bloqueado) { await tx.RollbackAsync(); return ServiceResult<AppointmentDto>.Conflict(bl.Error!); }
             // Bajo bloqueo: cada persona en el horario del otro turno, sin contar los dos turnos que se intercambian
-            var conflict = await LockConflictsAsync(b.UserId, a.ClientId, a.serviceId, a.DateTimeStart, a.DateTimeEnd, a.AppointmentId, b.AppointmentId)
-                ?? await LockConflictsAsync(a.UserId, b.ClientId, b.serviceId, b.DateTimeStart, b.DateTimeEnd, b.AppointmentId, a.AppointmentId);
+            var conflict = await LockConflictsAsync(b.UserId, a.ClientId, a.serviceId, a.DateTimeStart, a.DateTimeEnd, a.AppointmentId, b.AppointmentId, persona: a.GuestName)
+                ?? await LockConflictsAsync(a.UserId, b.ClientId, b.serviceId, b.DateTimeStart, b.DateTimeEnd, b.AppointmentId, a.AppointmentId, persona: b.GuestName);
             if (conflict != null)
             {
                 await tx.RollbackAsync();
@@ -956,7 +1025,7 @@ namespace AgendaApp.Services
             // Alargar (volver hacia lo agendado) solo si nadie tomó el hueco que se había liberado
             if (nuevoFin > a.DateTimeEnd)
             {
-                var conflict = await LockConflictsAsync(a.UserId, a.ClientId, a.serviceId, a.DateTimeEnd, nuevoFin, id);
+                var conflict = await LockConflictsAsync(a.UserId, a.ClientId, a.serviceId, a.DateTimeEnd, nuevoFin, id, persona: a.GuestName);
                 if (conflict != null)
                 {
                     await tx.RollbackAsync();
@@ -1782,8 +1851,24 @@ namespace AgendaApp.Services
 
         // excludeId2: el otro turno de un intercambio (los dos cambian de persona a la vez)
         // excluir: turnos que se mueven en la misma operación (reprogramar corriendo los del mismo cliente)
+        // persona: GuestName del turno (null = la titular). Los turnos del cliente solo chocan entre los de la misma
+        // persona (Acompanantes): la titular y su mamá pueden tener el mismo servicio a la misma hora.
         private async Task<string?> LockConflictsAsync(Guid userId, Guid clientId, Guid serviceId, DateTime start, DateTime end, Guid? excludeId, Guid? excludeId2 = null,
-            IReadOnlyCollection<Guid>? excluir = null)
+            IReadOnlyCollection<Guid>? excluir = null, string? persona = null) =>
+            (await ChoqueAsync(userId, clientId, persona, serviceId, start, end, excludeId, excludeId2, excluir)).Mensaje;
+
+        // Mensaje = null: no choca. DelCliente: choca con otro turno de la misma persona del cliente (no con la profesional)
+        private sealed record Choque(string? Mensaje, bool DelCliente);
+
+        private async Task<Choque> ChoqueAsync(Guid userId, Guid clientId, string? persona, Guid serviceId, DateTime start, DateTime end, Guid? excludeId,
+            Guid? excludeId2 = null, IReadOnlyCollection<Guid>? excluir = null)
+        {
+            var r = await ChoqueTextoAsync(userId, clientId, persona, serviceId, start, end, excludeId, excludeId2, excluir);
+            return new Choque(r.Mensaje, r.DelCliente);
+        }
+
+        private async Task<(string? Mensaje, bool DelCliente)> ChoqueTextoAsync(Guid userId, Guid clientId, string? persona, Guid serviceId, DateTime start, DateTime end,
+            Guid? excludeId, Guid? excludeId2, IReadOnlyCollection<Guid>? excluir)
         {
             var exclude = excludeId ?? Guid.Empty;
             var exclude2 = excludeId2 ?? Guid.Empty;
@@ -1805,15 +1890,18 @@ namespace AgendaApp.Services
             if (delColaborador != null)
             {
                 var nombre = await _context.Users.AsNoTracking().Where(u => u.UserId == userId).Select(u => u.Name).FirstOrDefaultAsync();
-                return nombre == null
+                return (nombre == null
                     ? "El colaborador ya tiene un turno en ese horario."
-                    : ConPunto($"{nombre} ya tiene un turno {Rango(delColaborador.DateTimeStart, delColaborador.DateTimeEnd)}");
+                    : ConPunto($"{nombre} ya tiene un turno {Rango(delColaborador.DateTimeStart, delColaborador.DateTimeEnd)}"), false);
             }
 
             // El cliente solo puede estar en dos turnos a la vez si son servicios distintos y todos permiten
             // simultaneidad (pueden empezar a horas distintas). El mensaje dice con cuál choca y por qué.
-            var delCliente = locked.Where(a => a.ClientId == clientId).OrderBy(a => a.DateTimeStart).ToList();
-            if (delCliente.Count == 0) return null;
+            // Solo cuentan los turnos de la misma persona (la titular o el mismo acompañante).
+            var delCliente = locked.Where(a => a.ClientId == clientId && Acompanantes.MismaPersona(a.GuestName, persona))
+                .OrderBy(a => a.DateTimeStart).ToList();
+            if (delCliente.Count == 0) return (null, false);
+            var quien = string.IsNullOrWhiteSpace(persona) ? "El cliente" : persona.Trim();
             var ids = delCliente.Select(a => a.serviceId).Append(serviceId).Distinct().ToList();
             var servicios = await _context.Services.AsNoTracking().Where(s => ids.Contains(s.ServiceId))
                 .ToDictionaryAsync(s => s.ServiceId, s => new { s.Name, s.AllowsSimultaneous });
@@ -1832,16 +1920,16 @@ namespace AgendaApp.Services
                     : null;
                 if (porque == null) continue;
                 var con = nombres.TryGetValue(a.UserId, out var n) ? $" con {n}" : "";
-                return $"El cliente ya tiene {otro?.Name ?? "un turno"} {Rango(a.DateTimeStart, a.DateTimeEnd)}{con}. {porque}";
+                return ($"{quien} ya tiene {otro?.Name ?? "un turno"} {Rango(a.DateTimeStart, a.DateTimeEnd)}{con}. {porque}", true);
             }
 
             // Servicio compartido: máximo 2 a la vez (seguidos no cuentan como a la vez)
             if (ClienteSimultaneos.Tres(delCliente.Select(a => (a.DateTimeStart, a.DateTimeEnd)).ToList(), start, end) is var (i, j))
             {
                 string Uno(Appointment a) => $"{servicios.GetValueOrDefault(a.serviceId)?.Name ?? "un turno"} {Rango(a.DateTimeStart, a.DateTimeEnd)}";
-                return $"{ClienteTresALaVez} Ya tiene {Uno(delCliente[i])} y {Uno(delCliente[j])}.";
+                return ($"{ClienteTresALaVez} Ya tiene {Uno(delCliente[i])} y {Uno(delCliente[j])}.", true);
             }
-            return null;
+            return (null, false);
         }
 
         // Turno movido a otra hora: los recordatorios y la confirmación del cliente eran de la hora anterior
@@ -1866,7 +1954,7 @@ namespace AgendaApp.Services
                 Note = string.IsNullOrWhiteSpace(note) ? null : note.Trim()
             });
 
-        private static System.Linq.Expressions.Expression<Func<Appointment, AppointmentDto>> Projection() => a => new AppointmentDto
+        private System.Linq.Expressions.Expression<Func<Appointment, AppointmentDto>> Projection() => a => new AppointmentDto
         {
             AppointmentId = a.AppointmentId,
             BusinessId = a.BusinessId,
@@ -1896,6 +1984,14 @@ namespace AgendaApp.Services
             Notes = a.Notes,
             CancelReason = a.CancelReason,
             Source = a.Source,
+            BundleId = a.BundleId,
+            BundleKind = a.BundleKind,
+            BundleIndex = a.BundleIndex,
+            BundleCount = a.BundleId == null ? null : _context.Appointments.Count(x => x.BundleId == a.BundleId),
+            GuestName = a.GuestName,
+            GuestRelation = a.GuestRelation,
+            GuestPhone = a.GuestPhone,
+            GuestSlot = a.GuestSlot,
             CreatedAt = a.CreatedAt,
             StartedAt = a.StartedAt,
             CompletedAt = a.CompletedAt,

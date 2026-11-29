@@ -1,4 +1,4 @@
-﻿using System.Globalization;
+using System.Globalization;
 using System.Net;
 using AgendaApp.Context;
 using Microsoft.EntityFrameworkCore;
@@ -82,17 +82,22 @@ namespace AgendaApp.Services
                 var turnos = await _context.Appointments.AsNoTracking()
                     .Include(x => x.Client).Include(x => x.Service).Include(x => x.User).Include(x => x.Business)
                     .Where(x => appointmentIds.Contains(x.AppointmentId))
-                    .OrderBy(x => x.DateTimeStart)
+                    .OrderBy(x => x.GuestSlot).ThenBy(x => x.DateTimeStart)
                     .ToListAsync();
                 if (turnos.Count == 0) return false;
                 var a = turnos[0];
                 if (string.IsNullOrWhiteSpace(a.Client.Email)) return false;
+                var compartida = a.BundleKind == BundleKinds.Compartida;
                 var variasPersonas = turnos.Select(x => x.UserId).Distinct().Count() > 1;
-                var asunto = variasPersonas ? $"Tu experiencia completa en {a.Business.Name} está reservada"
+                var invitados = turnos.Select(x => x.GuestSlot ?? 0).Distinct().Count();
+                var asunto = compartida ? $"Tu experiencia compartida en {a.Business.Name} está reservada"
+                    : variasPersonas ? $"Tu experiencia completa en {a.Business.Name} está reservada"
                     : $"Tus {turnos.Count} servicios en {a.Business.Name} quedaron reservados";
-                var texto = variasPersonas ? $"Preparamos todo para que disfrutes estos {turnos.Count} servicios, uno tras otro y sin esperas. ¡Te esperamos!"
+                var texto = compartida ? $"Preparamos todo para que {invitados} personas disfruten juntas, a la misma hora y cada una con su profesional. ¡Las esperamos!"
+                    : variasPersonas ? $"Preparamos todo para que disfrutes estos {turnos.Count} servicios, uno tras otro y sin esperas. ¡Te esperamos!"
                     : $"Reservaste {turnos.Count} servicios seguidos con {a.User.Name}, uno tras otro:";
-                var html = Plantilla(a, variasPersonas ? "¡Tu experiencia está lista!" : "¡Tus servicios quedaron reservados!", texto, detalle, mostrarBoton: true, seguidos: turnos);
+                var titulo = compartida ? "¡Su experiencia compartida está lista!" : variasPersonas ? "¡Tu experiencia está lista!" : "¡Tus servicios quedaron reservados!";
+                var html = Plantilla(a, titulo, texto, detalle, mostrarBoton: true, seguidos: turnos);
                 await _email.SendAsync(a.Client.Email, asunto, html, a.Business.Name, a.Business.Email);
                 _logger.LogInformation("Correo de {N} servicios seguidos ({Id}…) encolado para {Email}.", turnos.Count, a.AppointmentId, a.Client.Email);
                 return true;
@@ -222,12 +227,14 @@ namespace AgendaApp.Services
                   + Fila("Precio", precio)
                 : Fila("Precio", precio);
             // Servicios seguidos: una fila por servicio (hora y precio final) y el total
-            var filasServicio = Fila("Servicio", a.Service.Name);
+            var filasServicio = Fila("Servicio", a.Service.Name)
+                + (string.IsNullOrWhiteSpace(a.GuestName) ? "" : Fila("Para", Acompanantes.Texto(a.GuestName, a.GuestRelation)));
             var codigo = a.AppointmentId.ToString("N")[..8].ToUpperInvariant();
             if (seguidos != null)
             {
                 filasServicio = string.Concat(seguidos.Select(x => Fila(H(x.Service.Name),
                     $"{x.DateTimeStart.ToString("h:mm tt", Es)} a {x.DateTimeEnd.ToString("h:mm tt", Es)} · con {x.User.Name}"
+                    + (string.IsNullOrWhiteSpace(x.GuestName) ? (x.BundleKind == BundleKinds.Compartida ? " · para ti" : "") : $" · para {Acompanantes.Texto(x.GuestName, x.GuestRelation)}")
                     + (SinCotizar(x) ? $" · {ACotizar}" : x.Price.HasValue ? $" · {x.Price.Value.ToString("C0", Es)}" : ""))));
                 var cotizar = seguidos.Any(SinCotizar);
                 var fijos = seguidos.Where(x => !SinCotizar(x)).ToList();

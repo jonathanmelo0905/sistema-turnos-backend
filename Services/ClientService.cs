@@ -360,7 +360,7 @@ namespace AgendaApp.Services
             var turnos = await _context.Appointments.AsNoTracking()
                 .Where(a => a.BusinessId == businessId && a.ClientId == clientId && (soloStaff == null || a.UserId == soloStaff))
                 .OrderByDescending(a => a.DateTimeStart)
-                .Select(a => new { a.AppointmentId, a.DateTimeStart, a.serviceId, a.UserId, a.Status, a.Price, a.Source })
+                .Select(a => new { a.AppointmentId, a.DateTimeStart, a.serviceId, a.UserId, a.Status, a.Price, a.Source, a.BundleKind, a.GuestName, a.GuestRelation })
                 .Take(300).ToListAsync();
             var resenas = await _context.Reviews.AsNoTracking()
                 .Where(r => r.BusinessId == businessId && r.ClientId == clientId && (soloStaff == null || r.UserId == soloStaff))
@@ -390,7 +390,7 @@ namespace AgendaApp.Services
                 History = turnos.Select(t => new ClienteTurnoDto
                 {
                     AppointmentId = t.AppointmentId, Start = t.DateTimeStart, Service = Nombre(servicios, t.serviceId),
-                    Staff = Nombre(staff, t.UserId), Status = t.Status, Price = t.Price, Source = t.Source
+                    Staff = Nombre(staff, t.UserId), Status = t.Status, Price = t.Price, Source = t.Source, BundleKind = t.BundleKind, GuestName = t.GuestName, GuestRelation = t.GuestRelation
                 }).ToList(),
                 Reviews = resenas.Select(r => new ClienteResenaDto
                 {
