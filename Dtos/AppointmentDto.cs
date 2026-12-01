@@ -3,6 +3,24 @@ using System.Text.Json.Serialization;
 
 namespace AgendaApp.Dtos
 {
+    // Inicio › «Turnos sin cerrar» (CierreTardio): el turno, qué le falta y si está en un periodo cerrado
+    public class UnclosedAppointmentDto : AppointmentDto
+    {
+        public string Kind { get; set; } = "";
+        public string? Locked { get; set; }
+        public string? ChargeNote { get; set; }
+        public decimal Balance { get; set; }
+
+        public static UnclosedAppointmentDto De(AppointmentDto a, string kind, string? locked, string? chargeNote, decimal balance)
+        {
+            var r = new UnclosedAppointmentDto();
+            foreach (var p in typeof(AppointmentDto).GetProperties().Where(p => p.CanRead && p.CanWrite))
+                p.SetValue(r, p.GetValue(a));
+            r.Kind = kind; r.Locked = locked; r.ChargeNote = chargeNote; r.Balance = balance;
+            return r;
+        }
+    }
+
     public class AppointmentDto
     {
         public Guid AppointmentId { get; set; }

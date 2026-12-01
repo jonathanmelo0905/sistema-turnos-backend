@@ -327,6 +327,22 @@ if (args.Contains("seed-en-curso") && app.Environment.IsDevelopment())
     return;
 }
 
+// Solo desarrollo: "dotnet run -- seed-atrasado [dias] [Pending|Confirmed|InProgress|Completed] [usuario]" crea un turno de hace
+// N días sin cerrar en la Barbería Demo e imprime "TURNO=<id>" y "USUARIO=<id>" (prueba scripts/mejoras/turnos-sin-cerrar.mjs)
+if (args.Contains("seed-atrasado") && app.Environment.IsDevelopment())
+{
+    using var scope = app.Services.CreateScope();
+    var i = Array.IndexOf(args, "seed-atrasado");
+    var dias = int.TryParse(args.ElementAtOrDefault(i + 1), out var d) ? d : 1;
+    var pedido = args.ElementAtOrDefault(i + 2);
+    var estado = pedido is AppointmentStatus.Pending or AppointmentStatus.Confirmed or AppointmentStatus.InProgress or AppointmentStatus.Completed
+        ? pedido : AppointmentStatus.Confirmed;
+    var r = await DemoHistorySeeder.AtrasadoAsync(scope.ServiceProvider.GetRequiredService<AgendaProDbContext>(),
+        scope.ServiceProvider.GetRequiredService<ILoggerFactory>().CreateLogger("Seed"), dias, estado, args.ElementAtOrDefault(i + 3));
+    Console.WriteLine(r is { } t ? $"TURNO={t.Turno} USUARIO={t.Usuario}" : "TURNO=");
+    return;
+}
+
 // "dotnet run -- crear-operador <correo> <contraseña> [nombre]" crea un operador de plataforma y termina
 if (args.Contains("crear-operador"))
 {

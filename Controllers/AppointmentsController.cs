@@ -419,6 +419,17 @@ namespace AgendaApp.Controllers
             return Ok(await _appointments.ToRecoverAsync(_tenant.BusinessId, deTodos ? null : _tenant.UserId, days));
         }
 
+        // GET /api/appointments/unclosed?days=30 — Inicio: turnos de días anteriores sin cerrar (abiertos o finalizados sin
+        // cobro ni decisión). Propios, o del equipo con gestionar el equipo. Quien gestiona la contabilidad recibe además
+        // los cobros que el trabajador declaró (Pendiente de cobro) para registrarlos con su fecha real.
+        [HttpGet("unclosed")]
+        public async Task<ActionResult<List<UnclosedAppointmentDto>>> Unclosed([FromQuery] int days = 30)
+        {
+            Guid? userId = await GestionaEquipo() ? null : _tenant.UserId;
+            var regulariza = await _tenant.HasPermissionAsync(PermissionCodes.AccountingManage);
+            return Ok(await _appointments.UnclosedAsync(_tenant.BusinessId, userId, days, regulariza));
+        }
+
         // POST /api/appointments/{id}/contacted { note }
         [HttpPost("{id:guid}/contacted")]
         public async Task<ActionResult<AppointmentDto>> Contacted(Guid id, [FromBody] AppointmentStatusDto? dto)

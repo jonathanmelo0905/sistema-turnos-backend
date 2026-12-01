@@ -183,6 +183,45 @@ namespace AgendaApp.Services
             return null;
         }
 
+        // Solo desarrollo (pruebas de «Turnos sin cerrar»): un turno de hace `dias` días en `estado` (Pending, Confirmed,
+        // InProgress o Completed sin cobro) con quien tenga libre una hora de ese día; `usuario` (nombre de usuario) lo fija a
+        // esa persona. Devuelve el id y quién atiende (null si no hay franja).
+        public const string MarcaAtrasado = "[prueba-atrasado]";
+
+        public static async Task<(Guid Turno, Guid Usuario)?> AtrasadoAsync(AgendaProDbContext db, ILogger logger, int dias, string estado, string? usuario)
+        {
+            var b = await db.Businesses.FirstOrDefaultAsync(x => x.Name == Empresa);
+            if (b == null) { logger.LogWarning("No existe la empresa {Empresa}.", Empresa); return null; }
+            var dia = DateTime.Today.AddDays(-Math.Max(1, dias));
+            var staff = await db.UserServices.Where(us => us.User.BusinessId == b.BusinessId && us.User.Active && us.Service.Active
+                    && (usuario == null || us.User.Username == usuario || us.User.Email == usuario))
+                .Select(us => new { us.UserId, us.ServiceId, us.Service.Price, us.Service.DurationMin }).ToListAsync();
+            var cliente = await db.Clients.Where(c => c.BusinessId == b.BusinessId).Select(c => c.ClientId).FirstOrDefaultAsync();
+            for (var hora = 6; hora <= 21; hora++)
+                foreach (var s in staff)
+                {
+                    var inicio = dia.AddHours(hora);
+                    var fin = inicio.AddMinutes(Math.Max(15, s.DurationMin));
+                    var ocupado = await db.Appointments.AnyAsync(a => a.UserId == s.UserId && !AppointmentFreeStatus.All.Contains(a.Status)
+                        && a.DateTimeStart < fin && a.DateTimeEnd > inicio);
+                    if (ocupado) continue;
+                    var a = new Appointment
+                    {
+                        AppointmentId = Guid.NewGuid(), BusinessId = b.BusinessId, ClientId = cliente, UserId = s.UserId, serviceId = s.ServiceId,
+                        DateTimeStart = inicio, DateTimeEnd = fin, Price = s.Price, ListPrice = s.Price, Status = estado,
+                        Source = "Mostrador", Notes = MarcaAtrasado, CreatedAt = DateTime.UtcNow,
+                        StartedAt = estado is AppointmentStatus.InProgress or AppointmentStatus.Completed ? inicio : null,
+                        CompletedAt = estado == AppointmentStatus.Completed ? fin : null
+                    };
+                    db.Appointments.Add(a);
+                    await db.SaveChangesAsync();
+                    logger.LogInformation("Turno atrasado creado: {Id} ({Inicio:yyyy-MM-dd HH:mm}, {Estado}).", a.AppointmentId, inicio, estado);
+                    return (a.AppointmentId, s.UserId);
+                }
+            logger.LogWarning("Nadie de {Empresa} tiene una hora libre el {Dia:yyyy-MM-dd}.", Empresa, dia);
+            return null;
+        }
+
         // Contabilidad: cobra los turnos atendidos del historial que aún no tienen cobro (medios y propinas variados)
         private static async Task CobrosAsync(AgendaProDbContext db, Guid businessId, ILogger logger)
         {

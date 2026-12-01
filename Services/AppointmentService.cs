@@ -1441,10 +1441,13 @@ namespace AgendaApp.Services
             if (bloqueoE != null) return ServiceResult<AppointmentDto>.Conflict(bloqueoE);
 
             var to = dto.Status;
-            if (!AppointmentStatus.CanMove(a.Status, to))
+            var now = DateTime.Now;
+            // Turno de un día anterior: no se puede iniciar otro día, así que «Lo atendí» lo registra como atendido de una vez
+            var registraAtendido = CierreTardio.RegistraAtendido(a.Status, to, a.DateTimeStart, now);
+            var atrasado = CierreTardio.EsAtrasado(a.DateTimeStart, now);
+            if (!registraAtendido && !AppointmentStatus.CanMove(a.Status, to))
                 return ServiceResult<AppointmentDto>.BadRequest($"No se puede pasar un turno de «{a.Status}» a «{to}».");
 
-            var now = DateTime.Now;
             if (to == AppointmentStatus.NoShow && now < a.DateTimeStart)
                 return ServiceResult<AppointmentDto>.BadRequest("Solo puedes marcar «No asistió» cuando ya pasó la hora del turno.");
             if (to == AppointmentStatus.InProgress && a.DateTimeStart.Date != now.Date)
@@ -1457,7 +1460,10 @@ namespace AgendaApp.Services
             a.UpdatedAt = DateTime.UtcNow;
 
             var porCliente = byUserId == Guid.Empty;
-            if (to == AppointmentStatus.Cancelled && !porCliente)
+            // Un turno de otro día que se cancela al ponerse al día: el cliente no tiene nada que saber (ya pasó)
+            if (to == AppointmentStatus.Cancelled && !porCliente && atrasado)
+                a.NeedsContact = false;
+            else if (to == AppointmentStatus.Cancelled && !porCliente)
             {
                 a.NeedsContact = true;
                 a.ContactReason = "Se canceló el turno: avísale al cliente.";
@@ -1488,10 +1494,26 @@ namespace AgendaApp.Services
                     $"turnos?fecha={a.DateTimeStart:yyyy-MM-dd}", id, byUserId);
             }
             if (to == AppointmentStatus.InProgress) a.StartedAt = now;
-            if (to == AppointmentStatus.Completed) a.CompletedAt = now;
+            if (to == AppointmentStatus.Completed && atrasado)
+            {
+                // Cerrado tarde: las horas agendadas (o desde que se inició), no "ahora", que daría una duración de días
+                var (inicioReal, finReal) = CierreTardio.Horas(a.StartedAt, a.DateTimeStart, a.DateTimeEnd);
+                a.StartedAt = inicioReal;
+                a.CompletedAt = finReal;
+            }
+            else if (to == AppointmentStatus.Completed) a.CompletedAt = now;
             if (to == AppointmentStatus.Cancelled) a.CancelReason = dto.Note!.Trim();
 
-            AddHistory(id, "Status", from, to, byUserId, dto.Note);
+            if (registraAtendido)
+            {
+                AddHistory(id, "Status", from, AppointmentStatus.InProgress, byUserId, null);
+                AddHistory(id, "Status", AppointmentStatus.InProgress, to, byUserId,
+                    string.IsNullOrWhiteSpace(dto.Note) ? CierreTardio.NotaAtendido : $"{CierreTardio.NotaAtendido} {dto.Note.Trim()}");
+            }
+            else
+                AddHistory(id, "Status", from, to, byUserId, atrasado && to != AppointmentStatus.InProgress
+                    ? (string.IsNullOrWhiteSpace(dto.Note) ? CierreTardio.NotaCerrado : $"{dto.Note.Trim()} ({CierreTardio.NotaCerrado})")
+                    : dto.Note);
 
             // Cuenta como empezado si ya pasó su hora o si se inició antes (el cliente llegó temprano).
             // Terminó antes (o no asistió) y se pidió liberar el resto: el turno ocupa hasta el fin real, redondeado a los
@@ -1517,7 +1539,8 @@ namespace AgendaApp.Services
             await bloqueo.ConfirmarAsync();
 
             _logger.LogInformation("Turno {Id}: {From} → {To} por {By}.", id, from, to, byUserId);
-            if (to == AppointmentStatus.Cancelled)
+            // Un turno de otro día cancelado al ponerse al día no le escribe al cliente: ya pasó
+            if (to == AppointmentStatus.Cancelled && !(atrasado && !porCliente))
                 await _correos.EnviarAsync(id, TipoCorreoCita.Cancelacion, porCliente ? null : $"Motivo: {dto.Note!.Trim()}");
             return ServiceResult<AppointmentDto>.Ok((await GetDetailAsync(businessId, id))!);
         }
@@ -1727,6 +1750,47 @@ namespace AgendaApp.Services
 
         private static readonly string[] Abiertos =
             { AppointmentStatus.Pending, AppointmentStatus.Confirmed, AppointmentStatus.PendingOutOfHours, AppointmentStatus.InProgress };
+
+        // Inicio › «Turnos sin cerrar»: turnos de días anteriores (hasta `days` atrás) que siguen abiertos o finalizaron
+        // con saldo sin cobro ni decisión. Con `conPorRegistrar` (quien regulariza cobros), también los que el trabajador
+        // dejó Pendientes de cobro (declaró que pagó) de cualquier persona. Los de un periodo cerrado llevan `Locked`.
+        public async Task<List<UnclosedAppointmentDto>> UnclosedAsync(Guid businessId, Guid? userId, int days, bool conPorRegistrar)
+        {
+            days = Math.Clamp(days, 1, 60);
+            var hoy = DateTime.Today;
+            var desde = hoy.AddDays(-days);
+            var enRango = _context.Appointments.AsNoTracking()
+                .Where(a => a.BusinessId == businessId && a.DateTimeStart >= desde && a.DateTimeStart < hoy);
+            var propios = (userId.HasValue ? enRango.Where(a => a.UserId == userId.Value) : enRango)
+                .Where(a => a.Status == AppointmentStatus.Pending || a.Status == AppointmentStatus.Confirmed
+                    || a.Status == AppointmentStatus.InProgress
+                    || (a.Status == AppointmentStatus.Completed && a.ChargeStatus == null));
+            var ids = await propios.Select(a => a.AppointmentId).ToListAsync();
+            if (conPorRegistrar)
+                ids.AddRange(await enRango.Where(a => a.Status == AppointmentStatus.Completed && a.ChargeStatus == ChargeStatuses.Pending)
+                    .Select(a => a.AppointmentId).ToListAsync());
+            if (ids.Count == 0) return new();
+
+            var cobro = await _context.Appointments.AsNoTracking().Where(a => ids.Contains(a.AppointmentId))
+                .Select(a => new { a.AppointmentId, a.ChargeStatus, a.ChargeNote }).ToDictionaryAsync(a => a.AppointmentId);
+            var lista = await _context.Appointments.AsNoTracking().Where(a => ids.Contains(a.AppointmentId))
+                .OrderBy(a => a.DateTimeStart).Select(Projection()).ToListAsync();
+
+            var cerrados = new Dictionary<DateTime, string?>();
+            var r = new List<UnclosedAppointmentDto>();
+            foreach (var a in lista)
+            {
+                var c = cobro[a.AppointmentId];
+                var saldo = (a.Price ?? 0) + a.ExtrasTotal - a.PaidAmount;
+                var tipo = CierreTardio.Tipo(a.Status, saldo, c.ChargeStatus);
+                if (tipo == null) continue;
+                var dia = a.DateTimeStart.Date;
+                if (!cerrados.TryGetValue(dia, out var bloqueo))
+                    cerrados[dia] = bloqueo = await _periodos.BloqueoAsync(businessId, dia, "Ese turno");
+                r.Add(UnclosedAppointmentDto.De(a, tipo, bloqueo, c.ChargeNote, saldo));
+            }
+            return r;
+        }
 
         public async Task<ServiceResult<AppointmentDto>> MarkContactedAsync(Guid businessId, Guid id, Guid byUserId, string? note)
         {
