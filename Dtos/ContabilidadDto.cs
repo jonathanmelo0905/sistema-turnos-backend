@@ -77,6 +77,26 @@ namespace AgendaApp.Dtos
         [MaxLength(300)] public string? Note { get; set; }
     }
 
+    // REGLAS §5.5: cobro menor al valor del servicio (descuento manual con motivo)
+    public class DescuentoManualDto
+    {
+        [PesosEnteros] [Range(1, 100_000_000, ErrorMessage = "Escribe un valor válido.")] public decimal Amount { get; set; }
+        [MaxLength(300)] public string? Note { get; set; }
+    }
+
+    public class DescuentoManualVistaDto
+    {
+        public decimal Amount { get; set; }
+        public string? Note { get; set; }
+        public string? ByName { get; set; }
+        public DateTime CreatedAt { get; set; }
+    }
+
+    public class QuitarDescuentoDto
+    {
+        [MaxLength(120)] public string? Note { get; set; }
+    }
+
     public class EstadoCobroDto
     {
         [MaxLength(12)] public string? Status { get; set; }                  // Pending | Courtesy | Unpaid | null (quitar)
@@ -157,6 +177,9 @@ namespace AgendaApp.Dtos
         public decimal? QuoteBasePrice { get; set; }
         public DateTime? QuotedAt { get; set; }
         public bool CanQuote { get; set; }
+        // §5.5: descuento manual vigente (cobro menor al valor) y si quien mira puede aplicarlo o quitarlo
+        public DescuentoManualVistaDto? ManualDiscount { get; set; }
+        public bool CanDiscount { get; set; }
         // T13: el turno no tiene precio congelado (cuenta como 0; no se cobra)
         public bool PriceUnavailable { get; set; }
         public decimal ExtrasTotal { get; set; }

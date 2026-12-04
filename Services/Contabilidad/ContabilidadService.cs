@@ -17,6 +17,8 @@ namespace AgendaApp.Services.Contabilidad
         Task<ServiceResult<CobrosTurnoDto>> AnularCobroAsync(Guid businessId, Guid paymentId, Guid callerId, bool puedeGestionar, string motivo);
         // T7: decisión sobre un servicio finalizado sin cobro (pendiente, cortesía, no pagó) y los servicios con saldo
         Task<ServiceResult<CobrosTurnoDto>> FijarCotizacionAsync(Guid businessId, Guid appointmentId, Guid callerId, bool puedeGestionar, CotizacionDto dto);
+        Task<ServiceResult<CobrosTurnoDto>> DescuentoManualAsync(Guid businessId, Guid appointmentId, Guid callerId, bool puedeGestionar, DescuentoManualDto dto);
+        Task<ServiceResult<CobrosTurnoDto>> QuitarDescuentoManualAsync(Guid businessId, Guid appointmentId, Guid callerId, bool puedeGestionar, QuitarDescuentoDto dto);
         Task<ServiceResult<CobrosTurnoDto>> DecidirCobroAsync(Guid businessId, Guid appointmentId, Guid callerId, bool puedeGestionar, bool operaCaja, EstadoCobroDto dto);
         Task<List<ServicioSinCobroDto>> ConSaldoAsync(Guid businessId, DateTime? from, DateTime? to, Guid? clientId, bool soloSinDecidir);
         // T8: cobros sin caja (contingencia) por regularizar y pasarlos a la caja abierta
@@ -275,6 +277,13 @@ namespace AgendaApp.Services.Contabilidad
             var caja = await _caja.AbiertaAsync(businessId);
             var negocio = await _context.Businesses.AsNoTracking().Where(x => x.BusinessId == businessId)
                 .Select(x => new { x.TipsPaidInClosure, x.TipDeliveredCap }).FirstAsync();
+            var manual = await _context.AppointmentDiscounts.AsNoTracking()
+                .Where(d => d.AppointmentId == appointmentId && d.VoidedAt == null && d.Origin == DiscountOrigins.Manual)
+                .Select(d => new DescuentoManualVistaDto
+                {
+                    Amount = d.Amount, Note = d.Note, CreatedAt = d.CreatedAt,
+                    ByName = _context.Users.Where(u => u.UserId == d.CreatedByUserId).Select(u => u.Name).FirstOrDefault()
+                }).FirstOrDefaultAsync();
             return ServiceResult<CobrosTurnoDto>.Ok(new CobrosTurnoDto
             {
                 TipsHeldByDefault = negocio.TipsPaidInClosure,
@@ -292,6 +301,10 @@ namespace AgendaApp.Services.Contabilidad
                 CanQuote = a.IsQuoted && abierto && a.Price != null && a.ChargeStatus != ChargeStatuses.Courtesy
                            && a.Status is AppointmentStatus.Completed or AppointmentStatus.InProgress
                            && await PuedeCobrarAsync(a, callerId, puedeGestionar),
+                ManualDiscount = manual,
+                CanDiscount = abierto && a.Price != null && !a.IsQuoted && a.ChargeStatus != ChargeStatuses.Courtesy
+                              && a.Status is AppointmentStatus.Completed or AppointmentStatus.InProgress
+                              && await PuedeCobrarAsync(a, callerId, puedeGestionar),
                 ExtrasTotal = extras,
                 Paid = pagado,
                 Tips = pagos.Where(p => p.VoidedAt == null).Sum(p => p.Tip),
@@ -567,6 +580,8 @@ namespace AgendaApp.Services.Contabilidad
             {
                 if (pagado > 0) return ServiceResult<CobrosTurnoDto>.BadRequest("Ya tiene cobros: una cortesía es del servicio completo. Anula los cobros o déjalo pendiente.");
                 if (extras > 0) return ServiceResult<CobrosTurnoDto>.BadRequest("Tiene adicionales: quítalos o cóbralos antes de la cortesía.");
+                if (await _context.AppointmentDiscounts.AnyAsync(d => d.AppointmentId == appointmentId && d.VoidedAt == null && d.Origin == DiscountOrigins.Manual))
+                    return ServiceResult<CobrosTurnoDto>.BadRequest("Tiene un cobro menor al valor (descuento manual): quítalo antes de la cortesía.");
             }
             else if (estado != null && precio + extras - pagado <= 0)
                 return ServiceResult<CobrosTurnoDto>.BadRequest("Ese servicio no tiene saldo.");
@@ -617,7 +632,7 @@ namespace AgendaApp.Services.Contabilidad
             if (a.Price == null) return ServiceResult<CobrosTurnoDto>.Conflict(PrecioHistorico.NoDisponible);
             if (a.ChargeStatus == ChargeStatuses.Courtesy) return ServiceResult<CobrosTurnoDto>.BadRequest("El turno es una cortesía: quítala primero.");
             if (await _context.AppointmentDiscounts.AnyAsync(d => d.AppointmentId == appointmentId && d.VoidedAt == null))
-                return ServiceResult<CobrosTurnoDto>.BadRequest("El turno tiene un descuento aplicado (regalo promocional): anula ese uso primero.");
+                return ServiceResult<CobrosTurnoDto>.BadRequest("El turno tiene un descuento aplicado (regalo promocional o cobro menor al valor): quítalo primero.");
 
             var error = Cotizacion.Validar(valor, a.QuoteBasePrice.Value, await CobradoConAjustesAsync(appointmentId), await ExtrasAsync(appointmentId));
             if (error != null) return ServiceResult<CobrosTurnoDto>.BadRequest(error);
@@ -633,6 +648,109 @@ namespace AgendaApp.Services.Contabilidad
                 new { a.ListPrice, a.Price, a.QuoteBasePrice, Service = a.Service?.Name, ServiceDate = a.DateTimeStart }, nota);
             Historial(appointmentId, "QuotedPriceSet", callerId,
                 $"Valor cotizado {CalculoPago.Pesos(valor)} (antes {CalculoPago.Pesos(precioAntes)}; base {CalculoPago.Pesos(a.QuoteBasePrice.Value)})"
+                + (nota == null ? "" : $": {nota}"));
+            await AgendaApp.Middleware.PuntoDePrueba.EsperarAsync();
+            await _context.SaveChangesAsync();
+            await b.ConfirmarAsync();
+            return await CobrosTurnoAsync(businessId, appointmentId, callerId, puedeGestionar);
+        }
+
+        // ──────────────────────────────────────────── Cobro menor al valor: descuento manual (REGLAS-CONTABLES §5.5)
+
+        public async Task<ServiceResult<CobrosTurnoDto>> DescuentoManualAsync(Guid businessId, Guid appointmentId, Guid callerId, bool puedeGestionar, DescuentoManualDto dto)
+        {
+            var monto = Dinero.Redondear(dto.Amount);
+            var nota = Limpio(dto.Note);
+            if (nota == null || nota.Length < 10) return ServiceResult<CobrosTurnoDto>.BadRequest("Escribe por qué el servicio valió menos (mínimo 10 caracteres).");
+            if (monto <= 0) return ServiceResult<CobrosTurnoDto>.BadRequest("Escribe el valor del descuento.");
+            var hoy = FechaColombia.Hoy;
+
+            // 🔒 Protocolo de bloqueo: empresa → periodo (el del servicio y hoy) → turno
+            await using var b = await _bloqueo.EntrarAsync(businessId);
+            await _bloqueo.FilaAsync($"SELECT AppointmentId FROM Appointments WHERE AppointmentId = {appointmentId} AND BusinessId = {businessId} FOR UPDATE");
+            var a = await _context.Appointments.Include(x => x.Service).FirstOrDefaultAsync(x => x.AppointmentId == appointmentId && x.BusinessId == businessId);
+            if (a == null) return ServiceResult<CobrosTurnoDto>.NotFound("Turno no encontrado.");
+            if (!await PuedeCobrarAsync(a, callerId, puedeGestionar))
+                return ServiceResult<CobrosTurnoDto>.Unauthorized("El cobro menor al valor lo hace quien puede cobrar el turno.");
+            if (a.Status is not (AppointmentStatus.Completed or AppointmentStatus.InProgress))
+                return ServiceResult<CobrosTurnoDto>.BadRequest("Se cobra menos con el turno en atención o finalizado.");
+            if (await _bloqueo.PeriodoAsync(businessId, (a.DateTimeStart, "Ese turno"), (hoy, "Hoy")) is { } periodo)
+                return ServiceResult<CobrosTurnoDto>.Conflict(periodo);
+            if (a.Price == null) return ServiceResult<CobrosTurnoDto>.Conflict(PrecioHistorico.NoDisponible);
+            if (a.ChargeStatus == ChargeStatuses.Courtesy) return ServiceResult<CobrosTurnoDto>.BadRequest("El turno es una cortesía: quítala primero.");
+            if (a.IsQuoted) return ServiceResult<CobrosTurnoDto>.BadRequest("Es un servicio a cotizar: fija el valor que se cobra.");
+            if (await _context.AppointmentDiscounts.AnyAsync(d => d.AppointmentId == appointmentId && d.VoidedAt == null && d.Origin == DiscountOrigins.Manual))
+                return ServiceResult<CobrosTurnoDto>.BadRequest("Ya tiene un cobro menor al valor: quítalo primero para cambiarlo.");
+
+            var precioAntes = a.Price.Value;
+            if (monto >= precioAntes)
+                return ServiceResult<CobrosTurnoDto>.BadRequest($"El descuento debe ser menor al valor del servicio ({CalculoPago.Pesos(precioAntes)}). Si no se cobra nada, usa cortesía.");
+            var extras = await ExtrasAsync(appointmentId);
+            var cobrado = await CobradoConAjustesAsync(appointmentId);
+            if (precioAntes - monto + extras < cobrado)
+                return ServiceResult<CobrosTurnoDto>.BadRequest($"Ya se cobraron {CalculoPago.Pesos(cobrado)}: el total no puede quedar por debajo.");
+
+            var antes = new { a.ListPrice, a.Price };
+            _context.AppointmentDiscounts.Add(new AppointmentDiscount
+            {
+                AppointmentDiscountId = Guid.NewGuid(),
+                BusinessId = businessId,
+                AppointmentId = appointmentId,
+                Origin = DiscountOrigins.Manual,
+                Amount = monto,
+                BusinessAbsorbs = false,
+                Note = nota,
+                CreatedByUserId = callerId
+            });
+            a.Price = precioAntes - monto;
+            a.UpdatedAt = DateTime.UtcNow;
+            // Si con el valor menor ya quedó pagado, la decisión de pendiente / no pagó deja de aplicar (como al cobrar completo)
+            if (cobrado > 0 && cobrado >= a.Price + extras && a.ChargeStatus is ChargeStatuses.Pending or ChargeStatuses.Unpaid)
+            {
+                _audit.Registrar(businessId, callerId, AuditEntities.ChargeStatus, appointmentId, AuditActions.Update, null,
+                    new { a.ChargeStatus, a.ChargeNote }, new { ChargeStatus = (string?)null, Reason = "Pagado completo con el valor menor" });
+                a.ChargeStatus = null; a.ChargeNote = null; a.ChargeDecidedByUserId = callerId; a.ChargeDecidedAt = DateTime.UtcNow;
+            }
+            _audit.Registrar(businessId, callerId, AuditEntities.Appointment, appointmentId, AuditActions.Discount, -monto, antes,
+                new { a.ListPrice, a.Price, Discount = monto, Service = a.Service?.Name, ServiceDate = a.DateTimeStart }, nota);
+            Historial(appointmentId, "ManualDiscount", callerId,
+                $"Cobro menor al valor: descuento de {CalculoPago.Pesos(monto)} (de {CalculoPago.Pesos(precioAntes)} a {CalculoPago.Pesos(a.Price.Value)}): {nota}");
+            await AgendaApp.Middleware.PuntoDePrueba.EsperarAsync();
+            await _context.SaveChangesAsync();
+            await b.ConfirmarAsync();
+            return await CobrosTurnoAsync(businessId, appointmentId, callerId, puedeGestionar);
+        }
+
+        public async Task<ServiceResult<CobrosTurnoDto>> QuitarDescuentoManualAsync(Guid businessId, Guid appointmentId, Guid callerId, bool puedeGestionar, QuitarDescuentoDto dto)
+        {
+            var nota = Limpio(dto.Note);
+            var hoy = FechaColombia.Hoy;
+
+            // 🔒 Protocolo de bloqueo: empresa → periodo (el del servicio y hoy) → turno
+            await using var b = await _bloqueo.EntrarAsync(businessId);
+            await _bloqueo.FilaAsync($"SELECT AppointmentId FROM Appointments WHERE AppointmentId = {appointmentId} AND BusinessId = {businessId} FOR UPDATE");
+            var a = await _context.Appointments.Include(x => x.Service).FirstOrDefaultAsync(x => x.AppointmentId == appointmentId && x.BusinessId == businessId);
+            if (a == null) return ServiceResult<CobrosTurnoDto>.NotFound("Turno no encontrado.");
+            if (!await PuedeCobrarAsync(a, callerId, puedeGestionar))
+                return ServiceResult<CobrosTurnoDto>.Unauthorized("Lo quita quien puede cobrar el turno.");
+            if (await _bloqueo.PeriodoAsync(businessId, (a.DateTimeStart, "Ese turno"), (hoy, "Hoy")) is { } periodo)
+                return ServiceResult<CobrosTurnoDto>.Conflict(periodo);
+            var linea = await _context.AppointmentDiscounts
+                .FirstOrDefaultAsync(d => d.AppointmentId == appointmentId && d.VoidedAt == null && d.Origin == DiscountOrigins.Manual);
+            if (linea == null) return ServiceResult<CobrosTurnoDto>.NotFound("El turno no tiene un cobro menor al valor.");
+            if (a.Price == null) return ServiceResult<CobrosTurnoDto>.Conflict(PrecioHistorico.NoDisponible);
+
+            var antes = new { a.ListPrice, a.Price };
+            var precioAntes = a.Price.Value;
+            linea.VoidedAt = DateTime.UtcNow;
+            linea.VoidedByUserId = callerId;
+            linea.VoidReason = nota ?? "Se quitó el cobro menor al valor";
+            a.Price = precioAntes + linea.Amount;
+            a.UpdatedAt = DateTime.UtcNow;
+            _audit.Registrar(businessId, callerId, AuditEntities.Appointment, appointmentId, AuditActions.Discount, linea.Amount, antes,
+                new { a.ListPrice, a.Price, Removed = linea.Amount, Service = a.Service?.Name, ServiceDate = a.DateTimeStart }, linea.VoidReason);
+            Historial(appointmentId, "ManualDiscountRemoved", callerId,
+                $"Se quitó el cobro menor al valor ({CalculoPago.Pesos(linea.Amount)}): el servicio vuelve a {CalculoPago.Pesos(a.Price.Value)}"
                 + (nota == null ? "" : $": {nota}"));
             await AgendaApp.Middleware.PuntoDePrueba.EsperarAsync();
             await _context.SaveChangesAsync();

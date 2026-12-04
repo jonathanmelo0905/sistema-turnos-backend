@@ -24,7 +24,7 @@ namespace AgendaApp.Services.Contabilidad
 
     public class ExportacionContable : IExportacionContable
     {
-        public const string VersionEsquema = "1.7";   // 1.7: servicios_produccion.a_cotizar y precio_base; 1.6: servicio_corregido
+        public const string VersionEsquema = "1.8";   // 1.8: descuentos_turnos.motivo y registrado_por (cobro menor al valor, §5.5); 1.7: servicios_produccion.a_cotizar y precio_base; 1.6: servicio_corregido
         public const int MaxDias = 366;
         private static readonly CultureInfo Inv = CultureInfo.InvariantCulture;
 
@@ -239,7 +239,7 @@ namespace AgendaApp.Services.Contabilidad
                 .Select(d => new { d.AppointmentDiscountId, d.AppointmentId, Servicio = d.Appointment.DateTimeStart, d.Origin, d.Pct, d.Amount, d.BusinessAbsorbs,
                     Promo = _db.Promotions.Where(x => x.PromotionId == d.PromotionId).Select(x => x.Name).FirstOrDefault(),
                     Tarjeta = _db.GiftCards.Where(x => x.GiftCardId == d.GiftCardId).Select(x => x.Code).FirstOrDefault(),
-                    d.CreatedAt, d.VoidedAt, d.VoidReason }).ToListAsync();
+                    d.CreatedAt, d.VoidedAt, d.VoidReason, d.Note, d.CreatedByUserId }).ToListAsync();
             archivos.Add(Tabla("descuentos_turnos.csv", "Descuentos de los servicios del periodo (por fecha del servicio): precio de lista − descuentos vigentes = precio neto.", descuentos,
                 new("descuento_id", "Identificador de la línea", x => x.AppointmentDiscountId),
                 new("cita_id", "Servicio (servicios_produccion.cita_id)", x => x.AppointmentId),
@@ -250,7 +250,9 @@ namespace AgendaApp.Services.Contabilidad
                 new("asume_negocio", "El negocio asume el descuento: la comisión va sobre el precio de lista", x => SiNo(x.BusinessAbsorbs)),
                 new("promocion", "Promoción aplicada", x => x.Promo),
                 new("tarjeta_regalo", "Tarjeta promocional usada", x => x.Tarjeta),
-                new("estado", "vigente o anulado (al recotizar el turno)", x => Estado(x.VoidedAt)),
+                new("motivo", "Manual (cobro menor al valor del servicio, REGLAS §5.5): por qué el servicio valió menos", x => x.Note),
+                new("registrado_por", "Quién aplicó el descuento manual", x => x.Origin == DiscountOrigins.Manual ? Nombre(x.CreatedByUserId) : null),
+                new("estado", "vigente o anulado (al recotizar el turno o al quitar el descuento manual)", x => Estado(x.VoidedAt)),
                 new("motivo_anulacion", "Por qué se anuló", x => x.VoidReason)));
 
             // 4. Propinas (una fila por cobro con propina)

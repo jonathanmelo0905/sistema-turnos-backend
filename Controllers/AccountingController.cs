@@ -139,6 +139,15 @@ namespace AgendaApp.Controllers
         public async Task<ActionResult> Quote(Guid id, [FromBody] CotizacionDto dto) =>
             Responder(await _conta.FijarCotizacionAsync(B, id, U, await PuedeGestionar(), dto));
 
+        // §5.5: cobro menor al valor del servicio (descuento manual con motivo; lo hace quien puede cobrar)
+        [HttpPost("appointments/{id:guid}/discount")]
+        public async Task<ActionResult> ManualDiscount(Guid id, [FromBody] DescuentoManualDto dto) =>
+            Responder(await _conta.DescuentoManualAsync(B, id, U, await PuedeGestionar(), dto));
+
+        [HttpPost("appointments/{id:guid}/discount/remove")]
+        public async Task<ActionResult> RemoveManualDiscount(Guid id, [FromBody] QuitarDescuentoDto dto) =>
+            Responder(await _conta.QuitarDescuentoManualAsync(B, id, U, await PuedeGestionar(), dto));
+
         // T7: pendiente, cortesía o no pagó (o quitar la decisión con status null)
         [HttpPost("appointments/{id:guid}/charge-status")]
         public async Task<ActionResult> ChargeStatus(Guid id, [FromBody] EstadoCobroDto dto) =>

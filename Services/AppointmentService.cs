@@ -1247,6 +1247,12 @@ namespace AgendaApp.Services
                 await tx.RollbackAsync();
                 return ServiceResult<AppointmentDto>.Conflict("El turno tiene un regalo promocional aplicado: anula ese uso antes de cambiar el servicio.");
             }
+            // §5.5: el cobro menor al valor es sobre este servicio; el motor no lo recalcula
+            if (await _context.AppointmentDiscounts.AnyAsync(d => d.AppointmentId == id && d.VoidedAt == null && d.Origin == DiscountOrigins.Manual))
+            {
+                await tx.RollbackAsync();
+                return ServiceResult<AppointmentDto>.Conflict("El turno tiene un cobro menor al valor: quítalo en el cobro antes de cambiar el servicio.");
+            }
 
             if (vista.Conflicts.Count > 0 && dto.Overlap == null)
             {
@@ -1715,6 +1721,8 @@ namespace AgendaApp.Services
                 return "El turno ya tiene cobros: anúlalos primero para cambiar su precio.";
             if (await _context.AppointmentDiscounts.AnyAsync(d => d.AppointmentId == a.AppointmentId && d.VoidedAt == null && d.Origin == DiscountOrigins.GiftPromo))
                 return "El turno tiene un regalo promocional aplicado: anula ese uso primero.";
+            if (await _context.AppointmentDiscounts.AnyAsync(d => d.AppointmentId == a.AppointmentId && d.VoidedAt == null && d.Origin == DiscountOrigins.Manual))
+                return "El turno tiene un cobro menor al valor: quítalo primero.";
             return null;
         }
 

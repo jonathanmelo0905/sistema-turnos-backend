@@ -32,6 +32,9 @@ namespace AgendaApp.Context
         public Guid? VoidedByUserId { get; set; }
         [MaxLength(120)] public string? VoidReason { get; set; }
 
+        // Descuento manual (REGLAS §5.5): por qué el servicio valió menos
+        [MaxLength(300)] public string? Note { get; set; }
+
         [ForeignKey("AppointmentId")] public Appointment Appointment { get; set; } = null!;
     }
 

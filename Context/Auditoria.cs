@@ -94,6 +94,7 @@ namespace AgendaApp.Context
         public const string Expire = "Expire";
         public const string Decide = "Decide";
         public const string Quote = "Quote";           // 2026-11-25: valor fijado de un servicio a cotizar (REGLAS §5.4)
+        public const string Discount = "Discount";     // 2026-12-04: cobro menor al valor, descuento manual (REGLAS §5.5)
         public const string Correct = "Correct";       // 2026-11-24: corrección del servicio de un turno finalizado
     }
 

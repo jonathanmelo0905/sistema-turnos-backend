@@ -239,6 +239,10 @@ namespace AgendaApp.Migrations
 
                     MySqlPropertyBuilderExtensions.HasCharSet(b.Property<Guid?>("GiftCardId"), "utf8mb4");
 
+                    b.Property<string>("Note")
+                        .HasMaxLength(300)
+                        .HasColumnType("varchar(300)");
+
                     b.Property<string>("Origin")
                         .IsRequired()
                         .HasMaxLength(12)
