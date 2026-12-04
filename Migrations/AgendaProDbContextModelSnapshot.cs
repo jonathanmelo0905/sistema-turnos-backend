@@ -3114,6 +3114,12 @@ namespace AgendaApp.Migrations
                             PermissionId = 22,
                             Code = "appointments.swap",
                             Description = "Intercambiar turnos que se cruzan entre dos personas (antes de empezar)"
+                        },
+                        new
+                        {
+                            PermissionId = 23,
+                            Code = "appointments.correctpast",
+                            Description = "Corregir un turno atendido (quién lo atendió, el día y la hora, o si se atendió)"
                         });
                 });
 

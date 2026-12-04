@@ -7,7 +7,7 @@ using Microsoft.EntityFrameworkCore;
 
 namespace AgendaApp.Services
 {
-    public class AppointmentService : IAppointmentService
+    public partial class AppointmentService : IAppointmentService
     {
         private const int MaxRangeDays = 62;
 

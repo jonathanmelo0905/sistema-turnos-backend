@@ -69,5 +69,7 @@ namespace AgendaApp.Context
         public const string SpecialDate = "SpecialDate";
         // Corrección del servicio de un turno finalizado hecha por alguien que no es dueño (aviso a los dueños)
         public const string ServiceCorrected = "ServiceCorrected";
+        // Corrección de un turno atendido (REGLAS §5.6): a la persona anterior y a la nueva y, si no corrigió un dueño, a los dueños
+        public const string AppointmentCorrected = "AppointmentCorrected";
     }
 }

@@ -24,7 +24,7 @@ namespace AgendaApp.Services.Contabilidad
 
     public class ExportacionContable : IExportacionContable
     {
-        public const string VersionEsquema = "1.8";   // 1.8: descuentos_turnos.motivo y registrado_por (cobro menor al valor, §5.5); 1.7: servicios_produccion.a_cotizar y precio_base; 1.6: servicio_corregido
+        public const string VersionEsquema = "1.9";   // 1.9: servicios_produccion.turno_corregido (§5.6); 1.8: descuentos_turnos.motivo y registrado_por (cobro menor al valor, §5.5); 1.7: servicios_produccion.a_cotizar y precio_base; 1.6: servicio_corregido
         public const int MaxDias = 366;
         private static readonly CultureInfo Inv = CultureInfo.InvariantCulture;
 
@@ -131,7 +131,8 @@ namespace AgendaApp.Services.Contabilidad
                     a.ChargeStatus, a.ChargeNote, a.IsQuoted, a.QuoteBasePrice,
                     Adicionales = a.Extras.Where(x => x.VoidedAt == null).Sum(x => (decimal?)(x.UnitPrice * x.Quantity)) ?? 0,
                     Cobrado = a.Payments.Where(p => p.VoidedAt == null).Sum(p => (decimal?)p.Amount) ?? 0,
-                    Corregido = _db.AppointmentHistory.Any(h => h.AppointmentId == a.AppointmentId && h.Action == "ServiceCorrected")
+                    Corregido = _db.AppointmentHistory.Any(h => h.AppointmentId == a.AppointmentId && h.Action == "ServiceCorrected"),
+                    TurnoCorregido = _db.AppointmentHistory.Any(h => h.AppointmentId == a.AppointmentId && h.Action == "PastCorrected")
                 }).ToListAsync();
             archivos.Add(Tabla("servicios_produccion.csv", "Servicios finalizados del periodo (por fecha del servicio): la producción.", servicios,
                 new("cita_id", "Identificador del servicio (cita) en Azuenda", x => x.AppointmentId),
@@ -151,7 +152,8 @@ namespace AgendaApp.Services.Contabilidad
                 new("nota_cobro", "Motivo de la decisión", x => x.ChargeNote),
                 new("servicio_corregido", "Sí si el servicio se corrigió después de finalizar (motivo en bitacora.csv, entidad Appointment, acción Correct)", x => x.Corregido ? "Sí" : "No"),
                 new("a_cotizar", "Sí si el servicio era a cotizar: el valor se fijó al cobrar (entidad Appointment, acción Quote en bitacora.csv)", x => x.IsQuoted ? "Sí" : "No"),
-                new("precio_base", "Precio base (mínimo) de un servicio a cotizar; vacío si no lo era", x => x.QuoteBasePrice)));
+                new("precio_base", "Precio base (mínimo) de un servicio a cotizar; vacío si no lo era", x => x.QuoteBasePrice),
+                new("turno_corregido", "Sí si después de atendido se corrigió quién lo atendió, la fecha o si se atendió (REGLAS §5.6; motivo en bitacora.csv, entidad Appointment, acción Correct)", x => x.TurnoCorregido ? "Sí" : "No")));
 
             // 3. Cobros: por fecha del pago, vigentes y anulados
             var cobros = await _db.AppointmentPayments.AsNoTracking()

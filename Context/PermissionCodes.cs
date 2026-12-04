@@ -54,12 +54,18 @@ namespace AgendaApp.Context
         // y el Encargado por defecto (se le puede quitar). Gestionar el equipo no lo reemplaza.
         public const string AppointmentsSwap = "appointments.swap";
 
+        // Corregir un turno ya atendido (2026-12-04, REGLAS §5.6): quién lo atendió, el día y la hora en que se atendió, o
+        // si se atendió (Finalizado ↔ No asistió, Finalizado → Cancelado). Cambia comisiones y producción, así que es del
+        // dueño y de quien él lo dé: no viene por defecto con el Encargado, no se le da a un Colaborador y gestionar el
+        // equipo no lo reemplaza.
+        public const string AppointmentsCorrectPast = "appointments.correctpast";
+
         // Permisos que recibe por defecto quien queda como Encargado (el dueño puede quitarle alguno en Equipo › Permisos).
         // Todo menos gestionar la contabilidad, registrar gastos y corregir el servicio de un finalizado, que el dueño da aparte
         // (decisiones del usuario, 2026-11-17, 2026-11-20 y 2026-11-24). Lo exclusivo del dueño (Permisos, anular cierres, contingencia de caja) no es un permiso: sigue siendo
         // solo del Owner.
         public static IReadOnlyCollection<string> PorDefectoEncargado =>
-            Catalog.Keys.Where(k => k != AccountingManage && k != ExpensesRegister && k != AppointmentsCorrectService).ToList();
+            Catalog.Keys.Where(k => k != AccountingManage && k != ExpensesRegister && k != AppointmentsCorrectService && k != AppointmentsCorrectPast).ToList();
 
         // Permisos de gestión que se quitan al pasar de Encargado a Colaborador (se conservan los de sus turnos,
         // clientes y estadísticas, que para un colaborador solo muestran lo suyo)
@@ -101,7 +107,8 @@ namespace AgendaApp.Context
             [ExpensesRegister] = "Registrar gastos (pagos de la caja o de la empresa, con fecha de hoy)",
             [AppointmentsAdjustDuration] = "Ajustar la duración de sus turnos (liberar el tiempo que sobra)",
             [AppointmentsCorrectService] = "Corregir el servicio de un turno finalizado (cambia el precio y el cobro)",
-            [AppointmentsSwap] = "Intercambiar turnos que se cruzan entre dos personas (antes de empezar)"
+            [AppointmentsSwap] = "Intercambiar turnos que se cruzan entre dos personas (antes de empezar)",
+            [AppointmentsCorrectPast] = "Corregir un turno atendido (quién lo atendió, el día y la hora, o si se atendió)"
         };
     }
 }

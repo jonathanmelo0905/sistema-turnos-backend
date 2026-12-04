@@ -457,6 +457,19 @@ namespace AgendaApp.Dtos
         public string Role { get; set; } = "";
     }
 
+    // REGLAS §5.6: corregir un turno ya atendido (Finalizado o No asistió). Lo que viene en null no cambia.
+    public class CorreccionTurnoDto
+    {
+        // Quién lo atendió de verdad
+        public Guid? UserId { get; set; }
+        // Día y hora en que se atendió (la duración se conserva); nunca en el futuro
+        public DateTime? Start { get; set; }
+        // Si se atendió: Completed | NoShow | Cancelled
+        [MaxLength(30)] public string? Status { get; set; }
+        [MaxLength(300)] public string? Note { get; set; }
+        public bool ConfirmCorrection { get; set; }
+    }
+
     public class AppointmentStatusDto
     {
         [Required, MaxLength(30)]

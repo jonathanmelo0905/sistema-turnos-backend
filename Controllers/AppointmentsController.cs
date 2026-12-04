@@ -376,6 +376,25 @@ namespace AgendaApp.Controllers
             return Map(await _appointments.ChangeServiceAsync(_tenant.BusinessId, id, _tenant.UserId, dto));
         }
 
+        // REGLAS §5.6: corregir un turno atendido (Finalizado o No asistió): quién lo atendió, cuándo o si se atendió.
+        // Solo el dueño o quien tenga appointments.correctpast (gestionar el equipo no basta); los turnos de un dueño, otro dueño.
+        [HttpPost("{id:guid}/correct")]
+        public async Task<ActionResult<AppointmentDto>> CorrectPast(Guid id, [FromBody] CorreccionTurnoDto dto)
+        {
+            if (!ModelState.IsValid) return BadRequest(ModelState);
+            var actual = await _appointments.GetDetailAsync(_tenant.BusinessId, id);
+            if (actual == null) return NotFound();
+            if (!await _tenant.HasPermissionAsync(PermissionCodes.AppointmentsCorrectPast))
+                return StatusCode(403, new { message = "Corregir un turno atendido es del dueño o de quien tenga ese permiso. Pídeselo al dueño en Equipo › Permisos." });
+            if (await SinPermisoSobre(actual.UserId) is { } prohibido) return prohibido;
+            if (dto.UserId is Guid nuevo && nuevo != actual.UserId)
+            {
+                if (!await _tenant.UserInBusinessAsync(nuevo)) return BadRequest("Esa persona no es de la empresa.");
+                if (await SinPermisoSobre(nuevo) is { } prohibidoNuevo) return prohibidoNuevo;
+            }
+            return Map(await _appointments.CorregirAtendidoAsync(_tenant.BusinessId, id, _tenant.UserId, dto));
+        }
+
         // POST /api/appointments/{id}/status { status, note }
         [HttpPost("{id:guid}/status")]
         public async Task<ActionResult<AppointmentDto>> ChangeStatus(Guid id, [FromBody] AppointmentStatusDto dto)
