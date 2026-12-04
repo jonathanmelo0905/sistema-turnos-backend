@@ -53,7 +53,8 @@ namespace AgendaApp.Services
                 if (a == null || string.IsNullOrWhiteSpace(a.Client.Email)) return false;
 
                 var (asunto, titulo, texto) = Textos(tipo, a);
-                var conConfirmar = tipo is TipoCorreoCita.Recordatorio or TipoCorreoCita.RecordatorioHoy;
+                // El de 2 h ya deja el turno confirmado: solo el de 24 h pide confirmar
+                var conConfirmar = tipo == TipoCorreoCita.Recordatorio;
                 // Desglose del precio (P3): líneas de descuento vigentes del turno; en turnos viejos, Horas Valle
                 var descuentos = await _context.AppointmentDiscounts.AsNoTracking()
                     .Where(d => d.AppointmentId == appointmentId && d.VoidedAt == null)
@@ -170,8 +171,8 @@ namespace AgendaApp.Services
                     "Se canceló este turno. Si quieres, puedes reservar otro cuando gustes."),
                 TipoCorreoCita.Reprogramacion => ($"Tu turno en {empresa} cambió", "Tu turno cambió",
                     "Actualizamos tu turno. Estos son los nuevos datos:"),
-                TipoCorreoCita.RecordatorioHoy => ($"Hoy tienes turno en {empresa} a las {a.DateTimeStart.ToString("h:mm tt", Es)}", "Tu turno es en un rato",
-                    "Te esperamos. Si al final no puedes ir, avísanos para darle la hora a otra persona."),
+                TipoCorreoCita.RecordatorioHoy => ($"Recordatorio y confirmación: hoy a las {a.DateTimeStart.ToString("h:mm tt", Es)} en {empresa}", "Tu turno de hoy está confirmado",
+                    "Te recordamos tu turno de hoy y lo dejamos confirmado. Te esperamos. Si al final no puedes ir, avísanos para darle la hora a otra persona."),
                 _ => ($"Recordatorio: tu turno en {empresa}", "Te recordamos tu turno",
                     "¿Nos confirmas que vienes? Si no puedes asistir, avísanos con tiempo.")
             };

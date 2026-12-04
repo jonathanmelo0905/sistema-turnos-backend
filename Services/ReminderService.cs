@@ -116,20 +116,33 @@ namespace AgendaApp.Services
 
                 // Se marca antes de encolar: si el job corre dos veces no se duplica el correo
                 var a = await _context.Appointments.FirstAsync(x => x.AppointmentId == c.AppointmentId, ct);
-                if (tipo == TipoCorreoCita.RecordatorioHoy) a.Reminder2hSentAt = DateTime.UtcNow;
+                var antes = a.Status;
+                if (tipo == TipoCorreoCita.RecordatorioHoy)
+                {
+                    a.Reminder2hSentAt = DateTime.UtcNow;
+                    // El de 2 h es recordatorio y confirmación: un turno pendiente queda confirmado
+                    // (ClientConfirmedAt no se toca: el cliente no confirmó él mismo)
+                    if (a.Status == AppointmentStatus.Pending)
+                    {
+                        a.Status = AppointmentStatus.Confirmed;
+                        a.UpdatedAt = DateTime.UtcNow;
+                    }
+                }
                 else { a.ReminderSentAt = DateTime.UtcNow; a.ReminderChannel = ReminderChannels.Auto; }
                 _context.AppointmentHistory.Add(new AppointmentHistory
                 {
                     HistoryId = Guid.NewGuid(),
                     AppointmentId = a.AppointmentId,
                     Action = "Reminder",
-                    FromStatus = a.Status,
+                    FromStatus = antes,
                     ToStatus = a.Status,
                     ByUserId = null,
                     At = DateTime.UtcNow,
-                    Note = tipo == TipoCorreoCita.RecordatorioHoy
-                        ? "Recordatorio automático por correo (2 h antes)."
-                        : "Recordatorio automático por correo (24 h antes)."
+                    Note = tipo != TipoCorreoCita.RecordatorioHoy
+                        ? "Recordatorio automático por correo (24 h antes)."
+                        : antes != a.Status
+                            ? "Recordatorio y confirmación automática por correo (2 h antes)."
+                            : "Recordatorio automático por correo (2 h antes)."
                 });
                 await _context.SaveChangesAsync(ct);
                 if (await _correos.EnviarAsync(a.AppointmentId, tipo.Value)) n++;
