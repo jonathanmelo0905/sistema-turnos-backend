@@ -64,6 +64,31 @@ namespace AgendaApp.Dtos
         public decimal Amount { get; set; }        // servicios + adicionales atendidos ese día
         public decimal Tips { get; set; }
         public decimal Commission { get; set; }    // solo esquemas por línea (comisión o valor por servicio)
+        // Detalle del día (solo para mostrar): un renglón por turno (y sus adicionales debajo), ordenados por hora
+        public List<LineaDiaCuentaDto> Lines { get; set; } = new();
+    }
+
+    public class LineaDiaCuentaDto
+    {
+        public Guid AppointmentId { get; set; }
+        public DateTime Time { get; set; }          // inicio del servicio
+        public string ClientName { get; set; } = "";
+        public string ServiceName { get; set; } = "";
+        public bool IsExtra { get; set; }           // adicional vendido en el servicio
+        public decimal Price { get; set; }
+        public decimal Tip { get; set; }
+        public decimal Commission { get; set; }
+        public string RateText { get; set; } = "";
+        public string Base { get; set; } = "Attended";   // Attended | Collected
+        // Cómo se pagó el turno (cobros vigentes, de cualquier día); vacío en los adicionales
+        public List<CobroDiaCuentaDto> Payments { get; set; } = new();
+    }
+
+    public class CobroDiaCuentaDto
+    {
+        public string Method { get; set; } = "";
+        public decimal Amount { get; set; }
+        public DateTime PaidOn { get; set; }
     }
 
     public class TramoCuentaDto

@@ -235,6 +235,14 @@ namespace AgendaApp.Services.Contabilidad
             if ((to - from).TotalDays > 366) return ServiceResult<EstadoCuentaDto>.BadRequest("Elige un rango de hasta un año.");
 
             var rango = (await _cierres.SimularAsync(businessId, userId, from, to, null))!;
+            // Cómo se pagó cada turno del rango (solo para mostrar en el detalle del día)
+            var turnosRango = rango.Lines.Select(l => l.AppointmentId).Distinct().ToList();
+            var cobrosPorTurno = (await _context.AppointmentPayments.AsNoTracking()
+                    .Where(p => turnosRango.Contains(p.AppointmentId) && p.VoidedAt == null)
+                    .OrderBy(p => p.CreatedAt)
+                    .Select(p => new { p.AppointmentId, p.Method, p.Amount, p.PaidOn }).ToListAsync())
+                .GroupBy(p => p.AppointmentId)
+                .ToDictionary(x => x.Key, x => x.Select(p => new CobroDiaCuentaDto { Method = p.Method, Amount = p.Amount, PaidOn = p.PaidOn }).ToList());
             var hoy = FechaColombia.Hoy;
             var ultimo = await _context.PayClosures.AsNoTracking().Where(c => c.BusinessId == businessId && c.VoidedAt == null && c.ReplacedByClosureId == null)
                 .OrderByDescending(c => c.To).Select(c => (DateTime?)c.To).FirstOrDefaultAsync();
@@ -284,10 +292,12 @@ namespace AgendaApp.Services.Contabilidad
                 Days = rango.Lines.GroupBy(l => l.Date.Date).OrderBy(g => g.Key).Select(g => new DiaCuentaDto
                 {
                     Date = g.Key,
-                    Services = g.Count(l => !l.ServiceName.StartsWith("+ ")),
+                    // Turnos distintos: con base «cobrado» un turno pagado en dos medios trae una línea por pago
+                    Services = g.Where(l => !EsAdicional(l)).Select(l => l.AppointmentId).Distinct().Count(),
                     Amount = g.Sum(l => l.Price),
                     Tips = g.Sum(l => l.Tip),
-                    Commission = g.Sum(l => l.Commission)
+                    Commission = g.Sum(l => l.Commission),
+                    Lines = DetalleDia(g, cobrosPorTurno)
                 }).ToList(),
                 OpenPeriod = abierto == null ? new TramoCuentaDto { From = abiertoDesde, To = hoy } : Tramo(abierto, abiertoDesde, hoy),
                 Liquidations = liquidaciones,
@@ -300,6 +310,39 @@ namespace AgendaApp.Services.Contabilidad
                         && _context.PayClosures.Any(c => c.ClosureId == x.ClosureId && c.VoidedAt == null && c.ReplacedByClosureId == null))
                         .Sum(x => (decimal?)x.Amount) ?? 0))) ?? 0
             });
+        }
+
+        private static bool EsAdicional(LineaLiquidacionDto l) => l.ServiceName.StartsWith("+ ");
+
+        // Detalle del día (solo para mostrar): un renglón por turno con su valor total aunque se haya liquidado por pagos
+        // (base «cobrado»: una línea por pago), y debajo sus adicionales; cada turno dice cómo se pagó. Las sumas son las del día.
+        private static List<LineaDiaCuentaDto> DetalleDia(IEnumerable<LineaLiquidacionDto> lineas, Dictionary<Guid, List<CobroDiaCuentaDto>> cobros)
+        {
+            var r = new List<LineaDiaCuentaDto>();
+            foreach (var turno in lineas.GroupBy(l => l.AppointmentId).OrderBy(t => t.Min(l => l.Date)))
+            {
+                var primera = turno.OrderBy(l => l.Date).First();
+                var servicio = turno.Where(l => !EsAdicional(l)).ToList();
+                var tasas = servicio.Select(l => l.RateText).Where(t => !string.IsNullOrEmpty(t)).Distinct().ToList();
+                r.Add(new LineaDiaCuentaDto
+                {
+                    AppointmentId = turno.Key, Time = primera.Date, ClientName = primera.ClientName,
+                    ServiceName = servicio.FirstOrDefault()?.ServiceName ?? primera.ServiceName.TrimStart('+', ' '),
+                    Price = servicio.Sum(l => l.Price), Tip = servicio.Sum(l => l.Tip), Commission = servicio.Sum(l => l.Commission),
+                    RateText = string.Join(" · ", tasas), Base = primera.Base,
+                    Payments = cobros.GetValueOrDefault(turno.Key) ?? new()
+                });
+                foreach (var adicional in turno.Where(EsAdicional).GroupBy(l => l.ServiceName))
+                    r.Add(new LineaDiaCuentaDto
+                    {
+                        AppointmentId = turno.Key, Time = primera.Date, ClientName = primera.ClientName, IsExtra = true,
+                        ServiceName = adicional.Key[2..],
+                        Price = adicional.Sum(l => l.Price), Tip = adicional.Sum(l => l.Tip), Commission = adicional.Sum(l => l.Commission),
+                        RateText = string.Join(" · ", adicional.Select(l => l.RateText).Where(t => !string.IsNullOrEmpty(t)).Distinct()),
+                        Base = primera.Base
+                    });
+            }
+            return r;
         }
 
         private static TramoCuentaDto Tramo(LiquidacionDto l, DateTime from, DateTime to) => new()
