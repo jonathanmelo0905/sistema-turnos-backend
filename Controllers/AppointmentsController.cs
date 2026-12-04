@@ -1,4 +1,4 @@
-﻿using AgendaApp.Authorization;
+using AgendaApp.Authorization;
 using AgendaApp.Context;
 using AgendaApp.Dtos;
 using AgendaApp.Services;
@@ -40,12 +40,13 @@ namespace AgendaApp.Controllers
 
         // Agendar desde el panel: el dueño, el Encargado y quien gestiona el equipo agendan a cualquiera (sin
         // permiso extra); el colaborador solo a sí mismo y con appointments.book.
-        private async Task<ActionResult?> SinPermisoParaAgendar(Guid paraQuien)
+        // El turno exprés va con su propio permiso (appointments.express) y las mismas reglas.
+        private async Task<ActionResult?> SinPermisoParaAgendar(Guid paraQuien, string codigo = PermissionCodes.AppointmentsBook)
         {
             if (_tenant.Role == Roles.Encargado || await GestionaEquipo()) return null;
             if (paraQuien != _tenant.UserId)
                 return StatusCode(403, new { message = "Solo puedes agendar turnos en tu propia agenda." });
-            return await SinPermisoPropio(PermissionCodes.AppointmentsBook);
+            return await SinPermisoPropio(codigo);
         }
 
         // Modificar un turno: el suyo, o con collaborators.manage; los del dueño solo otro dueño
@@ -66,7 +67,8 @@ namespace AgendaApp.Controllers
             [PermissionCodes.AppointmentsReschedule] = "reprogramar turnos",
             [PermissionCodes.AppointmentsTransfer] = "ceder turnos a un compañero",
             [PermissionCodes.AppointmentsChangeService] = "cambiar el servicio de un turno",
-            [PermissionCodes.AppointmentsBook] = "agendar turnos desde el panel"
+            [PermissionCodes.AppointmentsBook] = "agendar turnos desde el panel",
+            [PermissionCodes.AppointmentsExpress] = "registrar turnos exprés"
         };
 
         // Cambiar el servicio: en un turno abierto, como las demás acciones propias; en uno finalizado es una corrección
@@ -151,7 +153,7 @@ namespace AgendaApp.Controllers
         public async Task<ActionResult<AppointmentDto>> Express([FromBody] AppointmentExpressDto dto)
         {
             if (!ModelState.IsValid) return BadRequest(ModelState);
-            if (await SinPermisoParaAgendar(dto.UserId) is { } sinAgendar) return sinAgendar;
+            if (await SinPermisoParaAgendar(dto.UserId, PermissionCodes.AppointmentsExpress) is { } sinAgendar) return sinAgendar;
 
             if (dto.ClientId == null && (dto.ClientName?.Trim().Length ?? 0) < 2)
                 return BadRequest(new { message = "Escribe el nombre del cliente o elige uno existente." });
@@ -172,7 +174,7 @@ namespace AgendaApp.Controllers
         [HttpGet("express/slots")]
         public async Task<ActionResult<List<ExpressSlotDto>>> ExpressSlots([FromQuery] Guid userId, [FromQuery] Guid serviceId)
         {
-            if (await SinPermisoParaAgendar(userId) is { } sinAgendar) return sinAgendar;
+            if (await SinPermisoParaAgendar(userId, PermissionCodes.AppointmentsExpress) is { } sinAgendar) return sinAgendar;
             var duracion = await _availability.DuracionServicioAsync(_tenant.BusinessId, serviceId);
             if (duracion == null) return NotFound(new { message = "El servicio no existe o está desactivado." });
             return Ok(await _availability.ExpressSlotsAsync(_tenant.BusinessId, userId, duracion.Value, DateTime.Now));

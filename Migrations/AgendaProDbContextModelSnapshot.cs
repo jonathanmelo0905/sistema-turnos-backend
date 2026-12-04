@@ -3120,6 +3120,12 @@ namespace AgendaApp.Migrations
                             PermissionId = 23,
                             Code = "appointments.correctpast",
                             Description = "Corregir un turno atendido (quién lo atendió, el día y la hora, o si se atendió)"
+                        },
+                        new
+                        {
+                            PermissionId = 24,
+                            Code = "appointments.express",
+                            Description = "Registrar turnos exprés en su agenda (clientes que llegan sin reserva)"
                         });
                 });
 

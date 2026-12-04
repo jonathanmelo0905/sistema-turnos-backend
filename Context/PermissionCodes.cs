@@ -60,6 +60,11 @@ namespace AgendaApp.Context
         // equipo no lo reemplaza.
         public const string AppointmentsCorrectPast = "appointments.correctpast";
 
+        // Turno exprés: registrar en la agenda de hoy a un cliente que llegó sin reserva (2026-12-04, separado de
+        // appointments.book por decisión del usuario). Mismas reglas que agendar: el dueño, el Encargado y quien gestiona
+        // el equipo no lo necesitan; el Colaborador sí, y solo en su agenda.
+        public const string AppointmentsExpress = "appointments.express";
+
         // Permisos que recibe por defecto quien queda como Encargado (el dueño puede quitarle alguno en Equipo › Permisos).
         // Todo menos gestionar la contabilidad, registrar gastos y corregir el servicio de un finalizado, que el dueño da aparte
         // (decisiones del usuario, 2026-11-17, 2026-11-20 y 2026-11-24). Lo exclusivo del dueño (Permisos, anular cierres, contingencia de caja) no es un permiso: sigue siendo
@@ -80,7 +85,7 @@ namespace AgendaApp.Context
         public static readonly IReadOnlyCollection<string> ParaColaborador = new[]
         {
             AppointmentsCancel, AppointmentsNoShow, AppointmentsReschedule, AppointmentsTransfer, AppointmentsChangeService,
-            AppointmentsBook, ClientsContactsView, StatsView, AppointmentsAdjustDuration, AppointmentsCorrectService
+            AppointmentsBook, ClientsContactsView, StatsView, AppointmentsAdjustDuration, AppointmentsCorrectService, AppointmentsExpress
         };
 
         public static readonly IReadOnlyDictionary<string, string> Catalog = new Dictionary<string, string>
@@ -108,7 +113,8 @@ namespace AgendaApp.Context
             [AppointmentsAdjustDuration] = "Ajustar la duración de sus turnos (liberar el tiempo que sobra)",
             [AppointmentsCorrectService] = "Corregir el servicio de un turno finalizado (cambia el precio y el cobro)",
             [AppointmentsSwap] = "Intercambiar turnos que se cruzan entre dos personas (antes de empezar)",
-            [AppointmentsCorrectPast] = "Corregir un turno atendido (quién lo atendió, el día y la hora, o si se atendió)"
+            [AppointmentsCorrectPast] = "Corregir un turno atendido (quién lo atendió, el día y la hora, o si se atendió)",
+            [AppointmentsExpress] = "Registrar turnos exprés en su agenda (clientes que llegan sin reserva)"
         };
     }
 }
