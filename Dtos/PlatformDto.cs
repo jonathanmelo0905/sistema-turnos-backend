@@ -49,6 +49,10 @@ namespace AgendaApp.Dtos
         public DateTime? LastAppointmentAt { get; set; }
         public bool IsPublished { get; set; }
         public bool ShowOnLanding { get; set; }
+        // Complemento WhatsApp
+        public bool WhatsAppEnabled { get; set; }
+        public decimal WhatsAppPrice { get; set; }
+        public DateTime? WhatsAppEnabledAt { get; set; }
         public bool HasLogo { get; set; }
         public string? LogoUrl { get; set; }
         // Dirección pública de su página (App:ClienteUrl + slug)
@@ -63,6 +67,14 @@ namespace AgendaApp.Dtos
         public int PlanTrialDays { get; set; }
         public bool TrialExpired { get; set; }
         public bool AutoPaused { get; set; }
+    }
+
+    public class PlatformWhatsAppDto
+    {
+        public bool Enabled { get; set; }
+        // Valor mensual en COP (pesos enteros, 0 o más)
+        [System.ComponentModel.DataAnnotations.Range(0, 100_000_000)]
+        public decimal Price { get; set; }
     }
 
     public class PlatformPauseDto

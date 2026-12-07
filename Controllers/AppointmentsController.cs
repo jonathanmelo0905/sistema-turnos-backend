@@ -164,7 +164,8 @@ namespace AgendaApp.Controllers
                 UserId = dto.UserId,
                 ServiceId = dto.ServiceId,
                 Start = dto.Start,
-                Notes = dto.Notes
+                Notes = dto.Notes,
+                OverBreak = dto.OverBreak
             };
             // Con un teléfono o correo que ya existe se usa ese cliente, sin tocar sus datos
             return Map(await _appointments.BookAsync(_tenant.BusinessId, _tenant.UserId, "Expres", book, actualizarContacto: false, expres: true, yaFinalizo: dto.Finished));
@@ -548,7 +549,7 @@ namespace AgendaApp.Controllers
         {
             ServiceErrorType.NotFound => NotFound(r.Error),
             ServiceErrorType.BadRequest => BadRequest(r.Error),
-            ServiceErrorType.Conflict when r.Code != null => Conflict(new { message = r.Error, code = r.Code, amount = r.Amount }),
+            ServiceErrorType.Conflict when r.Code != null => Conflict(new { message = r.Error, code = r.Code, amount = r.Amount, detail = r.Detail }),
             ServiceErrorType.Conflict => Conflict(r.Error),
             ServiceErrorType.Unauthorized => StatusCode(403, new { message = r.Error }),
             _ => Ok(r.Data)

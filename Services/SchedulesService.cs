@@ -39,7 +39,7 @@ namespace AgendaApp.Services
         }
 
         // Un día trabajado: jornada válida, dentro del horario de la empresa y con la pausa dentro. null = sin errores.
-        private static string? ValidarDia(ScheduleDayDto d, IReadOnlyDictionary<byte, BusinessSchedule> empresa, int? almuerzoMin = null, int? almuerzoMax = null)
+        private static string? ValidarDia(ScheduleDayDto d, IReadOnlyDictionary<byte, BusinessSchedule> empresa, ReglasAlmuerzo? almuerzo = null)
         {
             var dia = Dias[d.DayOfWeek];
             if (!TryTime(d.StartTime, out var ini) || !TryTime(d.EndTime, out var fin) || ini >= fin)
@@ -63,11 +63,10 @@ namespace AgendaApp.Services
                     return $"El {dia}: el fin de la pausa debe ser después del inicio.";
                 if (p1 <= ini || p2 >= fin)
                     return $"El {dia}: la pausa debe quedar dentro de la jornada.";
-                var dur = (int)(p2 - p1).TotalMinutes;
-                if (almuerzoMin is { } mn && dur < mn)
-                    return $"El {dia}: el almuerzo debe durar al menos {Duracion(mn)} (lo define la empresa).";
-                if (almuerzoMax is { } mx && dur > mx)
-                    return $"El {dia}: el almuerzo puede durar máximo {Duracion(mx)} (lo define la empresa).";
+                // Rango y duración de la empresa (misma regla que el almuerzo del día en Inicio)
+                if (almuerzo != null && (Almuerzo.FueraDelRango(p1, p2, almuerzo.FranjaIni, almuerzo.FranjaFin)
+                        ?? Almuerzo.FueraDeDuracion((int)(p2 - p1).TotalMinutes, almuerzo.Min, almuerzo.Max)) is { } regla)
+                    return $"El {dia}: {char.ToLower(regla[0])}{regla[1..]}";
             }
             return null;
         }

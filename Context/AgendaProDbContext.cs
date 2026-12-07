@@ -56,6 +56,7 @@ namespace AgendaApp.Context
         public DbSet<Review> Reviews { get; set; }
         public DbSet<ValleyConfig> ValleyConfigs { get; set; }
         public DbSet<EmailOutbox> EmailOutbox { get; set; }
+        public DbSet<WhatsAppOutbox> WhatsAppOutbox { get; set; }
         public DbSet<SiteSettings> SiteSettings { get; set; }
         public DbSet<SiteFaq> SiteFaqs { get; set; }
         public DbSet<ContactRequest> ContactRequests { get; set; }
@@ -255,6 +256,13 @@ namespace AgendaApp.Context
             modelBuilder.Entity<EmailOutbox>().ToTable("EmailOutbox");
             modelBuilder.Entity<EmailOutbox>().Property(e => e.EmailOutboxId).HasCharSet("utf8mb4").UseCollation("utf8mb4_0900_ai_ci");
             modelBuilder.Entity<EmailOutbox>().HasIndex(e => new { e.Status, e.NextAttemptAt }).HasDatabaseName("IX_EmailOutbox_Status_Next");
+            modelBuilder.Entity<WhatsAppOutbox>().ToTable("WhatsAppOutbox");
+            modelBuilder.Entity<WhatsAppOutbox>().Property(e => e.WhatsAppOutboxId).HasCharSet("utf8mb4").UseCollation("utf8mb4_0900_ai_ci");
+            modelBuilder.Entity<WhatsAppOutbox>().Property(e => e.BusinessId).HasCharSet("utf8mb4").UseCollation("utf8mb4_0900_ai_ci");
+            modelBuilder.Entity<WhatsAppOutbox>().Property(e => e.AppointmentId).HasCharSet("utf8mb4").UseCollation("utf8mb4_0900_ai_ci");
+            modelBuilder.Entity<WhatsAppOutbox>().Property(e => e.ClientId).HasCharSet("utf8mb4").UseCollation("utf8mb4_0900_ai_ci");
+            modelBuilder.Entity<WhatsAppOutbox>().HasIndex(e => e.IdempotencyKey).IsUnique().HasDatabaseName("UX_WhatsAppOutbox_Key");
+            modelBuilder.Entity<WhatsAppOutbox>().HasIndex(e => new { e.Status, e.NextAttemptAt }).HasDatabaseName("IX_WhatsAppOutbox_Status_Next");
             modelBuilder.Entity<ClientSession>().HasKey(s => s.ClientSessionId);
             modelBuilder.Entity<ClientSession>().Property(s => s.ClientSessionId).HasCharSet("utf8mb4").UseCollation("utf8mb4_0900_ai_ci");
             modelBuilder.Entity<ClientSession>().Property(s => s.ClientId).HasCharSet("utf8mb4").UseCollation("utf8mb4_0900_ai_ci");

@@ -14,5 +14,7 @@ namespace AgendaApp.Services
         Task<List<ClienteCumpleDto>> CumpleanosAsync(Guid businessId, int dias, Guid? soloStaff = null);
         Task<ClienteDetalleDto?> DetalleAsync(Guid businessId, Guid clientId, Guid? soloStaff = null);
         Task<ServiceResult<bool>> BloquearAsync(Guid businessId, Guid clientId, bool bloquear, string? motivo);
+        // Consentimiento para avisos por WhatsApp: marcarlo guarda la fecha; quitarlo deja la baja con su fecha
+        Task<ServiceResult<bool>> ConsentimientoWhatsAppAsync(Guid businessId, Guid clientId, bool autoriza);
     }
 }

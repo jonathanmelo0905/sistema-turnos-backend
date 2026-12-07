@@ -16,9 +16,9 @@ namespace AgendaApp.Dtos
         public bool FollowsBusinessSchedule { get; set; }
         public int? LunchMinMin { get; set; }
         public int? LunchMaxMin { get; set; }
-        // Almuerzo variable: la empresa lo permite (y su franja) y si esta persona lo eligió
+        // Modo del almuerzo de la empresa: true = Libre (cada día se ajusta en Inicio), false = Obligatorio (hora fija);
+        // y el rango donde va el almuerzo (null = sin rango)
         public bool BusinessFlexibleLunch { get; set; }
-        public bool FlexibleLunch { get; set; }
         public string? LunchWindowStart { get; set; }
         public string? LunchWindowEnd { get; set; }
         // true = sus cambios van a aprobación (horario propio y sin permiso de gestionar el equipo)
@@ -112,19 +112,22 @@ namespace AgendaApp.Dtos
         public int? LunchMinMin { get; set; }
         [Range(0, 600)]
         public int? LunchMaxMin { get; set; }
-        // Almuerzo variable y su franja opcional ("HH:mm"; las dos o ninguna). null en FlexibleLunch = no cambia
+        // Modo (true = Libre, false = Obligatorio; null = no cambia) y rango opcional ("HH:mm"; las dos o ninguna)
         public bool? FlexibleLunch { get; set; }
         public string? LunchWindowStart { get; set; }
         public string? LunchWindowEnd { get; set; }
+        // Respuesta: personas con un almuerzo fijo fuera de estas reglas (se les pide ajustarlo al guardar su jornada)
+        public List<string>? OutsideRules { get; set; }
     }
 
-    // Almuerzo variable de una persona para una fecha (hoy o mañana): Inicio
+    // Almuerzo de una persona para una fecha (hoy o mañana): Inicio › Tu jornada
     public class AlmuerzoDiaDto
     {
         public DateTime Date { get; set; }
-        // La empresa lo permite y la persona lo eligió
-        public bool Available { get; set; }
-        public bool Flexible { get; set; }
+        // Modo de la empresa: true = Libre, false = Obligatorio
+        public bool FreeMode { get; set; }
+        // Puede marcarlo o cambiarlo ese día (modo Libre, día sin hora fija o una cita encima de su almuerzo)
+        public bool CanChange { get; set; }
         // Trabaja ese día (si no, no hay nada que elegir)
         public bool Works { get; set; }
         public string? JornadaStart { get; set; }
@@ -135,9 +138,14 @@ namespace AgendaApp.Dtos
         public int? MaxMin { get; set; }
         // Duración que se propone al elegir una sugerencia
         public int SuggestedMin { get; set; }
-        // El que ya marcó (null = aún no)
+        // Almuerzo fijo de ese día en su jornada (null = no tiene)
+        public string? FixedStart { get; set; }
+        public string? FixedEnd { get; set; }
+        // El que marcó para ese día (null = no marcó; rige el fijo si lo hay)
         public string? Start { get; set; }
         public string? End { get; set; }
+        // Turnos abiertos encima de su almuerzo de ese día (los agendó el panel con advertencia)
+        public List<TurnoAfectadoDto> Overlaps { get; set; } = new();
         // Huecos libres de su agenda donde cabe el almuerzo
         public List<AlmuerzoSugerenciaDto> Suggestions { get; set; } = new();
     }
@@ -155,10 +163,5 @@ namespace AgendaApp.Dtos
         public DateTime Date { get; set; }
         [Required] public string Start { get; set; } = "";
         [Required] public string End { get; set; } = "";
-    }
-
-    public class AlmuerzoModoDto
-    {
-        public bool Flexible { get; set; }
     }
 }

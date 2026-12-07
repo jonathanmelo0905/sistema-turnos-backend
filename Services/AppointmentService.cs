@@ -16,7 +16,7 @@ namespace AgendaApp.Services
         private readonly ILogger<AppointmentService> _logger;
         private readonly INotificationService _notify;
         private readonly IValleyService _valley;
-        private readonly ICorreoCitasService _correos;
+        private readonly INotificadorCitas _correos;
         private readonly IPeriodosCerrados _periodos;
 
         // Protocolo de bloqueo contable (REGLAS-CONTABLES §10.1): todo lo que cambia la producción de un periodo
@@ -25,7 +25,7 @@ namespace AgendaApp.Services
         private readonly IPromocionesService _promos;
         private readonly AgendaApp.Services.Auditoria.IAuditoria _audit;
 
-        public AppointmentService(AgendaProDbContext context, AvailabilityService availabilityService, ILogger<AppointmentService> logger, INotificationService notify, IValleyService valley, ICorreoCitasService correos, IPeriodosCerrados periodos, IBloqueoContable bloqueo, IPromocionesService promos, AgendaApp.Services.Auditoria.IAuditoria audit)
+        public AppointmentService(AgendaProDbContext context, AvailabilityService availabilityService, ILogger<AppointmentService> logger, INotificationService notify, IValleyService valley, INotificadorCitas correos, IPeriodosCerrados periodos, IBloqueoContable bloqueo, IPromocionesService promos, AgendaApp.Services.Auditoria.IAuditoria audit)
         {
             _bloqueo = bloqueo;
             _promos = promos;
@@ -193,9 +193,35 @@ namespace AgendaApp.Services
         // Choque del cliente (no de la profesional): el front ofrece reservarlo a nombre de otra persona
         public const string MismaPersona = "MismaPersona";
 
+        // Encima del almuerzo de la persona (panel, 2026-12-07): 409 con AlmuerzoCruzado; se agenda con OverBreak
+        public const string CodigoAlmuerzo = "Almuerzo";
+
+        // ¿El rango cae en el almuerzo que rige ese día para la persona? (el exprés no pasa por la jornada)
+        private async Task<AlmuerzoCruzado?> AlmuerzoCruzadoAsync(Guid userId, Guid businessId, DateTime ini, DateTime fin)
+        {
+            if (await _availabilityService.AlmuerzoDelDiaAsync(userId, businessId, ini.Date) is not { } p) return null;
+            var finDia = fin.Date > ini.Date ? TimeSpan.FromHours(24) : fin.TimeOfDay;
+            if (!(ini.TimeOfDay < p.Fin && finDia > p.Inicio)) return null;
+            var nombre = await _context.Users.Where(u => u.UserId == userId).Select(u => u.Name).FirstAsync();
+            return AlmuerzoCruzado.De(nombre, ini.Date, p.Inicio, p.Fin, DateTime.Now);
+        }
+
+        private static string TextoSobreAlmuerzo(AlmuerzoCruzado a) =>
+            $"Agendado encima del almuerzo de {a.UserName} ({Almuerzo.Hora12(a.BreakStart.TimeOfDay)} a {Almuerzo.Hora12(a.BreakEnd.TimeOfDay)}).";
+
+        // Aviso a quien atiende (si no lo agendó él): en Inicio puede elegir otro rato para almorzar
+        private async Task AvisarSobreAlmuerzoAsync(Guid businessId, IEnumerable<Appointment> turnos, string? cliente, Guid? byUserId)
+        {
+            foreach (var a in turnos.Where(a => a.UserId != byUserId))
+                await _notify.NotifyAsync(businessId, new[] { a.UserId }, NotificationTypes.BreakOverlap,
+                    "Te agendaron una cita en tu almuerzo",
+                    $"{cliente ?? "Un cliente"} · {a.DateTimeStart:h:mm tt}. Si quieres, elige otro rato para almorzar en Inicio.",
+                    "inicio", a.AppointmentId, byUserId);
+        }
+
         private static ServiceResult<T> Error<T, U>(ServiceResult<U> r) => new()
         {
-            Error = r.Error, ErrorType = r.ErrorType, Code = r.Code, Amount = r.Amount, RetryAfterSeconds = r.RetryAfterSeconds
+            Error = r.Error, ErrorType = r.ErrorType, Code = r.Code, Amount = r.Amount, RetryAfterSeconds = r.RetryAfterSeconds, Detail = r.Detail
         };
 
         // Un servicio de la reserva: quién lo hace y a qué hora (null = cuando termina el anterior; el primero, dto.Start)
@@ -293,11 +319,22 @@ namespace AgendaApp.Services
             // Desde la web no cuentan las horas extra de un día en que la empresa no atiende.
             // Entre los turnos del mismo cliente con la misma persona no se exige el margen (servicios seguidos).
             var fueraDeHorario = new List<bool>();
+            // Encima del almuerzo de la persona (panel, con confirmación): por tramo, el almuerzo que pisa
+            var sobreAlmuerzo = new List<AlmuerzoCruzado?>();
             foreach (var x in tramos)
             {
                 var validacion = await _availabilityService.IsUserAvailable(x.User, x.Ini, x.Fin, x.Servicio.ServiceId, publico: source == "Web", expres: expres, clientId: clientId);
+                // El exprés no mira la jornada: el almuerzo se revisa aparte
+                if (validacion.Status && expres && await AlmuerzoCruzadoAsync(x.User, businessId, x.Ini, x.Fin) is { } almExpres)
+                    validacion = new ResultadoService { Status = false, Mensaje = almExpres.Message, Reason = AvailabilityReason.OverlapsBreak, Data = almExpres };
                 var outOfHours = false;
-                if (!validacion.Status)
+                AlmuerzoCruzado? almuerzo = null;
+                if (!validacion.Status && validacion.Reason == AvailabilityReason.OverlapsBreak && validacion.Data is AlmuerzoCruzado alm)
+                {
+                    if (!dto.OverBreak) return ServiceResult<List<AppointmentDto>>.Conflict(Tramo(x, alm.Message), CodigoAlmuerzo, alm);
+                    almuerzo = alm;
+                }
+                else if (!validacion.Status)
                 {
                     if (validacion.Reason == AvailabilityReason.OutOfSchedule && business.AllowOutOfHoursBooking && !varios)
                         outOfHours = true;
@@ -307,6 +344,7 @@ namespace AgendaApp.Services
                         return ServiceResult<List<AppointmentDto>>.BadRequest(Tramo(x, validacion.Mensaje));
                 }
                 fueraDeHorario.Add(outOfHours);
+                sobreAlmuerzo.Add(almuerzo);
             }
 
             // 🔒 Sección crítica: el chequeo de solapamiento y el INSERT van en la misma transacción
@@ -400,6 +438,8 @@ namespace AgendaApp.Services
                     : varios ? $"{(itinerario ? "Experiencia completa" : "Servicios seguidos")} ({k + 1} de {tramos.Count}): {string.Join(" + ", servicios.Select(x => x.Name))}.{(persona == null ? "" : $" Para {Acompanantes.Texto(persona.Name, persona.Relation)}.")}"
                     : persona != null ? $"Para {Acompanantes.Texto(persona.Name, persona.Relation)}."
                     : null);
+                if (sobreAlmuerzo[k] is { } almK)
+                    AddHistory(appointment.AppointmentId, "OverBreak", appointment.Status, appointment.Status, byUserId, TextoSobreAlmuerzo(almK));
                 if (ajustada is int minAjustados)
                     AddHistory(appointment.AppointmentId, "DurationAdjusted", appointment.Status, appointment.Status, byUserId,
                         $"Agendado con duración ajustada: {TextoMinutos(minAjustados)} (el servicio dura {TextoMinutos(service.DurationMin)}).");
@@ -443,6 +483,7 @@ namespace AgendaApp.Services
                 // Agendado desde el panel por otra persona: el profesional se entera (el cliente recibe la confirmación)
                 await _notify.NotifyAsync(businessId, personas, NotificationTypes.NewAppointment,
                     $"Nuevo turno: {clienteNombre}", $"{nombres} · {cuando}", enlace, primero.AppointmentId, byUserId);
+            await AvisarSobreAlmuerzoAsync(businessId, creados.Where((_, k) => sobreAlmuerzo[k] != null), clienteNombre, byUserId);
             if (fueraDeHorario[0])
                 await _notify.NotifyAsync(businessId, (await _notify.WithPermissionAsync(businessId, PermissionCodes.FlexibilityApprove)).Concat(personas),
                     NotificationTypes.OutOfHours, "Turno fuera de horario por aprobar", $"{clienteNombre} · {nombres} · {cuando}", enlace, primero.AppointmentId, byUserId);
@@ -532,6 +573,14 @@ namespace AgendaApp.Services
                     validacion = new ResultadoService { Status = true, Mensaje = "Disponible corriendo los turnos del mismo cliente.", Reason = AvailabilityReason.Available };
                 }
             }
+            // Encima del almuerzo de la persona (panel, 2026-12-07): solo con confirmación
+            AlmuerzoCruzado? sobreAlmuerzo = null;
+            if (!validacion.Status && validacion.Reason == AvailabilityReason.OverlapsBreak && validacion.Data is AlmuerzoCruzado alm && !porCliente)
+            {
+                if (!dto.OverBreak) return ServiceResult<AppointmentDto>.Conflict(alm.Message, CodigoAlmuerzo, alm);
+                sobreAlmuerzo = alm;
+                validacion = new ResultadoService { Status = true, Mensaje = alm.Message, Reason = AvailabilityReason.Available };
+            }
             if (!validacion.Status)
             {
                 if (validacion.Reason == AvailabilityReason.OutOfSchedule && business.AllowOutOfHoursBooking && !porCliente)
@@ -609,6 +658,8 @@ namespace AgendaApp.Services
             var nota = $"Antes: {oldStart:dd/MM/yyyy HH:mm}" + (string.IsNullOrWhiteSpace(dto.Note) ? "" : $" · {dto.Note.Trim()}")
                 + (corridos.Count > 0 ? $" · Se corrieron {corridos.Count} turno(s) del mismo cliente" : "");
             AddHistory(id, cambio, oldStatus, a.Status, byUserId, nota);
+            if (sobreAlmuerzo != null)
+                AddHistory(id, "OverBreak", a.Status, a.Status, byUserId, TextoSobreAlmuerzo(sobreAlmuerzo));
 
             // Los turnos del mismo cliente que estorbaban se corren detrás, seguidos (precio y promoción no cambian)
             foreach (var (t, c) in corridos)
@@ -671,6 +722,10 @@ namespace AgendaApp.Services
                     $"Cambió la hora de tu turno: {info.Cliente}", $"{info.Servicio} · ahora {start:dddd d 'de' MMMM, h:mm tt} (antes {oldStart:dddd d, h:mm tt})",
                     $"turnos?fecha={start:yyyy-MM-dd}", id, byUserId);
             }
+
+            if (sobreAlmuerzo != null)
+                await AvisarSobreAlmuerzoAsync(businessId, new[] { a },
+                    await _context.Appointments.Where(x => x.AppointmentId == id).Select(x => x.Client.Name).FirstAsync(), byUserId);
 
             await _context.SaveChangesAsync();
             await tx.CommitAsync();

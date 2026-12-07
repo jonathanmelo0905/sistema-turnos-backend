@@ -202,18 +202,18 @@ namespace AgendaApp.Services
             int? max = dto.LunchMaxMin is > 0 ? dto.LunchMaxMin : null;
             if (min.HasValue && max.HasValue && min > max)
                 return ServiceResult<AlmuerzoEquipoDto>.BadRequest("El mínimo del almuerzo no puede ser mayor que el máximo.");
-            // Franja del almuerzo variable: las dos horas o ninguna, y que quepa el mínimo
+            // Rango del almuerzo (fijo y del día): las dos horas o ninguna, y que quepa el mínimo
             var conIni = !string.IsNullOrWhiteSpace(dto.LunchWindowStart);
             var conFin = !string.IsNullOrWhiteSpace(dto.LunchWindowEnd);
-            if (conIni != conFin) return ServiceResult<AlmuerzoEquipoDto>.BadRequest("Indica las dos horas de la franja del almuerzo, o ninguna.");
+            if (conIni != conFin) return ServiceResult<AlmuerzoEquipoDto>.BadRequest("Indica las dos horas del rango del almuerzo, o ninguna.");
             string? fIni = null, fFin = null;
             if (conIni)
             {
-                if (!AlmuerzoVariable.Hora(dto.LunchWindowStart, out var a) || !AlmuerzoVariable.Hora(dto.LunchWindowEnd, out var z) || a >= z)
-                    return ServiceResult<AlmuerzoEquipoDto>.BadRequest("Revisa la franja del almuerzo: la hora final debe ser después de la inicial.");
+                if (!Almuerzo.Hora(dto.LunchWindowStart, out var a) || !Almuerzo.Hora(dto.LunchWindowEnd, out var z) || a >= z)
+                    return ServiceResult<AlmuerzoEquipoDto>.BadRequest("Revisa el rango del almuerzo: la hora final debe ser después de la inicial.");
                 if (min is { } m && (z - a).TotalMinutes < m)
-                    return ServiceResult<AlmuerzoEquipoDto>.BadRequest($"En la franja del almuerzo no cabe el mínimo ({AlmuerzoVariable.Duracion(m)}).");
-                fIni = AlmuerzoVariable.Fmt(a); fFin = AlmuerzoVariable.Fmt(z);
+                    return ServiceResult<AlmuerzoEquipoDto>.BadRequest($"En el rango del almuerzo no cabe el mínimo ({Almuerzo.Duracion(m)}).");
+                fIni = Almuerzo.Fmt(a); fFin = Almuerzo.Fmt(z);
             }
             var b = await _context.Businesses.FirstAsync(x => x.BusinessId == businessId);
             b.LunchMinMin = min;
@@ -222,9 +222,22 @@ namespace AgendaApp.Services
             b.LunchWindowStart = fIni;
             b.LunchWindowEnd = fFin;
             await _context.SaveChangesAsync();
+
+            // Almuerzos fijos que quedaron fuera de las reglas nuevas: no se tocan (rigen igual); se pide ajustarlos al
+            // guardar la jornada, que ya valida con estas reglas
+            TimeSpan? ri = Almuerzo.Hora(fIni, out var x1) ? x1 : null;
+            TimeSpan? rf = Almuerzo.Hora(fFin, out var x2) ? x2 : null;
+            var fijos = await _context.UserSchedules.AsNoTracking()
+                .Where(s => s.IsAvailable && s.BreakStart != null && s.User.BusinessId == businessId && s.User.Active)
+                .Select(s => new { s.User.Name, s.BreakStart, s.BreakEnd }).ToListAsync();
+            var fuera = fijos.Where(f => Almuerzo.Hora(f.BreakStart, out var p1) && Almuerzo.Hora(f.BreakEnd, out var p2) && p1 < p2
+                    && (Almuerzo.FueraDelRango(p1, p2, ri, rf) ?? Almuerzo.FueraDeDuracion((int)(p2 - p1).TotalMinutes, min, max)) != null)
+                .Select(f => f.Name).Distinct().OrderBy(n => n).ToList();
+
             return ServiceResult<AlmuerzoEquipoDto>.Ok(new AlmuerzoEquipoDto
             {
-                LunchMinMin = min, LunchMaxMin = max, FlexibleLunch = b.FlexibleLunch, LunchWindowStart = fIni, LunchWindowEnd = fFin
+                LunchMinMin = min, LunchMaxMin = max, FlexibleLunch = b.FlexibleLunch, LunchWindowStart = fIni, LunchWindowEnd = fFin,
+                OutsideRules = fuera
             });
         }
 

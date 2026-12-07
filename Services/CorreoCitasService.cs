@@ -8,15 +8,12 @@ namespace AgendaApp.Services
     // RecordatorioHoy: el de 2 h antes (Fase 10 T2)
     public enum TipoCorreoCita { Confirmacion, Cancelacion, Reprogramacion, Recordatorio, RecordatorioHoy }
 
-    public interface ICorreoCitasService
+    // Canal de correo (ICanalCitas): EnviarAsync manda al cliente el correo del turno con la plantilla común y
+    // EnviarVariosAsync la confirmación única de varios servicios seguidos. Nunca lanza: si falla (o el cliente
+    // no tiene correo) devuelve false y queda en el log. Los avisos de citas se piden a INotificadorCitas, que
+    // también los manda por WhatsApp; el código de acceso es solo por correo.
+    public interface ICorreoCitasService : ICanalCitas
     {
-        // Envía al cliente el correo del turno con la plantilla común. Nunca lanza: si falla
-        // (o el cliente no tiene correo) devuelve false y queda en el log.
-        Task<bool> EnviarAsync(Guid appointmentId, TipoCorreoCita tipo, string? detalle = null);
-
-        // Confirmación única de varios servicios seguidos con la misma persona (una fila por servicio). Nunca lanza.
-        Task<bool> EnviarVariosAsync(List<Guid> appointmentIds, string? detalle = null);
-
         // Código de acceso a "Mis turnos" con la misma cabecera. Nunca lanza.
         Task<bool> EnviarCodigoAccesoAsync(Business b, Client client, string codigo, int minutos);
     }
@@ -43,7 +40,7 @@ namespace AgendaApp.Services
             _logger = logger;
         }
 
-        public async Task<bool> EnviarAsync(Guid appointmentId, TipoCorreoCita tipo, string? detalle = null)
+        public async Task<bool> EnviarAsync(Guid appointmentId, TipoCorreoCita tipo, string? detalle = null, string? marca = null)
         {
             try
             {

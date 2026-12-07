@@ -93,6 +93,18 @@ namespace AgendaApp.Controllers
             return r.ErrorType == ServiceErrorType.NotFound ? NotFound(r.Error) : NoContent();
         }
 
+        // PUT /api/clients/{id}/whatsapp { optIn } — el cliente autoriza (o no) los avisos de sus citas por WhatsApp.
+        // Para las citas que se crean desde el panel, que no pasan por la casilla de Reservar.
+        [HttpPut("{clientId:guid}/whatsapp")]
+        [Authorize(Policy = "clients.contacts.view")]
+        public async Task<ActionResult> WhatsApp(Guid clientId, [FromBody] ConsentimientoWhatsAppDto dto)
+        {
+            if (dto == null) return BadRequest("Indica si el cliente autoriza WhatsApp.");
+            if (await FueraDeAlcanceAsync(clientId)) return SinAlcance();
+            var r = await _clientService.ConsentimientoWhatsAppAsync(_tenant.BusinessId, clientId, dto.OptIn);
+            return r.ErrorType == ServiceErrorType.NotFound ? NotFound(r.Error) : NoContent();
+        }
+
         // POST /api/clients/{id}/access-link — enlace para que el cliente entre a "Mis turnos" sin escribir
         // nada (vale 48 h). El panel lo manda por WhatsApp asistido: sirve para clientes sin correo.
         [HttpPost("{clientId:guid}/access-link")]

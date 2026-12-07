@@ -195,6 +195,10 @@ namespace AgendaApp.Dtos
 
         // Para otra persona (acompañante del cliente). Desde el panel no marca experiencia.
         public GuestDto? Guest { get; set; }
+
+        // Panel (2026-12-07): agendar aunque caiga en el almuerzo de la persona (ya se advirtió). Sin esto y en su
+        // almuerzo, 409 { code: "Almuerzo" } con AlmuerzoCruzado.
+        public bool OverBreak { get; set; }
     }
 
     // Turno exprés desde el panel: cliente que llega sin reserva, solo hoy, con el nombre y el teléfono opcional
@@ -226,12 +230,17 @@ namespace AgendaApp.Dtos
 
         [MaxLength(300)]
         public string? Notes { get; set; }
+
+        // Panel (2026-12-07): agendar aunque caiga en el almuerzo de la persona (ya se advirtió). Sin esto y en su
+        // almuerzo, 409 { code: "Almuerzo" } con AlmuerzoCruzado.
+        public bool OverBreak { get; set; }
     }
 
     public class ExpressSlotDto
     {
         public DateTime Start { get; set; }
         public bool InSchedule { get; set; }   // dentro de la jornada de la persona
+        public bool InBreak { get; set; }      // cae en su almuerzo (se agenda con confirmación, OverBreak)
         public bool Now { get; set; }          // es "ahora" (redondeado a 5 min)
     }
 
@@ -249,6 +258,10 @@ namespace AgendaApp.Dtos
         // Panel (2026-11-28): correr en cadena los turnos siguientes del mismo cliente con esa persona que quedarían pisados.
         // Sin esto y con turnos por correr, 409 { code: "CorrerTurnos" }.
         public bool ShiftSameClient { get; set; }
+
+        // Panel (2026-12-07): agendar aunque caiga en el almuerzo de la persona (ya se advirtió). Sin esto y en su
+        // almuerzo, 409 { code: "Almuerzo" } con AlmuerzoCruzado.
+        public bool OverBreak { get; set; }
     }
 
     // Vista previa de reprogramar (2026-11-28): qué turnos del mismo cliente se corren o qué lo impide

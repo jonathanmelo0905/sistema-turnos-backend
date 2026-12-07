@@ -384,6 +384,9 @@ namespace AgendaApp.Services
                 LastAccess = ultimoAcceso,
                 BlockedAt = cliente.BlockedAt,
                 BlockedReason = cliente.BlockedReason,
+                WhatsAppOptIn = cliente.WhatsAppOptIn,
+                WhatsAppOptInAt = cliente.WhatsAppOptInAt,
+                WhatsAppOptOutAt = cliente.WhatsAppOptOutAt,
                 AverageTicket = resumen.Visits == 0 ? 0 : Math.Round(resumen.Spent / resumen.Visits),
                 AverageRating = resenas.Count == 0 ? null : Math.Round(resenas.Average(r => r.Rating), 1),
                 FavoriteService = favoritoServicio is Guid fs ? Nombre(servicios, fs) : null,
@@ -409,6 +412,19 @@ namespace AgendaApp.Services
             c.BlockedReason = bloquear && !string.IsNullOrWhiteSpace(motivo) ? motivo.Trim() : null;
             await _context.SaveChangesAsync();
             _logger.LogInformation("Cliente {ClientId} {Accion}.", clientId, bloquear ? "bloqueado" : "desbloqueado");
+            return ServiceResult.Ok();
+        }
+
+        public async Task<ServiceResult<bool>> ConsentimientoWhatsAppAsync(Guid businessId, Guid clientId, bool autoriza)
+        {
+            var c = await _context.Clients.FirstOrDefaultAsync(x => x.ClientId == clientId && x.BusinessId == businessId);
+            if (c == null) return ServiceResult.NotFound("No se encontró el cliente.");
+            if (c.WhatsAppOptIn == autoriza) return ServiceResult.Ok();
+            c.WhatsAppOptIn = autoriza;
+            if (autoriza) { c.WhatsAppOptInAt = DateTime.UtcNow; c.WhatsAppOptOutAt = null; }
+            else c.WhatsAppOptOutAt = DateTime.UtcNow;
+            await _context.SaveChangesAsync();
+            _logger.LogInformation("Cliente {ClientId}: WhatsApp {Accion} desde el panel.", clientId, autoriza ? "autorizado" : "dado de baja");
             return ServiceResult.Ok();
         }
     }

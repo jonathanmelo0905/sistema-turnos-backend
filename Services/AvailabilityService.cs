@@ -70,7 +70,12 @@ namespace AgendaApp.Services
                 return new ResultadoService { Status = false, Mensaje = "El colaborador no tiene disponibilidad ese día (negocio cerrado, sin horario configurado, o excepción de día completo).", Reason = AvailabilityReason.OutOfSchedule };
 
             if (dayIntervals != null && !dayIntervals.Any(interval => start.TimeOfDay >= interval.Start && end.TimeOfDay <= interval.End))
+            {
+                // Panel (2026-12-07): si solo lo impide el almuerzo, se dice (se puede agendar encima con confirmación)
+                if (!publico && await AlmuerzoQueCruzaAsync(user, start, end) is { } alm)
+                    return alm;
                 return new ResultadoService { Status = false, Mensaje = "El horario solicitado no está disponible (fuera de horario, cruza el almuerzo, o coincide con una excepción).", Reason = AvailabilityReason.OutOfSchedule };
+            }
 
             // 4️⃣ Verificar solapamiento con otras citas (excluye canceladas y turnos fuera de
             // horario rechazados — ninguno de los dos sigue ocupando el horario).
@@ -99,6 +104,36 @@ namespace AgendaApp.Services
 
             // ✅ Si pasa todas las validaciones, está disponible
             return new ResultadoService { Status = true, Mensaje = "pasa todas las validaciones, está disponible", Reason = AvailabilityReason.Available };
+        }
+
+        /// <summary>
+        /// ¿El rango cabría en la jornada si no almorzara? Entonces lo impide solo el almuerzo: OverlapsBreak con la
+        /// pausa en Data (AlmuerzoCruzado). null = lo impide otra cosa.
+        /// </summary>
+        private async Task<ResultadoService?> AlmuerzoQueCruzaAsync(User user, DateTime start, DateTime end)
+        {
+            if (end.Date != start.Date && end.TimeOfDay != TimeSpan.Zero) return null;
+            var fin = end.Date > start.Date ? TimeSpan.FromHours(24) : end.TimeOfDay;
+            var sinAlmuerzo = await GetDayIntervalsAsync(user.UserId, user.BusinessId, start.Date, conAlmuerzo: false);
+            if (!sinAlmuerzo.Any(i => start.TimeOfDay >= i.Start && fin <= i.End)) return null;
+            if (await AlmuerzoDelDiaAsync(user.UserId, user.BusinessId, start.Date) is not { } p) return null;
+            var cruzado = AlmuerzoCruzado.De(user.Name, start.Date, p.Inicio, p.Fin, DateTime.Now);
+            return new ResultadoService { Status = false, Mensaje = cruzado.Message, Reason = AvailabilityReason.OverlapsBreak, Data = cruzado };
+        }
+
+        /// <summary>
+        /// Almuerzo que rige ese día para la persona (marca del día o fijo, recortado a su jornada), o null.
+        /// </summary>
+        public async Task<(TimeSpan Inicio, TimeSpan Fin)?> AlmuerzoDelDiaAsync(Guid userId, Guid businessId, DateTime date)
+        {
+            date = date.Date;
+            var dia = await DiaEmpresa.DeAsync(_context, businessId, date);
+            if (!dia.Abre) return null;
+            var sigue = await _context.Users.AsNoTracking().Where(u => u.UserId == userId).Select(u => u.FollowsBusinessSchedule).FirstOrDefaultAsync();
+            var dow = DiaEmpresa.DiaSemana(date);
+            var h = await _context.UserSchedules.AsNoTracking().FirstOrDefaultAsync(s => s.UserId == userId && s.DayOfWeek == dow);
+            var delDia = (await Almuerzo.DelDiaAsync(_context, new[] { userId }, date)).TryGetValue(userId, out var m) ? m : ((TimeSpan, TimeSpan)?)null;
+            return dia.Jornada(userId, sigue, Almuerzo.Aplicar(h, delDia)) is { PausaInicio: { } p1, PausaFin: { } p2 } ? (p1, p2) : null;
         }
 
         /// <summary>
@@ -246,24 +281,30 @@ namespace AgendaApp.Services
                         && a.DateTimeStart < date.AddDays(1) && a.DateTimeEnd > date)
                     .ToListAsync();
 
-                // Cada turno ocupa también el margen antes y después (no con los del mismo cliente: van seguidos)
-                foreach (var appt in appointments)
+                // Lo libre de la jornada: menos los turnos, lo que ya pasó y lo que no alcanza para el servicio
+                List<(TimeSpan Start, TimeSpan End)> Libre(List<(TimeSpan Start, TimeSpan End)> tramos)
                 {
-                    var m = clientId.HasValue && appt.ClientId == clientId.Value ? TimeSpan.Zero : margen;
-                    var ini = appt.DateTimeStart.TimeOfDay - m;
-                    dayIntervals = SubtractInterval(dayIntervals, ini < TimeSpan.Zero ? TimeSpan.Zero : ini, appt.DateTimeEnd.TimeOfDay + m);
+                    // Cada turno ocupa también el margen antes y después (no con los del mismo cliente: van seguidos)
+                    foreach (var appt in appointments)
+                    {
+                        var m = clientId.HasValue && appt.ClientId == clientId.Value ? TimeSpan.Zero : margen;
+                        var ini = appt.DateTimeStart.TimeOfDay - m;
+                        tramos = SubtractInterval(tramos, ini < TimeSpan.Zero ? TimeSpan.Zero : ini, appt.DateTimeEnd.TimeOfDay + m);
+                    }
+
+                    // Lo que ya pasó (o no cumple la antelación mínima) no se ofrece; tampoco los días
+                    // más allá del límite de la empresa
+                    if (date < desde.Date || date > ultimoDia)
+                        tramos.Clear();
+                    else if (date == desde.Date)
+                        tramos = SubtractInterval(tramos, TimeSpan.Zero, RoundUp5(desde.TimeOfDay));  // hoy: desde "ya mismo" (5 min)
+
+                    // Filtrar por duración del servicio (si aplica)
+                    if (durationMin.HasValue)
+                        tramos = tramos.Where(i => (i.End - i.Start).TotalMinutes >= durationMin.Value).ToList();
+                    return tramos;
                 }
-
-                // Lo que ya pasó (o no cumple la antelación mínima) no se ofrece; tampoco los días
-                // más allá del límite de la empresa
-                if (date < desde.Date || date > ultimoDia)
-                    dayIntervals.Clear();
-                else if (date == desde.Date)
-                    dayIntervals = SubtractInterval(dayIntervals, TimeSpan.Zero, RoundUp5(desde.TimeOfDay));  // hoy: desde "ya mismo" (5 min)
-
-                // Filtrar por duración del servicio (si aplica)
-                if (durationMin.HasValue)
-                    dayIntervals = dayIntervals.Where(i => (i.End - i.Start).TotalMinutes >= durationMin.Value).ToList();
+                dayIntervals = Libre(dayIntervals);
 
                 var day = new AvailabilityDayDto
                 {
@@ -307,6 +348,19 @@ namespace AgendaApp.Services
                     if (valle != null)
                         foreach (var s in day.Starts)
                             if ((tramos.Count > 1 ? ValleBloque(valle, s, tramos) : _valley.Quote(valle, s, durationMin.Value)) is { Pct: > 0 } q) day.Valley.Add(q);
+                }
+
+                // Panel (2026-12-07): horas que solo impide el almuerzo de la persona; se agendan con advertencia
+                if (!publico && durationMin.HasValue && date >= desde.Date
+                    && await AlmuerzoDelDiaAsync(userId, user.BusinessId, date) is { } alm)
+                {
+                    var dur = TimeSpan.FromMinutes(durationMin.Value);
+                    var sinAlmuerzo = Libre(await GetDayIntervalsAsync(userId, user.BusinessId, date, conAlmuerzo: false));
+                    var libres = day.Starts.ToHashSet();
+                    day.BreakStarts = IntervaloReservas.Inicios(sinAlmuerzo, durationMin.Value, SlotStepMin)
+                        .Where(t => t < alm.Fin && t + dur > alm.Inicio).Select(t => date + t).Where(s => !libres.Contains(s)).ToList();
+                    if (day.BreakStarts.Count > 0)
+                        day.Break = AlmuerzoCruzado.De(user.Name, date, alm.Inicio, alm.Fin, DateTime.Now);
                 }
 
                 if (clienteReprogramar is Guid cliente && durationMin.HasValue && date >= desde.Date)
@@ -447,7 +501,9 @@ namespace AgendaApp.Services
                     TimeOff = d?.TimeOff,
                     Valley = d?.Valley ?? new List<ValleyQuoteDto>(),
                     ShiftStarts = d?.ShiftStarts,
-                    Blocked = d?.Blocked
+                    Blocked = d?.Blocked,
+                    BreakStarts = d?.BreakStarts,
+                    Break = d?.Break
                 });
             }
             return ServiceResult<List<StaffAvailabilityDto>>.Ok(result);
@@ -473,7 +529,8 @@ namespace AgendaApp.Services
         /// </summary>
         /// Horas extra: se suman aunque salgan del horario de la empresa. Si la empresa no atiende ese día
         /// (cerrado o festivo) solo cuentan para el panel (publico = false); la web no las ofrece.
-        private async Task<List<(TimeSpan Start, TimeSpan End)>> GetDayIntervalsAsync(Guid userId, Guid businessId, DateTime date, bool publico = false)
+        /// <param name="conAlmuerzo">false = sin restar el almuerzo (panel: qué horas solo impide el almuerzo).</param>
+        private async Task<List<(TimeSpan Start, TimeSpan End)>> GetDayIntervalsAsync(Guid userId, Guid businessId, DateTime date, bool publico = false, bool conAlmuerzo = true)
         {
             // Un día dentro de un cierre contable vigente no recibe turnos: la web no lo ofrece
             // (el panel lo rechaza al reservar con el mensaje del cierre)
@@ -491,12 +548,10 @@ namespace AgendaApp.Services
                 var dow = DiaEmpresa.DiaSemana(date);
                 var userSchedule = await _context.UserSchedules.AsNoTracking()
                     .FirstOrDefaultAsync(s => s.UserId == userId && s.DayOfWeek == dow);
-                // Almuerzo variable: la pausa es la que marcó para este día (o ninguna)
-                var variable = AlmuerzoVariable.EsVariable(await AlmuerzoVariable.EmpresaPermiteAsync(_context, businessId),
-                    (await AlmuerzoVariable.LoEligieronAsync(_context, new[] { userId })).Contains(userId), userSchedule);
-                if (variable)
-                    userSchedule = AlmuerzoVariable.Aplicar(userSchedule, true,
-                        (await AlmuerzoVariable.DelDiaAsync(_context, new[] { userId }, date)).TryGetValue(userId, out var alm) ? alm : null);
+                // Almuerzo que rige: el que marcó para este día en Inicio o, si no, el fijo de su jornada (Almuerzo)
+                userSchedule = conAlmuerzo
+                    ? Almuerzo.Aplicar(userSchedule, (await Almuerzo.DelDiaAsync(_context, new[] { userId }, date)).TryGetValue(userId, out var alm) ? alm : null)
+                    : Almuerzo.SinAlmuerzo(userSchedule);
                 // Jornada regular, menos el almuerzo. Si ese día está libre queda vacía, pero se siguen sumando las
                 // horas extra: "este domingo viene a cubrir".
                 if (dia.Jornada(userId, sigue, userSchedule) is { } j)
@@ -573,7 +628,9 @@ namespace AgendaApp.Services
             var ausencias = await _context.TimeOffRequests.AsNoTracking()
                 .Where(t => t.UserId == userId && t.Status == TimeOffStatus.Approved && t.StartDate <= dia && t.EndDate >= dia)
                 .ToListAsync();
-            var jornada = await GetDayIntervalsAsync(userId, businessId, dia);
+            // Jornada sin el almuerzo: una hora en el almuerzo sale como de la jornada, pero marcada (InBreak)
+            var jornada = await GetDayIntervalsAsync(userId, businessId, dia, conAlmuerzo: false);
+            var almuerzo = await AlmuerzoDelDiaAsync(userId, businessId, dia);
 
             var ahoraRedondo = dia.AddMinutes(Math.Floor(ahora.TimeOfDay.TotalMinutes / 5) * 5);
             // Huecos exactos (2026-11-26): también la hora en que queda libre tras cada turno (con el margen, a 5 min),
@@ -597,6 +654,7 @@ namespace AgendaApp.Services
                 {
                     Start = ini,
                     InSchedule = jornada.Any(j => ini.TimeOfDay >= j.Start && finDia <= j.End),
+                    InBreak = almuerzo is { } a && ini.TimeOfDay < a.Fin && finDia > a.Inicio,
                     Now = ini == ahoraRedondo
                 });
             }
@@ -704,10 +762,8 @@ namespace AgendaApp.Services
                 .Where(s => userIds.Contains(s.UserId) && s.DayOfWeek == dow).ToListAsync();
             var siguen = (await _context.Users.AsNoTracking().Where(u => userIds.Contains(u.UserId) && u.FollowsBusinessSchedule)
                 .Select(u => u.UserId).ToListAsync()).ToHashSet();
-            // Almuerzo variable: la pausa de quien lo tiene es la que marcó para este día (o ninguna)
-            var permiteVariable = await AlmuerzoVariable.EmpresaPermiteAsync(_context, businessId);
-            var eligieron = permiteVariable ? await AlmuerzoVariable.LoEligieronAsync(_context, userIds) : new();
-            var almuerzosDia = permiteVariable ? await AlmuerzoVariable.DelDiaAsync(_context, userIds, date) : new();
+            // Almuerzo marcado para este día en Inicio (manda sobre el fijo)
+            var almuerzosDia = await Almuerzo.DelDiaAsync(_context, userIds, date);
             var finalizados = await _context.UserDayEnds.AsNoTracking()
                 .Where(d => userIds.Contains(d.UserId) && d.Date == date && d.UndoneAt == null)
                 .OrderBy(d => d.CreatedAt).ToListAsync();
@@ -764,8 +820,7 @@ namespace AgendaApp.Services
 
                 // Jornada: la de la persona ese día (DiaEmpresa.Jornada), más las horas extra de ese día
                 var semanal = horarios.FirstOrDefault(s => s.UserId == userId);
-                var esVariable = AlmuerzoVariable.EsVariable(permiteVariable, eligieron.Contains(userId), semanal);
-                var h = AlmuerzoVariable.Aplicar(semanal, esVariable, almuerzosDia.TryGetValue(userId, out var almDia) ? almDia : null);
+                var h = Almuerzo.Aplicar(semanal, almuerzosDia.TryGetValue(userId, out var almDia) ? almDia : null);
                 var trabaja = new List<(TimeSpan Start, TimeSpan End)>();
                 (TimeSpan Start, TimeSpan End)? pausa = null;
                 if (diaEmpresa.Jornada(userId, siguen.Contains(userId), h) is { } jor)
@@ -796,7 +851,7 @@ namespace AgendaApp.Services
                     foreach (var ex in exUsuario.Where(e => e.IsAvailable))
                         if (TimeSpan.TryParse(ex.StartTime, out var eIni) && TimeSpan.TryParse(ex.EndTime, out var eFin))
                             resto = SubtractInterval(resto, eIni, eFin);
-                    foreach (var x in resto) r.Blocks.Add(Bloque(x.Start, x.End, AgendaBlockKinds.Break, esVariable ? "Almuerzo" : "Pausa"));
+                    foreach (var x in resto) r.Blocks.Add(Bloque(x.Start, x.End, AgendaBlockKinds.Break, "Almuerzo"));
                 }
 
                 foreach (var ex in exUsuario.Where(e => !e.IsAvailable))

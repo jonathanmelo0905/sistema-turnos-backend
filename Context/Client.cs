@@ -41,6 +41,13 @@ namespace AgendaApp.Context
         [System.ComponentModel.DataAnnotations.MaxLength(250)]
         public string? BlockedReason { get; set; }
 
+        // Consentimiento para avisos de citas por WhatsApp (por defecto no). Lo da el cliente al reservar por la web
+        // o el negocio en la ficha del cliente. Sin él no se envía WhatsApp (el correo sigue igual).
+        // WhatsAppOptOutAt: última baja (preparado para la respuesta "BAJA" cuando exista el webhook).
+        public bool WhatsAppOptIn { get; set; }
+        public DateTime? WhatsAppOptInAt { get; set; }
+        public DateTime? WhatsAppOptOutAt { get; set; }
+
 
         // 👇 Relación uno-a-muchos con Appointment
         public ICollection<Appointment> Appointments { get; set; } = new List<Appointment>();

@@ -1,4 +1,5 @@
 using AgendaApp.Context;
+using AgendaApp.Services.WhatsApp;
 using Microsoft.EntityFrameworkCore;
 
 namespace AgendaApp.Services
@@ -15,17 +16,20 @@ namespace AgendaApp.Services
     public class NotificationService : INotificationService
     {
         private readonly AgendaProDbContext _context;
+        private readonly IWhatsAppEquipoService _whatsApp;
 
-        public NotificationService(AgendaProDbContext context)
+        public NotificationService(AgendaProDbContext context, IWhatsAppEquipoService whatsApp)
         {
             _context = context;
+            _whatsApp = whatsApp;
         }
 
-        public Task NotifyAsync(Guid businessId, IEnumerable<Guid> userIds, string type, string title, string? body, string? link, Guid? appointmentId = null, Guid? exceptUserId = null)
+        public async Task NotifyAsync(Guid businessId, IEnumerable<Guid> userIds, string type, string title, string? body, string? link, Guid? appointmentId = null, Guid? exceptUserId = null)
         {
+            var avisos = new List<(Guid UserId, Guid NotificationId)>();
             foreach (var userId in userIds.Distinct().Where(u => u != Guid.Empty && u != exceptUserId))
             {
-                _context.StaffNotifications.Add(new StaffNotification
+                var n = new StaffNotification
                 {
                     NotificationId = Guid.NewGuid(),
                     BusinessId = businessId,
@@ -36,9 +40,12 @@ namespace AgendaApp.Services
                     Link = Cut(link, 200),
                     AppointmentId = appointmentId,
                     CreatedAt = DateTime.UtcNow
-                });
+                };
+                _context.StaffNotifications.Add(n);
+                avisos.Add((userId, n.NotificationId));
             }
-            return Task.CompletedTask;
+            // El mismo aviso por WhatsApp al trabajador de la cita (empresas con el complemento); nunca lanza
+            await _whatsApp.RegistrarAsync(businessId, type, avisos, appointmentId);
         }
 
         public Task<List<Guid>> OwnersAsync(Guid businessId) =>

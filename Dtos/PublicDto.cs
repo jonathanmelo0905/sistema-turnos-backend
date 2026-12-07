@@ -209,6 +209,10 @@ namespace AgendaApp.Dtos
         // Casilla de términos y privacidad (obligatoria)
         public bool AcceptTerms { get; set; }
 
+        // Casilla "Quiero recibir los avisos de mi cita por WhatsApp" (desmarcada por defecto). true = da el consentimiento;
+        // false no lo quita (la baja va por la ficha del cliente o, más adelante, respondiendo BAJA)
+        public bool WhatsAppOptIn { get; set; }
+
         // Con sesión y datos distintos a los guardados: true los actualiza, false los conserva, null pregunta
         public bool? UpdateMyData { get; set; }
 

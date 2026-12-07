@@ -38,6 +38,7 @@ namespace AgendaApp.Services
         private readonly INotificationService _notify;
         private readonly IValleyService _valley;
         private readonly ICorreoCitasService _correos;
+        private readonly INotificadorCitas _avisos;
 
         private readonly IEnlaceAccesoCliente _acceso;
         private readonly AgendaApp.Services.Promociones.IPromocionesService _promos;
@@ -47,7 +48,7 @@ namespace AgendaApp.Services
         // Un día dentro de un cierre contable no recibe turnos (REGLAS-CONTABLES §10): al cliente no se le muestra el cierre
         private const string DiaCerrado = "Ese día ya no recibe reservas en línea. Elige otra fecha.";
 
-        public PublicService(AgendaProDbContext context, IAppointmentService appointments, AvailabilityService availability, ILogger<PublicService> logger, INotificationService notify, IValleyService valley, ICorreoCitasService correos, IEnlaceAccesoCliente acceso, AgendaApp.Services.Promociones.IPromocionesService promos, IPublicacionesService publicaciones, AgendaApp.Services.Contabilidad.IPeriodosCerrados periodos)
+        public PublicService(AgendaProDbContext context, IAppointmentService appointments, AvailabilityService availability, ILogger<PublicService> logger, INotificationService notify, IValleyService valley, ICorreoCitasService correos, INotificadorCitas avisos, IEnlaceAccesoCliente acceso, AgendaApp.Services.Promociones.IPromocionesService promos, IPublicacionesService publicaciones, AgendaApp.Services.Contabilidad.IPeriodosCerrados periodos)
         {
             _publicaciones = publicaciones;
             _periodos = periodos;
@@ -59,6 +60,7 @@ namespace AgendaApp.Services
             _logger = logger;
             _notify = notify;
             _valley = valley;
+            _avisos = avisos;
             _correos = correos;
         }
 
@@ -836,6 +838,13 @@ namespace AgendaApp.Services
                 : clienteSinAcceso != null || sinVerificar != null ? null : NuevaSesion(client.ClientId));
             client.CreatedAt ??= DateTime.UtcNow;
             client.TermsAcceptedAt = DateTime.UtcNow;
+            // Consentimiento de WhatsApp: se guarda antes de los avisos de abajo, que ya lo tienen en cuenta
+            if (dto.WhatsAppOptIn)
+            {
+                client.WhatsAppOptIn = true;
+                client.WhatsAppOptInAt = DateTime.UtcNow;
+                client.WhatsAppOptOutAt = null;
+            }
             // Cumpleaños: se pone si no tenía; si ya tenía, lo cambia quien entró (sesión o código) o quien reserva
             // con su correo registrado (se avisa arriba). Un cliente reconocido solo por el WhatsApp no lo cambia.
             if (pideCumple && (client.BirthMonth == null || clienteNuevo || propio != null || sinVerificar != null))
@@ -849,7 +858,7 @@ namespace AgendaApp.Services
             _logger.LogInformation("Reserva web {Id} ({N} servicio/s) en {Slug} para cliente {ClientId}.", ids[0], ids.Count, slug, client.ClientId);
 
             // Un solo correo, también con servicios seguidos
-            await _correos.EnviarVariosAsync(ids, aviso);
+            await _avisos.EnviarVariosAsync(ids, aviso);
             var hechos = (await LoadAsync(b.BusinessId, b.CancelLimitHours, x => ids.Contains(x.AppointmentId)))
                 .OrderBy(x => ids.IndexOf(x.AppointmentId)).ToList();
             return ServiceResult<PublicBookResultDto>.Ok(new PublicBookResultDto

@@ -45,7 +45,7 @@ namespace AgendaApp.Dtos
         // Almuerzo del equipo (minutos; null = libre)
         public int? LunchMinMin { get; set; }
         public int? LunchMaxMin { get; set; }
-        // Almuerzo variable y su franja (null = sin franja)
+        // Modo del almuerzo (true = Libre, false = Obligatorio) y rango (null = sin rango). Ver Services/Almuerzo.cs
         public bool FlexibleLunch { get; set; }
         public string? LunchWindowStart { get; set; }
         public string? LunchWindowEnd { get; set; }

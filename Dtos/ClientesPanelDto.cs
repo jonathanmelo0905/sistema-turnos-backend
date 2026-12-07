@@ -109,11 +109,20 @@ namespace AgendaApp.Dtos
         public DateTime? LastAccess { get; set; }
         public DateTime? BlockedAt { get; set; }
         public string? BlockedReason { get; set; }
+        // Avisos de citas por WhatsApp (por defecto no)
+        public bool WhatsAppOptIn { get; set; }
+        public DateTime? WhatsAppOptInAt { get; set; }
+        public DateTime? WhatsAppOptOutAt { get; set; }
         public decimal AverageTicket { get; set; }
         public double? AverageRating { get; set; }
         public string? FavoriteService { get; set; }
         public List<ClienteTurnoDto> History { get; set; } = new();
         public List<ClienteResenaDto> Reviews { get; set; } = new();
+    }
+
+    public class ConsentimientoWhatsAppDto
+    {
+        public bool OptIn { get; set; }
     }
 
     public class BloquearClienteDto

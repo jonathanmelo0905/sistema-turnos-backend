@@ -71,5 +71,7 @@ namespace AgendaApp.Context
         public const string ServiceCorrected = "ServiceCorrected";
         // Corrección de un turno atendido (REGLAS §5.6): a la persona anterior y a la nueva y, si no corrigió un dueño, a los dueños
         public const string AppointmentCorrected = "AppointmentCorrected";
+        // El panel agendó un turno encima de tu almuerzo (2026-12-07): en Inicio puedes elegir otro rato. Sin WhatsApp.
+        public const string BreakOverlap = "BreakOverlap";
     }
 }

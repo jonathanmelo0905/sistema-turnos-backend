@@ -40,6 +40,13 @@ namespace AgendaApp.Controllers
         public async Task<ActionResult<ReintentarCorreosDto>> RetryFailed() =>
             Ok(new ReintentarCorreosDto { Requeued = await _correos.ReintentarFallidosAsync() });
 
+        // GET: api/platform/whatsapp?status=Pending|Sent|DryRun|Skipped|Failed: modo actual (sin el token), conteo
+        // y los últimos 50 avisos de WhatsApp con su motivo (para ver en pruebas por qué no salió uno)
+        [HttpGet("whatsapp")]
+        public async Task<ActionResult<AgendaApp.Services.WhatsApp.ColaWhatsAppDto>> WhatsApp(
+            [FromQuery] string? status, [FromServices] AgendaApp.Services.WhatsApp.IColaWhatsAppService cola) =>
+            Ok(await cola.ResumenAsync(status));
+
         // GET: api/platform/businesses?status=Pending|Approved|Rejected (sin status: todas)
         [HttpGet("businesses")]
         public async Task<ActionResult<List<PlatformBusinessDto>>> List([FromQuery] string? status) =>
@@ -92,6 +99,11 @@ namespace AgendaApp.Controllers
         [HttpPut("businesses/{businessId:guid}/plan")]
         public async Task<ActionResult<PlatformBusinessDto>> CambiarPlan(Guid businessId, [FromBody] PlatformPlanDto dto) =>
             Responder(await _platform.CambiarPlanAsync(businessId, dto.PlanId));
+
+        // Complemento WhatsApp: { enabled, price } (avisos de citas al equipo por WhatsApp; el valor aún no entra al cobro)
+        [HttpPut("businesses/{businessId:guid}/whatsapp")]
+        public async Task<ActionResult<PlatformBusinessDto>> WhatsAppEmpresa(Guid businessId, [FromBody] PlatformWhatsAppDto dto) =>
+            Responder(await _platform.WhatsAppAsync(businessId, dto.Enabled, dto.Price));
 
         // Pausa el servicio tras un plazo de gracia (por defecto 2 días) y avisa al dueño por correo
         [HttpPost("businesses/{businessId:guid}/pause")]

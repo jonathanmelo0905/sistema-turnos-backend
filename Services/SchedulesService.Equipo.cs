@@ -17,7 +17,7 @@ namespace AgendaApp.Services
                 return ServiceResult<GuardarSemanaResultDto>.BadRequest("Se deben enviar los 7 días de la semana (1 a 7).");
 
             var persona = await _context.Users.AsNoTracking().Where(u => u.UserId == userId && u.BusinessId == businessId)
-                .Select(u => new { u.Name, u.FollowsBusinessSchedule, u.FlexibleLunch }).FirstOrDefaultAsync();
+                .Select(u => new { u.Name, u.FollowsBusinessSchedule }).FirstOrDefaultAsync();
             if (persona == null) return ServiceResult<GuardarSemanaResultDto>.BadRequest("La persona no es de tu empresa.");
             var empresa = await _context.BusinessSchedules.AsNoTracking()
                 .Where(b => b.BusinessId == businessId)
@@ -27,12 +27,9 @@ namespace AgendaApp.Services
             var dias = persona.FollowsBusinessSchedule
                 ? dto.Days.Select(d => DiaDeEmpresa(d, empresa.GetValueOrDefault(d.DayOfWeek))).ToList()
                 : dto.Days;
-            // Almuerzo variable: la semana no lleva pausa (cada día la marca en Inicio)
-            if (persona.FlexibleLunch && await _context.Businesses.AnyAsync(b => b.BusinessId == businessId && b.FlexibleLunch))
-                foreach (var d in dias) { d.BreakStart = null; d.BreakEnd = null; }
             foreach (var d in dias.Where(d => d.IsAvailable))
             {
-                var error = ValidarDia(d, empresa, almuerzo.Min, almuerzo.Max);
+                var error = ValidarDia(d, empresa, almuerzo);
                 if (error != null) return ServiceResult<GuardarSemanaResultDto>.BadRequest(error);
             }
 
@@ -139,11 +136,16 @@ namespace AgendaApp.Services
             BreakEnd = d.IsAvailable ? Norm(d.BreakEnd) : null
         };
 
-        private async Task<(int? Min, int? Max)> AlmuerzoAsync(Guid businessId)
+        // Reglas del almuerzo de la empresa (duración, rango y modo)
+        private record ReglasAlmuerzo(int? Min, int? Max, TimeSpan? FranjaIni, TimeSpan? FranjaFin, bool Libre, string? FranjaIniTexto, string? FranjaFinTexto);
+
+        private async Task<ReglasAlmuerzo> AlmuerzoAsync(Guid businessId)
         {
             var a = await _context.Businesses.AsNoTracking().Where(b => b.BusinessId == businessId)
-                .Select(b => new { b.LunchMinMin, b.LunchMaxMin }).FirstAsync();
-            return (a.LunchMinMin, a.LunchMaxMin);
+                .Select(b => new { b.LunchMinMin, b.LunchMaxMin, b.LunchWindowStart, b.LunchWindowEnd, b.FlexibleLunch }).FirstAsync();
+            TimeSpan? fi = Almuerzo.Hora(a.LunchWindowStart, out var x) ? x : null;
+            TimeSpan? ff = Almuerzo.Hora(a.LunchWindowEnd, out var y) ? y : null;
+            return new ReglasAlmuerzo(a.LunchMinMin, a.LunchMaxMin, fi, ff, a.FlexibleLunch, a.LunchWindowStart, a.LunchWindowEnd);
         }
 
         // ---- Horario de la empresa o propio, propuestas y aprobación ----
@@ -153,18 +155,14 @@ namespace AgendaApp.Services
             var sigue = await _context.Users.AsNoTracking().Where(u => u.UserId == userId).Select(u => u.FollowsBusinessSchedule).FirstOrDefaultAsync();
             var almuerzo = await AlmuerzoAsync(businessId);
             var ultima = (await PropuestasAsync(businessId, userId, soloPendientes: false, limite: 1)).FirstOrDefault();
-            var empresa = await _context.Businesses.AsNoTracking().Where(b => b.BusinessId == businessId)
-                .Select(b => new { b.FlexibleLunch, b.LunchWindowStart, b.LunchWindowEnd }).FirstAsync();
-            var flexible = await _context.Users.AsNoTracking().Where(u => u.UserId == userId).Select(u => u.FlexibleLunch).FirstOrDefaultAsync();
             return new HorarioPersonaInfoDto
             {
                 FollowsBusinessSchedule = sigue,
                 LunchMinMin = almuerzo.Min,
                 LunchMaxMin = almuerzo.Max,
-                BusinessFlexibleLunch = empresa.FlexibleLunch,
-                FlexibleLunch = flexible,
-                LunchWindowStart = empresa.LunchWindowStart,
-                LunchWindowEnd = empresa.LunchWindowEnd,
+                BusinessFlexibleLunch = almuerzo.Libre,
+                LunchWindowStart = almuerzo.FranjaIniTexto,
+                LunchWindowEnd = almuerzo.FranjaFinTexto,
                 RequiresApproval = !sigue && userId == porUsuario && !gestiona,
                 LastProposal = ultima is { Status: TimeOffStatus.Pending or TimeOffStatus.Rejected } ? ultima : null
             };
@@ -271,7 +269,7 @@ namespace AgendaApp.Services
                 var empresa = await _context.BusinessSchedules.AsNoTracking().Where(b => b.BusinessId == businessId).ToDictionaryAsync(b => b.DayOfWeek);
                 var almuerzo = await AlmuerzoAsync(businessId);
                 foreach (var d in dias.Where(d => d.IsAvailable))
-                    if (ValidarDia(d, empresa, almuerzo.Min, almuerzo.Max) is { } error)
+                    if (ValidarDia(d, empresa, almuerzo) is { } error)
                         return ServiceResult<ScheduleProposalDto>.BadRequest($"Ya no se puede aprobar: {error} Pide a la persona que la ajuste.");
                 await AplicarSemanaAsync(p.UserId, dias);
             }

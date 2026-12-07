@@ -182,7 +182,7 @@ namespace AgendaApp.Controllers
             return Ok(r.Data);
         }
 
-        // ---- Almuerzo variable (la propia persona o quien la gestiona; solo hoy o mañana) ----
+        // ---- Almuerzo del día en Inicio (la propia persona o quien la gestiona; solo hoy o mañana; ver Almuerzo) ----
 
         // GET /api/users/{userId}/schedules/lunch?date= — estado del día y huecos libres sugeridos
         [HttpGet("lunch")]
@@ -198,7 +198,7 @@ namespace AgendaApp.Controllers
         {
             if (!ModelState.IsValid) return BadRequest(ModelState);
             if (await SinPermiso(userId) is { } prohibido) return prohibido;
-            if (AlmuerzoVariable.Hora(dto.Start, out var ini) && AlmuerzoVariable.Hora(dto.End, out var fin) && ini < fin
+            if (Almuerzo.Hora(dto.Start, out var ini) && Almuerzo.Hora(dto.End, out var fin) && ini < fin
                 && AlmuerzoService.FechaPermitida(dto.Date))
             {
                 var choques = await _almuerzo.ChoquesAsync(userId, dto.Date, ini, fin);
@@ -222,21 +222,6 @@ namespace AgendaApp.Controllers
             if (await SinPermiso(userId) is { } prohibido) return prohibido;
             if (!AlmuerzoService.FechaPermitida(date)) return BadRequest("El almuerzo se quita para hoy o para mañana.");
             return Ok(await _almuerzo.QuitarAsync(userId, _tenant.BusinessId, date));
-        }
-
-        // PUT /api/users/{userId}/schedules/lunch-mode { flexible } — almuerzo fijo o variable (sin aprobación)
-        [HttpPut("lunch-mode")]
-        public async Task<IActionResult> SetLunchMode(Guid userId, [FromBody] AlmuerzoModoDto dto)
-        {
-            if (await SinPermiso(userId) is { } prohibido) return prohibido;
-            var r = await _almuerzo.ModoAsync(userId, _tenant.BusinessId, dto.Flexible);
-            return r.ErrorType switch
-            {
-                ServiceErrorType.NotFound => NotFound(r.Error),
-                ServiceErrorType.BadRequest => BadRequest(r.Error),
-                _ => Ok(await _schedulesService.InfoAsync(userId, _tenant.BusinessId,
-                    await _tenant.HasPermissionAsync(PermissionCodes.CollaboratorsManage), _tenant.UserId))
-            };
         }
 
         // Gestionar a otra persona: collaborators.manage; al dueño solo otro dueño

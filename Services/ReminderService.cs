@@ -34,10 +34,10 @@ namespace AgendaApp.Services
         private readonly AgendaProDbContext _context;
         private readonly INotificationService _notifications;
         private readonly IAppointmentService _appointments;
-        private readonly ICorreoCitasService _correos;
+        private readonly INotificadorCitas _correos;
 
         public ReminderService(AgendaProDbContext context, INotificationService notifications,
-            IAppointmentService appointments, ICorreoCitasService correos)
+            IAppointmentService appointments, INotificadorCitas correos)
         {
             _context = context;
             _notifications = notifications;
@@ -224,7 +224,8 @@ namespace AgendaApp.Services
             {
                 if (string.IsNullOrWhiteSpace(a.Client.Email))
                     return ServiceResult<AppointmentDto>.BadRequest("El cliente no tiene correo registrado.");
-                if (!await _correos.EnviarAsync(a.AppointmentId, TipoCorreoCita.Recordatorio))
+                // Marca por minuto: un doble clic no duplica el WhatsApp; otro recordatorio manual más tarde sí sale
+                if (!await _correos.EnviarAsync(a.AppointmentId, TipoCorreoCita.Recordatorio, marca: $"manual-{DateTime.UtcNow:yyyyMMddHHmm}"))
                     return ServiceResult<AppointmentDto>.BadRequest("No se pudo enviar el correo. Inténtalo de nuevo o avísale por WhatsApp.");
             }
 

@@ -124,6 +124,17 @@ builder.Services.AddSingleton<SenalCorreos>();
 builder.Services.AddScoped<IColaCorreosService, ColaCorreosService>();
 builder.Services.AddHostedService<EmailOutboxJob>();
 builder.Services.AddScoped<ICorreoCitasService, CorreoCitasService>();
+// WhatsApp (Cloud API de Meta) como segundo canal de avisos de citas. Config solo por variables de entorno
+// (WHATSAPP_*, ver OpcionesWhatsApp); por defecto deshabilitado. Los puntos que avisan al cliente llaman a
+// INotificadorCitas, que manda el correo y registra el WhatsApp en WhatsAppOutbox (lo envía WhatsAppOutboxJob).
+builder.Services.AddSingleton(sp => AgendaApp.Services.WhatsApp.OpcionesWhatsApp.Desde(sp.GetRequiredService<IConfiguration>()));
+builder.Services.AddSingleton<AgendaApp.Services.WhatsApp.SenalWhatsApp>();
+builder.Services.AddHttpClient<AgendaApp.Services.WhatsApp.IClienteWhatsApp, AgendaApp.Services.WhatsApp.ClienteWhatsAppCloud>();
+builder.Services.AddScoped<AgendaApp.Services.WhatsApp.IWhatsAppCitasService, AgendaApp.Services.WhatsApp.WhatsAppCitasService>();
+builder.Services.AddScoped<AgendaApp.Services.WhatsApp.IWhatsAppEquipoService, AgendaApp.Services.WhatsApp.WhatsAppEquipoService>();
+builder.Services.AddScoped<AgendaApp.Services.WhatsApp.IColaWhatsAppService, AgendaApp.Services.WhatsApp.ColaWhatsAppService>();
+builder.Services.AddScoped<INotificadorCitas, NotificadorCitas>();
+builder.Services.AddHostedService<AgendaApp.Services.WhatsApp.WhatsAppOutboxJob>();
 builder.Services.AddScoped<IReminderService, ReminderService>();
 builder.Services.AddSingleton<IEnlaceFirmado, EnlaceFirmado>();
 builder.Services.AddSingleton<IEnlaceAccesoCliente, EnlaceAccesoCliente>();

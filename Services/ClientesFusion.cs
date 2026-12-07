@@ -118,6 +118,14 @@ namespace AgendaApp.Services
                 queda.PasswordHash ??= o.PasswordHash;
                 if (queda.BirthMonth == null) { queda.BirthDay = o.BirthDay; queda.BirthMonth = o.BirthMonth; }
                 if (o.TermsAcceptedAt > (queda.TermsAcceptedAt ?? DateTime.MinValue)) queda.TermsAcceptedAt = o.TermsAcceptedAt;
+                // WhatsApp: gana la decisión más reciente (autorizar o dar de baja)
+                static DateTime Ultima(Client c) => new[] { c.WhatsAppOptInAt, c.WhatsAppOptOutAt }.Max() ?? DateTime.MinValue;
+                if (Ultima(o) > Ultima(queda))
+                {
+                    queda.WhatsAppOptIn = o.WhatsAppOptIn;
+                    queda.WhatsAppOptInAt = o.WhatsAppOptInAt;
+                    queda.WhatsAppOptOutAt = o.WhatsAppOptOutAt;
+                }
                 if (!string.IsNullOrWhiteSpace(o.Notes) && (queda.Notes == null || !queda.Notes.Contains(o.Notes)))
                     queda.Notes = string.IsNullOrWhiteSpace(queda.Notes) ? o.Notes : queda.Notes + "\n" + o.Notes;
                 if (o.Blocked && !queda.Blocked)

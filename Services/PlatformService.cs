@@ -11,6 +11,8 @@ namespace AgendaApp.Services
         Task<ServiceResult<PlatformBusinessDto>> ApproveAsync(Guid businessId, AprobarEmpresaDto? dto);
         Task<ServiceResult<PlatformBusinessDto>> RejectAsync(Guid businessId, string reason);
         Task<ServiceResult<PlatformBusinessDto>> CambiarPlanAsync(Guid businessId, int planId);
+        // Complemento WhatsApp: activa o desactiva los avisos por WhatsApp y fija su valor mensual
+        Task<ServiceResult<PlatformBusinessDto>> WhatsAppAsync(Guid businessId, bool activo, decimal precio);
         Task<ServiceResult<PlatformBusinessDto>> PausarAsync(Guid businessId, int diasGracia, string? nota);
         Task<ServiceResult<PlatformBusinessDto>> ReanudarAsync(Guid businessId);
     }
@@ -127,6 +129,21 @@ namespace AgendaApp.Services
             return ServiceResult<PlatformBusinessDto>.Ok(await UnaAsync(businessId));
         }
 
+        public async Task<ServiceResult<PlatformBusinessDto>> WhatsAppAsync(Guid businessId, bool activo, decimal precio)
+        {
+            var b = await _context.Businesses.FirstOrDefaultAsync(x => x.BusinessId == businessId);
+            if (b == null || !BusinessStatus.EsRevisable(b.Status))
+                return ServiceResult<PlatformBusinessDto>.NotFound("No encontramos la empresa.");
+            if (precio < 0 || precio != decimal.Truncate(precio))
+                return ServiceResult<PlatformBusinessDto>.BadRequest("El valor debe ser en pesos enteros, 0 o más.");
+            if (activo && !b.WhatsAppEnabled) b.WhatsAppEnabledAt = DateTime.UtcNow;
+            b.WhatsAppEnabled = activo;
+            b.WhatsAppPrice = precio;
+            await _context.SaveChangesAsync();
+            _logger.LogInformation("Empresa {BusinessId}: WhatsApp {Estado} ({Precio}/mes).", businessId, activo ? "activado" : "desactivado", precio);
+            return ServiceResult<PlatformBusinessDto>.Ok(await UnaAsync(businessId));
+        }
+
         // Pausa del servicio (p. ej. falta de pago): empieza tras el plazo de gracia; avisa al dueño por correo
         public async Task<ServiceResult<PlatformBusinessDto>> PausarAsync(Guid businessId, int diasGracia, string? nota)
         {
@@ -232,6 +249,9 @@ namespace AgendaApp.Services
             AppointmentsThisMonth = b.Appointments.Count(a => a.DateTimeStart >= inicioMes && a.DateTimeStart < finMes && a.Status != AppointmentStatus.Cancelled),
             LastAppointmentAt = b.Appointments.Max(a => (DateTime?)a.CreatedAt),
             ShowOnLanding = b.ShowOnLanding,
+            WhatsAppEnabled = b.WhatsAppEnabled,
+            WhatsAppPrice = b.WhatsAppPrice,
+            WhatsAppEnabledAt = b.WhatsAppEnabledAt,
             HasLogo = b.LogoUrl != null,
             LogoUrl = b.LogoUrl,
             Stage = b.Stage,

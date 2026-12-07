@@ -55,8 +55,9 @@ namespace AgendaApp.Context
         public int? LunchMinMin { get; set; }
         public int? LunchMaxMin { get; set; }
 
-        // Almuerzo variable (2026-11-26): quien lo elige no tiene almuerzo fijo en su semana y marca cada día (hoy o
-        // mañana) a qué hora almuerza (UserDayBreaks), dentro de esta franja opcional y con la duración de arriba.
+        // Modo del almuerzo (2026-12-07, ver Services/Almuerzo.cs): true = Libre (cada día se ajusta en Inicio sobre la
+        // hora fija), false = Obligatorio (rige la hora fija; en Inicio solo los días sin hora fija o con una cita encima).
+        // Rango opcional donde va todo almuerzo (fijo o del día).
         public bool FlexibleLunch { get; set; }
         [System.ComponentModel.DataAnnotations.Schema.Column(TypeName = "varchar(8)")]
         public string? LunchWindowStart { get; set; }
@@ -98,6 +99,13 @@ namespace AgendaApp.Context
 
         // El operador decide si su logo sale en la página web de la plataforma ("Empresas que confían en nosotros")
         public bool ShowOnLanding { get; set; } = false;
+
+        // Complemento WhatsApp (de pago; lo activa el operador): avisos de citas por WhatsApp al equipo.
+        // WhatsAppPrice: valor mensual en COP (por ahora 0; todavía no entra al cobro de la suscripción)
+        public bool WhatsAppEnabled { get; set; } = false;
+        [System.ComponentModel.DataAnnotations.Schema.Column(TypeName = "decimal(12,2)")]
+        public decimal WhatsAppPrice { get; set; }
+        public DateTime? WhatsAppEnabledAt { get; set; }
 
         // Revisión del operador (T9): cuándo se aprobó o rechazó y el motivo del rechazo
         public DateTime? ReviewedAt { get; set; }

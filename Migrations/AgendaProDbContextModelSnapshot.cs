@@ -982,6 +982,15 @@ namespace AgendaApp.Migrations
                         .HasMaxLength(30)
                         .HasColumnType("varchar(30)");
 
+                    b.Property<bool>("WhatsAppEnabled")
+                        .HasColumnType("tinyint(1)");
+
+                    b.Property<DateTime?>("WhatsAppEnabledAt")
+                        .HasColumnType("datetime(6)");
+
+                    b.Property<decimal>("WhatsAppPrice")
+                        .HasColumnType("decimal(12,2)");
+
                     b.HasKey("BusinessId");
 
                     b.HasIndex("PlanId");
@@ -1680,6 +1689,15 @@ namespace AgendaApp.Migrations
                         .HasColumnType("longtext");
 
                     b.Property<DateTime?>("TermsAcceptedAt")
+                        .HasColumnType("datetime(6)");
+
+                    b.Property<bool>("WhatsAppOptIn")
+                        .HasColumnType("tinyint(1)");
+
+                    b.Property<DateTime?>("WhatsAppOptInAt")
+                        .HasColumnType("datetime(6)");
+
+                    b.Property<DateTime?>("WhatsAppOptOutAt")
                         .HasColumnType("datetime(6)");
 
                     b.HasKey("ClientId");
@@ -4227,9 +4245,6 @@ namespace AgendaApp.Migrations
                     b.Property<int>("FailedLogins")
                         .HasColumnType("int");
 
-                    b.Property<bool>("FlexibleLunch")
-                        .HasColumnType("tinyint(1)");
-
                     b.Property<bool>("FollowsBusinessSchedule")
                         .HasColumnType("tinyint(1)");
 
@@ -4584,6 +4599,100 @@ namespace AgendaApp.Migrations
                     b.HasKey("BusinessId");
 
                     b.ToTable("ValleyConfigs");
+                });
+
+            modelBuilder.Entity("AgendaApp.Context.WhatsAppOutbox", b =>
+                {
+                    b.Property<Guid>("WhatsAppOutboxId")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("char(36)")
+                        .UseCollation("utf8mb4_0900_ai_ci");
+
+                    MySqlPropertyBuilderExtensions.HasCharSet(b.Property<Guid>("WhatsAppOutboxId"), "utf8mb4");
+
+                    b.Property<Guid?>("AppointmentId")
+                        .HasColumnType("char(36)")
+                        .UseCollation("utf8mb4_0900_ai_ci");
+
+                    MySqlPropertyBuilderExtensions.HasCharSet(b.Property<Guid?>("AppointmentId"), "utf8mb4");
+
+                    b.Property<int>("Attempts")
+                        .HasColumnType("int");
+
+                    b.Property<Guid?>("BusinessId")
+                        .HasColumnType("char(36)")
+                        .UseCollation("utf8mb4_0900_ai_ci");
+
+                    MySqlPropertyBuilderExtensions.HasCharSet(b.Property<Guid?>("BusinessId"), "utf8mb4");
+
+                    b.Property<Guid?>("ClientId")
+                        .HasColumnType("char(36)")
+                        .UseCollation("utf8mb4_0900_ai_ci");
+
+                    MySqlPropertyBuilderExtensions.HasCharSet(b.Property<Guid?>("ClientId"), "utf8mb4");
+
+                    b.Property<DateTime>("CreatedAt")
+                        .HasColumnType("datetime(6)");
+
+                    b.Property<string>("EffectiveRecipient")
+                        .HasMaxLength(30)
+                        .HasColumnType("varchar(30)");
+
+                    b.Property<string>("Error")
+                        .HasMaxLength(1000)
+                        .HasColumnType("varchar(1000)");
+
+                    b.Property<string>("Event")
+                        .IsRequired()
+                        .HasMaxLength(40)
+                        .HasColumnType("varchar(40)");
+
+                    b.Property<string>("IdempotencyKey")
+                        .IsRequired()
+                        .HasMaxLength(200)
+                        .HasColumnType("varchar(200)");
+
+                    b.Property<DateTime?>("NextAttemptAt")
+                        .HasColumnType("datetime(6)");
+
+                    b.Property<string>("ParametersJson")
+                        .HasColumnType("longtext");
+
+                    b.Property<string>("RealRecipient")
+                        .HasMaxLength(30)
+                        .HasColumnType("varchar(30)");
+
+                    b.Property<DateTime?>("SentAt")
+                        .HasColumnType("datetime(6)");
+
+                    b.Property<string>("SkipReason")
+                        .HasMaxLength(40)
+                        .HasColumnType("varchar(40)");
+
+                    b.Property<string>("Status")
+                        .IsRequired()
+                        .HasMaxLength(20)
+                        .HasColumnType("varchar(20)");
+
+                    b.Property<string>("Template")
+                        .IsRequired()
+                        .HasMaxLength(60)
+                        .HasColumnType("varchar(60)");
+
+                    b.Property<string>("WaMessageId")
+                        .HasMaxLength(150)
+                        .HasColumnType("varchar(150)");
+
+                    b.HasKey("WhatsAppOutboxId");
+
+                    b.HasIndex("IdempotencyKey")
+                        .IsUnique()
+                        .HasDatabaseName("UX_WhatsAppOutbox_Key");
+
+                    b.HasIndex("Status", "NextAttemptAt")
+                        .HasDatabaseName("IX_WhatsAppOutbox_Status_Next");
+
+                    b.ToTable("WhatsAppOutbox", (string)null);
                 });
 
             modelBuilder.Entity("AgendaApp.Context.WorkerAdvance", b =>
