@@ -22,6 +22,8 @@ namespace AgendaApp.Dtos
         public bool IsPrincipal { get; set; }
         // Puede cambiar su nombre y su foto (el dueño siempre; el resto según Businesses.TeamEditsPublicProfile)
         public bool CanEditPublicProfile { get; set; }
+        // Fotos de «Su trabajo» de la empresa (TeamWorkPhotosModes): 0 solo quien gestiona, 1 con aprobación, 2 de una vez
+        public int TeamWorkPhotos { get; set; }
         // La empresa protege el contacto de los clientes (solo el dueño y quien tiene clients.contacts.view lo ven)
         public bool ProtectClientContact { get; set; }
         public List<string> Permissions { get; set; } = new();

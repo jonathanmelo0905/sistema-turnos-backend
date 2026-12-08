@@ -48,6 +48,11 @@ namespace AgendaApp.Dtos
         // o "manual" (StaffIds en orden; quien no esté va al final en el orden por defecto)
         [MaxLength(10)] public string StaffOrder { get; set; } = AgendaApp.Services.PaginaService.OrdenEquipoDefecto;
         [MaxLength(100)] public List<Guid>? StaffIds { get; set; }
+
+        // Galería de la empresa (docs/GALERIAS.md): nombre de la sección (null = «Galería») y si ya se agregó sola a
+        // un orden de secciones guardado antes de que existiera (FotosTrabajoService.AgregarSeccionGaleriaAsync)
+        [MaxLength(30)] public string? GalleryTitle { get; set; }
+        public bool GallerySectionAdded { get; set; }
     }
 
     public class PaginaFotoDto
@@ -100,6 +105,9 @@ namespace AgendaApp.Dtos
         public List<PaginaFotoDto> Photos { get; set; } = new();
         public List<PaginaPreguntaDto> Faqs { get; set; } = new();
         public List<string> Sections { get; set; } = new();
+        // Galería de la empresa: publicadas y no ocultas, la portada primero (vacía si la sección está oculta)
+        public string? GalleryTitle { get; set; }
+        public List<PublicFotoTrabajoDto> Gallery { get; set; } = new();
     }
 
     public class PublicAnnouncementDto

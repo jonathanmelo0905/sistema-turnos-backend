@@ -69,6 +69,7 @@ namespace AgendaApp.Controllers
                 IsWorker = user.IsWorker,
                 IsPrincipal = user.Business.OwnerUserId == user.UserId,
                 CanEditPublicProfile = user.Role == Roles.Owner || user.Role == Roles.PlatformAdmin || user.Business.TeamEditsPublicProfile,
+                TeamWorkPhotos = user.Business.TeamWorkPhotos,
                 Permissions = permissions,
                 ProtectClientContact = user.Business.ProtectClientContact,
                 PausedFrom = user.Business.PausedFrom,

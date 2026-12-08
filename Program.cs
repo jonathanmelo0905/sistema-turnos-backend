@@ -143,6 +143,7 @@ builder.Services.AddScoped<IUserPhotoService, UserPhotoService>();
 builder.Services.AddScoped<IPerfilService, PerfilService>();
 builder.Services.AddScoped<IBusinessImageService, BusinessImageService>();
 builder.Services.AddScoped<IPaginaService, PaginaService>();
+builder.Services.AddScoped<IFotosTrabajoService, FotosTrabajoService>();
 builder.Services.AddScoped<IPublicacionesService, PublicacionesService>();
 builder.Services.AddHostedService<PublicacionesJob>();
 builder.Services.AddScoped<IPlatformService, PlatformService>();

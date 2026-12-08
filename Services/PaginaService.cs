@@ -79,7 +79,7 @@ namespace AgendaApp.Services
         }
 
         // experiencia / compartida: los banners de las experiencias (se ven si la experiencia está encendida y con el banner)
-        public static readonly string[] Secciones = { "experiencia", "compartida", "equipo", "publicaciones", "servicios", "destacados", "nosotros", "resenas", "preguntas" };
+        public static readonly string[] Secciones = { "experiencia", "compartida", "equipo", "publicaciones", "servicios", "destacados", "nosotros", "galeria", "resenas", "preguntas" };
 
         // Íconos permitidos en los destacados (Material Symbols): lista cerrada, la misma del panel
         public static readonly HashSet<string> Iconos = new()
@@ -107,6 +107,8 @@ namespace AgendaApp.Services
             catch (JsonException) { return new PaginaConfigDto(); }
         }
 
+        public static string Escribir(PaginaConfigDto c) => JsonSerializer.Serialize(c, Json);
+
         public async Task<PaginaDto?> GetAsync(Guid businessId)
         {
             var b = await _context.Businesses.AsNoTracking().Where(x => x.BusinessId == businessId)
@@ -120,6 +122,7 @@ namespace AgendaApp.Services
         {
             var b = await _context.Businesses.FirstOrDefaultAsync(x => x.BusinessId == businessId);
             if (b == null) return ServiceResult<PaginaDto>.NotFound("Empresa no encontrada.");
+            var anterior = Leer(b.PageJson);
 
             var url = Limpio(dto.AnnouncementUrl);
             if (url != null && !(Uri.TryCreate(url, UriKind.Absolute, out var u) && (u.Scheme == Uri.UriSchemeHttps || u.Scheme == Uri.UriSchemeHttp)))
@@ -165,7 +168,10 @@ namespace AgendaApp.Services
                 SharedMaxServices = Math.Clamp(dto.SharedMaxServices, 1, CompartidaTope),
                 SharedPlacements = LugaresExperiencia.Limpio(dto.SharedPlacements),
                 StaffOrder = ordenEquipo,
-                StaffIds = idsEquipo
+                StaffIds = idsEquipo,
+                // Un panel que aún no conoce la galería no manda el nombre: se conserva ("" lo quita)
+                GalleryTitle = dto.GalleryTitle == null ? anterior.GalleryTitle : Limpio(dto.GalleryTitle),
+                GallerySectionAdded = anterior.GallerySectionAdded || dto.GallerySectionAdded
             };
             b.PageJson = JsonSerializer.Serialize(limpio, Json);
             await _context.SaveChangesAsync();
@@ -221,14 +227,15 @@ namespace AgendaApp.Services
         }
 
         // Para la web pública: solo lo activo y con contenido
-        public static PublicPageDto? Publica(string? json, List<PaginaFotoDto> fotos)
+        public static PublicPageDto? Publica(string? json, List<PaginaFotoDto> fotos, List<PublicFotoTrabajoDto>? galeria = null)
         {
+            galeria ??= new();
             var c = Leer(json);
             var anuncio = c.AnnouncementActive && c.AnnouncementText != null
                 ? new PublicAnnouncementDto { Text = c.AnnouncementText, Url = c.AnnouncementUrl } : null;
             var nosotros = c.AboutText != null || c.AboutTitle != null ? new PublicAboutDto { Title = c.AboutTitle, Text = c.AboutText } : null;
             if (c.Tagline == null && anuncio == null && nosotros == null && c.Highlights.Count == 0 && c.Faqs.Count == 0
-                && fotos.Count == 0 && c.Sections == null)
+                && fotos.Count == 0 && galeria.Count == 0 && c.Sections == null)
                 return null;
             return new PublicPageDto
             {
@@ -238,7 +245,9 @@ namespace AgendaApp.Services
                 About = nosotros,
                 Photos = fotos,
                 Faqs = c.Faqs,
-                Sections = c.Sections ?? Secciones.ToList()
+                Sections = c.Sections ?? Secciones.ToList(),
+                GalleryTitle = c.GalleryTitle,
+                Gallery = galeria
             };
         }
 

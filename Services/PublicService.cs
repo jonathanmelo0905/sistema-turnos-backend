@@ -118,8 +118,12 @@ namespace AgendaApp.Services
                 .ToListAsync();
             // Calificaciones por persona (una sola consulta) y el orden que eligió el dueño (Mi página web → Orden)
             var porPersona = await NotasPorPersonaAsync(_context, b.BusinessId);
+            var fotosPorPersona = await FotosTrabajoService.ConteoPublicoAsync(_context, b.BusinessId);
             foreach (var s in staff)
+            {
                 if (porPersona.TryGetValue(s.UserId, out var cal)) { s.RatingCount = cal.Count; s.RatingAverage = cal.Average; }
+                if (fotosPorPersona.TryGetValue(s.UserId, out var nFotos)) s.WorkPhotoCount = nFotos;
+            }
             staff = PaginaService.OrdenarEquipo(staff, PaginaService.Leer(b.PageJson));
 
             var categories = await _context.Categories.AsNoTracking()
@@ -235,7 +239,10 @@ namespace AgendaApp.Services
                     ? new PublicSharedDto { MaxGuests = comp.MaxAcompanantes, MaxServices = comp.MaxServicios, Placements = comp.Lugares } : null,
                 Page = PaginaService.Publica(b.PageJson, await _context.BusinessPhotos.AsNoTracking()
                     .Where(p => p.BusinessId == b.BusinessId).OrderBy(p => p.SortOrder).ThenBy(p => p.CreatedAt)
-                    .Select(p => new PaginaFotoDto { PhotoId = p.PhotoId, Url = p.Url }).ToListAsync()),
+                    .Select(p => new PaginaFotoDto { PhotoId = p.PhotoId, Url = p.Url }).ToListAsync(),
+                    // Galería de la empresa: solo si su sección está visible (no se descarga lo que no se muestra)
+                    SeccionVisible(b.PageJson, FotosTrabajoService.SeccionGaleria)
+                        ? await FotosTrabajoService.PublicasAsync(_context, b.BusinessId, null, !pausada) : null),
                 // Novedades: solo vigentes y solo si la sección está visible (no se descarga lo que no se muestra)
                 Posts = pausada || !SeccionVisible(b.PageJson, PublicacionesService.SeccionClave) ? new()
                     : await _publicaciones.VigentesAsync(b.BusinessId)
@@ -523,7 +530,8 @@ namespace AgendaApp.Services
                 RatingCount = total,
                 RatingAverage = total == 0 ? 0 : Math.Round(dist.Select((n, i) => n * (i + 1)).Sum() / (double)total, 1),
                 Distribution = dist,
-                Reviews = ultimas
+                Reviews = ultimas,
+                WorkPhotos = await FotosTrabajoService.PublicasAsync(_context, b.BusinessId, userId, true)
             };
         }
 

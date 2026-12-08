@@ -73,5 +73,10 @@ namespace AgendaApp.Context
         public const string AppointmentCorrected = "AppointmentCorrected";
         // El panel agendó un turno encima de tu almuerzo (2026-12-07): en Inicio puedes elegir otro rato. Sin WhatsApp.
         public const string BreakOverlap = "BreakOverlap";
+        // Fotos de trabajo (docs/GALERIAS.md): alguien subió una foto de su trabajo que espera revisión (a quien aprueba),
+        // la publicó de una vez (aviso a los dueños) y la respuesta a la persona. Sin WhatsApp.
+        public const string WorkPhotoPending = "WorkPhotoPending";
+        public const string WorkPhotoAdded = "WorkPhotoAdded";
+        public const string WorkPhotoReviewed = "WorkPhotoReviewed";
     }
 }

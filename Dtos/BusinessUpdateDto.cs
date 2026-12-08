@@ -61,6 +61,8 @@ namespace AgendaApp.Dtos
         public bool? AutoReminder2h { get; set; }
         // null = no cambia (clientes anteriores)
         public bool? TeamEditsPublicProfile { get; set; }
+        // Fotos de «Su trabajo» (TeamWorkPhotosModes: 0, 1 o 2; null = no cambia)
+        public int? TeamWorkPhotos { get; set; }
         // Contacto protegido (null = no cambia)
         public bool? ProtectClientContact { get; set; }
         // Formulario de reserva web (null = no cambia)

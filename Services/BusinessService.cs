@@ -80,6 +80,8 @@ namespace AgendaApp.Services
 
             if (dto.SlotIntervalMin is int intervalo && !IntervaloReservas.Permitidos.Contains(intervalo))
                 return ServiceResult<BusinessResponseDto>.BadRequest("El intervalo de horas debe ser Automático, 15, 30 o 60 minutos.");
+            if (dto.TeamWorkPhotos is int modoFotos && !TeamWorkPhotosModes.Valido(modoFotos))
+                return ServiceResult<BusinessResponseDto>.BadRequest("Elige quién publica las fotos del trabajo del equipo.");
 
             business.Name = dto.Name.Trim();
             business.Email = dto.Email.Trim();
@@ -101,6 +103,7 @@ namespace AgendaApp.Services
             if (dto.AutoReminder24h.HasValue) business.AutoReminder24h = dto.AutoReminder24h.Value;
             if (dto.AutoReminder2h.HasValue) business.AutoReminder2h = dto.AutoReminder2h.Value;
             if (dto.TeamEditsPublicProfile.HasValue) business.TeamEditsPublicProfile = dto.TeamEditsPublicProfile.Value;
+            if (dto.TeamWorkPhotos.HasValue) business.TeamWorkPhotos = dto.TeamWorkPhotos.Value;
             if (dto.ProtectClientContact.HasValue) business.ProtectClientContact = dto.ProtectClientContact.Value;
             if (dto.AskBirthday.HasValue)
             {
@@ -170,6 +173,7 @@ namespace AgendaApp.Services
             AutoReminder24h = business.AutoReminder24h,
             AutoReminder2h = business.AutoReminder2h,
             TeamEditsPublicProfile = business.TeamEditsPublicProfile,
+            TeamWorkPhotos = business.TeamWorkPhotos,
             ProtectClientContact = business.ProtectClientContact,
             BrandPrimary = business.BrandPrimary,
             BrandSecondary = business.BrandSecondary,

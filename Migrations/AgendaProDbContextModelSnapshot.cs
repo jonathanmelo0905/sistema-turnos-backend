@@ -948,6 +948,9 @@ namespace AgendaApp.Migrations
                     b.Property<bool>("TeamEditsPublicProfile")
                         .HasColumnType("tinyint(1)");
 
+                    b.Property<int>("TeamWorkPhotos")
+                        .HasColumnType("int");
+
                     b.Property<DateTime?>("TermsAcceptedAt")
                         .HasColumnType("datetime(6)");
 
@@ -3144,6 +3147,12 @@ namespace AgendaApp.Migrations
                             PermissionId = 24,
                             Code = "appointments.express",
                             Description = "Registrar turnos exprés en su agenda (clientes que llegan sin reserva)"
+                        },
+                        new
+                        {
+                            PermissionId = 25,
+                            Code = "workphotos.manage",
+                            Description = "Gestionar las fotos de trabajo del equipo y aprobarlas"
                         });
                 });
 
@@ -4695,6 +4704,112 @@ namespace AgendaApp.Migrations
                     b.ToTable("WhatsAppOutbox", (string)null);
                 });
 
+            modelBuilder.Entity("AgendaApp.Context.WorkPhoto", b =>
+                {
+                    b.Property<Guid>("PhotoId")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("char(36)")
+                        .UseCollation("utf8mb4_0900_ai_ci");
+
+                    MySqlPropertyBuilderExtensions.HasCharSet(b.Property<Guid>("PhotoId"), "utf8mb4");
+
+                    b.Property<Guid>("BusinessId")
+                        .HasColumnType("char(36)")
+                        .UseCollation("utf8mb4_0900_ai_ci");
+
+                    MySqlPropertyBuilderExtensions.HasCharSet(b.Property<Guid>("BusinessId"), "utf8mb4");
+
+                    b.Property<int>("Bytes")
+                        .HasColumnType("int");
+
+                    b.Property<string>("Caption")
+                        .HasMaxLength(120)
+                        .HasColumnType("varchar(120)");
+
+                    b.Property<DateTime>("CreatedAt")
+                        .HasColumnType("datetime(6)");
+
+                    b.Property<Guid?>("CreatedByUserId")
+                        .HasColumnType("char(36)")
+                        .UseCollation("utf8mb4_0900_ai_ci");
+
+                    MySqlPropertyBuilderExtensions.HasCharSet(b.Property<Guid?>("CreatedByUserId"), "utf8mb4");
+
+                    b.Property<int>("Height")
+                        .HasColumnType("int");
+
+                    b.Property<bool>("IsCover")
+                        .HasColumnType("tinyint(1)");
+
+                    b.Property<bool>("IsHidden")
+                        .HasColumnType("tinyint(1)");
+
+                    b.Property<DateTime?>("ReviewedAt")
+                        .HasColumnType("datetime(6)");
+
+                    b.Property<Guid?>("ReviewedByUserId")
+                        .HasColumnType("char(36)")
+                        .UseCollation("utf8mb4_0900_ai_ci");
+
+                    MySqlPropertyBuilderExtensions.HasCharSet(b.Property<Guid?>("ReviewedByUserId"), "utf8mb4");
+
+                    b.Property<Guid?>("ServiceId")
+                        .HasColumnType("char(36)")
+                        .UseCollation("utf8mb4_0900_ai_ci");
+
+                    MySqlPropertyBuilderExtensions.HasCharSet(b.Property<Guid?>("ServiceId"), "utf8mb4");
+
+                    b.Property<int>("SortOrder")
+                        .HasColumnType("int");
+
+                    b.Property<string>("Status")
+                        .IsRequired()
+                        .HasMaxLength(12)
+                        .HasColumnType("varchar(12)");
+
+                    b.Property<string>("Tag")
+                        .HasMaxLength(24)
+                        .HasColumnType("varchar(24)");
+
+                    b.Property<string>("UrlLarge")
+                        .IsRequired()
+                        .HasMaxLength(300)
+                        .HasColumnType("varchar(300)");
+
+                    b.Property<string>("UrlMedium")
+                        .IsRequired()
+                        .HasMaxLength(300)
+                        .HasColumnType("varchar(300)");
+
+                    b.Property<string>("UrlSmall")
+                        .IsRequired()
+                        .HasMaxLength(300)
+                        .HasColumnType("varchar(300)");
+
+                    b.Property<Guid?>("UserId")
+                        .HasColumnType("char(36)")
+                        .UseCollation("utf8mb4_0900_ai_ci");
+
+                    MySqlPropertyBuilderExtensions.HasCharSet(b.Property<Guid?>("UserId"), "utf8mb4");
+
+                    b.Property<int>("Width")
+                        .HasColumnType("int");
+
+                    b.HasKey("PhotoId");
+
+                    b.HasIndex("ServiceId");
+
+                    b.HasIndex("UserId");
+
+                    b.HasIndex("BusinessId", "Status")
+                        .HasDatabaseName("IX_WorkPhotos_Business_Status");
+
+                    b.HasIndex("BusinessId", "UserId", "SortOrder")
+                        .HasDatabaseName("IX_WorkPhotos_Business_User_Order");
+
+                    b.ToTable("WorkPhotos");
+                });
+
             modelBuilder.Entity("AgendaApp.Context.WorkerAdvance", b =>
                 {
                     b.Property<Guid>("AdvanceId")
@@ -5621,6 +5736,31 @@ namespace AgendaApp.Migrations
                         .IsRequired();
 
                     b.Navigation("Business");
+                });
+
+            modelBuilder.Entity("AgendaApp.Context.WorkPhoto", b =>
+                {
+                    b.HasOne("AgendaApp.Context.Business", "Business")
+                        .WithMany()
+                        .HasForeignKey("BusinessId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+
+                    b.HasOne("AgendaApp.Context.Service", "Service")
+                        .WithMany()
+                        .HasForeignKey("ServiceId")
+                        .OnDelete(DeleteBehavior.SetNull);
+
+                    b.HasOne("AgendaApp.Context.User", "User")
+                        .WithMany()
+                        .HasForeignKey("UserId")
+                        .OnDelete(DeleteBehavior.Cascade);
+
+                    b.Navigation("Business");
+
+                    b.Navigation("Service");
+
+                    b.Navigation("User");
                 });
 
             modelBuilder.Entity("AgendaApp.Context.WorkerPayProfile", b =>

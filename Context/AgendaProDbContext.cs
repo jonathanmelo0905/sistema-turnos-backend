@@ -70,6 +70,7 @@ namespace AgendaApp.Context
         public DbSet<ServiceExtraCategory> ServiceExtraCategories { get; set; }
         public DbSet<BusinessPhoto> BusinessPhotos { get; set; }
         public DbSet<BusinessPost> BusinessPosts { get; set; }
+        public DbSet<WorkPhoto> WorkPhotos { get; set; }
         public DbSet<AuditLog> AuditLogs { get; set; }
         public DbSet<CashSession> CashSessions { get; set; }
         public DbSet<CashHandover> CashHandovers { get; set; }
@@ -399,6 +400,16 @@ namespace AgendaApp.Context
             Col<BusinessPhoto>(x => x.PhotoId); Col<BusinessPhoto>(x => x.BusinessId);
             modelBuilder.Entity<BusinessPhoto>().HasIndex(x => new { x.BusinessId, x.SortOrder }).HasDatabaseName("IX_BusinessPhotos_Business_Order");
             modelBuilder.Entity<BusinessPhoto>().HasOne(x => x.Business).WithMany().HasForeignKey(x => x.BusinessId).OnDelete(DeleteBehavior.Cascade);
+
+            // Fotos de trabajo: «Su trabajo» por persona y Galería de la empresa (UserId null). docs/GALERIAS.md
+            Col<WorkPhoto>(x => x.PhotoId); Col<WorkPhoto>(x => x.BusinessId); ColN<WorkPhoto>(x => x.UserId);
+            ColN<WorkPhoto>(x => x.ServiceId); ColN<WorkPhoto>(x => x.CreatedByUserId); ColN<WorkPhoto>(x => x.ReviewedByUserId);
+            modelBuilder.Entity<WorkPhoto>().HasIndex(x => new { x.BusinessId, x.UserId, x.SortOrder }).HasDatabaseName("IX_WorkPhotos_Business_User_Order");
+            modelBuilder.Entity<WorkPhoto>().HasIndex(x => new { x.BusinessId, x.Status }).HasDatabaseName("IX_WorkPhotos_Business_Status");
+            modelBuilder.Entity<WorkPhoto>().HasOne(x => x.Business).WithMany().HasForeignKey(x => x.BusinessId).OnDelete(DeleteBehavior.Cascade);
+            modelBuilder.Entity<WorkPhoto>().HasOne(x => x.User).WithMany().HasForeignKey(x => x.UserId).OnDelete(DeleteBehavior.Cascade);
+            modelBuilder.Entity<WorkPhoto>().HasOne(x => x.Service).WithMany().HasForeignKey(x => x.ServiceId).OnDelete(DeleteBehavior.SetNull);
+            modelBuilder.Entity<WorkPhoto>().Property(x => x.CreatedAt).HasColumnType("datetime(6)");
 
             // Publicaciones (Novedades de la página pública): el índice sirve al límite de 5, a la consulta pública y a la limpieza
             Col<BusinessPost>(x => x.PostId); Col<BusinessPost>(x => x.BusinessId); ColN<BusinessPost>(x => x.ServiceId);

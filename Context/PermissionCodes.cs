@@ -65,6 +65,11 @@ namespace AgendaApp.Context
         // el equipo no lo necesitan; el Colaborador sí, y solo en su agenda.
         public const string AppointmentsExpress = "appointments.express";
 
+        // Fotos de trabajo (2026-12-08, docs/GALERIAS.md): subir, ordenar, ocultar y borrar las fotos de «Su trabajo» de
+        // cualquier persona del equipo y aprobar las que esperan revisión. Cada persona maneja las suyas según
+        // Businesses.TeamWorkPhotos sin este permiso. El Encargado lo trae por defecto; no se le da a un Colaborador.
+        public const string WorkPhotosManage = "workphotos.manage";
+
         // Permisos que recibe por defecto quien queda como Encargado (el dueño puede quitarle alguno en Equipo › Permisos).
         // Todo menos gestionar la contabilidad, registrar gastos y corregir el servicio de un finalizado, que el dueño da aparte
         // (decisiones del usuario, 2026-11-17, 2026-11-20 y 2026-11-24). Lo exclusivo del dueño (Permisos, anular cierres, contingencia de caja) no es un permiso: sigue siendo
@@ -77,7 +82,7 @@ namespace AgendaApp.Context
         public static readonly IReadOnlyCollection<string> GestionEncargado = new[]
         {
             CollaboratorsManage, BusinessEdit, ServicesManage, AccountingView, CashOperate, FlexibilityApprove,
-            ValleyManage, PromotionsManage, GiftCardsManage, ExpensesRegister
+            ValleyManage, PromotionsManage, GiftCardsManage, ExpensesRegister, WorkPhotosManage
         };
 
         // Lo único que se le puede dar a un Colaborador: acciones sobre sus turnos, y Clientes y Estadísticas (para él solo
@@ -114,7 +119,8 @@ namespace AgendaApp.Context
             [AppointmentsCorrectService] = "Corregir el servicio de un turno finalizado (cambia el precio y el cobro)",
             [AppointmentsSwap] = "Intercambiar turnos que se cruzan entre dos personas (antes de empezar)",
             [AppointmentsCorrectPast] = "Corregir un turno atendido (quién lo atendió, el día y la hora, o si se atendió)",
-            [AppointmentsExpress] = "Registrar turnos exprés en su agenda (clientes que llegan sin reserva)"
+            [AppointmentsExpress] = "Registrar turnos exprés en su agenda (clientes que llegan sin reserva)",
+            [WorkPhotosManage] = "Gestionar las fotos de trabajo del equipo y aprobarlas"
         };
     }
 }

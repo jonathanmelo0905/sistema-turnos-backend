@@ -148,6 +148,8 @@ namespace AgendaApp.Dtos
         // Calificaciones visibles de quien atendió (Reviews.UserId)
         public double RatingAverage { get; set; }
         public int RatingCount { get; set; }
+        // Fotos visibles de «Su trabajo» (la tarjeta muestra la etiqueta si hay alguna; las fotos vienen en la ficha)
+        public int WorkPhotoCount { get; set; }
     }
 
     // GET public/businesses/{slug}/staff/{userId}: calificaciones de una persona para su ficha
@@ -160,6 +162,8 @@ namespace AgendaApp.Dtos
         // Cuántas reseñas de 1, 2, 3, 4 y 5 estrellas (índice 0 = 1 estrella)
         public int[] Distribution { get; set; } = new int[5];
         public List<PublicReviewDto> Reviews { get; set; } = new();
+        // «Su trabajo»: publicadas y no ocultas, la portada primero
+        public List<PublicFotoTrabajoDto> WorkPhotos { get; set; } = new();
     }
 
     // ---- Reserva como invitado ----

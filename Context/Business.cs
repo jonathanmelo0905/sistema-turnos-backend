@@ -180,6 +180,10 @@ namespace AgendaApp.Context
         // si no, solo el dueño los cambia desde Equipo. Teléfono, correo y contraseña los cambia siempre cada uno.
         public bool TeamEditsPublicProfile { get; set; } = true;
 
+        // Fotos de «Su trabajo» (docs/GALERIAS.md, TeamWorkPhotosModes): 0 = solo quien tiene workphotos.manage,
+        // 1 = cada persona sube las suyas con aprobación, 2 = las sube y salen al momento (por defecto)
+        public int TeamWorkPhotos { get; set; } = TeamWorkPhotosModes.DeUnaVez;
+
         // Contacto protegido: si es true, solo el dueño y quien tiene clients.contacts.view ven el teléfono y el correo
         // de los clientes (quien atiende el turno deja de verlos). Ver ContactoCliente.
         public bool ProtectClientContact { get; set; } = false;
