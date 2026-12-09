@@ -53,6 +53,9 @@ namespace AgendaApp.Dtos
         // un orden de secciones guardado antes de que existiera (FotosTrabajoService.AgregarSeccionGaleriaAsync)
         [MaxLength(30)] public string? GalleryTitle { get; set; }
         public bool GallerySectionAdded { get; set; }
+        // La galería suma las fotos de «Su trabajo» del equipo (GALERIAS.md §9). null = sí (por defecto); un panel
+        // que no lo manda conserva lo guardado
+        public bool? GalleryIncludeTeam { get; set; }
     }
 
     public class PaginaFotoDto
@@ -105,8 +108,12 @@ namespace AgendaApp.Dtos
         public List<PaginaFotoDto> Photos { get; set; } = new();
         public List<PaginaPreguntaDto> Faqs { get; set; } = new();
         public List<string> Sections { get; set; } = new();
-        // Galería de la empresa: publicadas y no ocultas, la portada primero (vacía si la sección está oculta)
+        // Fotos de trabajo publicadas y no ocultas: primero las de la empresa (la portada primero) y después las del
+        // equipo en el orden del equipo en la web (GALERIAS.md §9). La sección «Galería» muestra las del equipo solo si
+        // GalleryIncludeTeam; las miniaturas de «Servicios» usan siempre las dos. Vacía si ni la galería ni los
+        // servicios se muestran.
         public string? GalleryTitle { get; set; }
+        public bool GalleryIncludeTeam { get; set; } = true;
         public List<PublicFotoTrabajoDto> Gallery { get; set; } = new();
     }
 

@@ -22,6 +22,7 @@ namespace AgendaApp.Services
         Task<List<FotoTrabajoPendienteDto>> PendientesAsync(Guid businessId);
         Task<ServiceResult<bool>> RevisarAsync(Guid businessId, Guid photoId, FotoTrabajoRevisarDto dto, ActorFotos actor);
         Task<FotosTrabajoResumenDto> ResumenAsync(Guid businessId);
+        Task<List<GaleriaEquipoPersonaDto>> GaleriaEquipoAsync(Guid businessId);
     }
 
     public class FotosTrabajoService : IFotosTrabajoService
@@ -205,7 +206,8 @@ namespace AgendaApp.Services
 
                 if (foto.IsCover) await QuitarPortadaAsync(businessId, userId, foto.PhotoId);
                 _context.WorkPhotos.Add(foto);
-                if (userId == null && orden.Count == 0) await AgregarSeccionGaleriaAsync(businessId);
+                if (userId == null && orden.Count == 0) await AgregarSeccionGaleriaAsync(businessId, false);
+                else if (userId != null && !pendiente) await AgregarSeccionGaleriaAsync(businessId, true);
                 if (persona != null) await AvisarSubidaAsync(businessId, persona, actor, pendiente);
                 await _context.SaveChangesAsync();
                 await tx.CommitAsync();
@@ -232,11 +234,12 @@ namespace AgendaApp.Services
 
         // La galería es una sección nueva: a quien ya guardó un orden de secciones (solo guarda las visibles) se le agrega
         // una sola vez, después de «Nuestra historia», al subir la primera foto. Después manda lo que elija en Orden.
-        private async Task AgregarSeccionGaleriaAsync(Guid businessId)
+        // También con la primera foto publicada del equipo, si la galería las incluye (GALERIAS.md §9).
+        private async Task AgregarSeccionGaleriaAsync(Guid businessId, bool delEquipo)
         {
             var b = await _context.Businesses.FirstAsync(x => x.BusinessId == businessId);
             var c = PaginaService.Leer(b.PageJson);
-            if (c.GallerySectionAdded) return;
+            if (c.GallerySectionAdded || (delEquipo && !PaginaService.IncluyeEquipo(c))) return;
             c.GallerySectionAdded = true;
             if (c.Sections != null && !c.Sections.Contains(SeccionGaleria))
             {
@@ -366,6 +369,7 @@ namespace AgendaApp.Services
                 foto.Status = WorkPhotoStatuses.Publicada;
                 foto.ReviewedByUserId = actor.UserId;
                 foto.ReviewedAt = DateTime.UtcNow;
+                if (foto.User!.Active && foto.User.ShowOnWeb) await AgregarSeccionGaleriaAsync(businessId, true);
                 await _avisos.NotifyAsync(businessId, new[] { foto.UserId!.Value }, NotificationTypes.WorkPhotoReviewed,
                     "Aprobaron tu foto de trabajo", "Ya se ve en tu perfil de la página.", "perfil", exceptUserId: actor.UserId);
                 await _context.SaveChangesAsync();
@@ -422,8 +426,91 @@ namespace AgendaApp.Services
                 ServiceId = p.Activo ? p.ServiceId : null,
                 Label = p.Servicio ?? p.Tag,
                 Group = p.Servicio != null ? (p.Categoria ?? p.Tag) : p.Tag,
-                Bookable = reservasAbiertas && p.Activo
+                Bookable = reservasAbiertas && p.Activo,
+                Source = userId == null ? FuentesFotoTrabajo.Empresa : FuentesFotoTrabajo.Equipo
             }).ToList();
+        }
+
+        // Fotos del equipo para la galería pública (GALERIAS.md §9): las de quienes salen en la web, en el orden del
+        // equipo (la lista llega ya ordenada) y, dentro de cada persona, en su orden (la portada primero), con el autor.
+        // Grupo: la categoría del servicio ligado o, con solo etiqueta libre, «Diseños».
+        internal static async Task<List<PublicFotoTrabajoDto>> PublicasEquipoAsync(AgendaProDbContext context, Guid businessId,
+            IReadOnlyList<(Guid UserId, string Nombre, string? Foto)> equipo, bool reservasAbiertas)
+        {
+            if (equipo.Count == 0) return new();
+            var ids = equipo.Select(e => e.UserId).ToList();
+            var filas = await context.WorkPhotos.AsNoTracking()
+                .Where(p => p.BusinessId == businessId && p.UserId != null && ids.Contains(p.UserId.Value)
+                    && p.Status == WorkPhotoStatuses.Publicada && !p.IsHidden)
+                .OrderByDescending(p => p.IsCover).ThenBy(p => p.SortOrder).ThenBy(p => p.CreatedAt)
+                .Select(p => new
+                {
+                    UserId = p.UserId!.Value,
+                    p.PhotoId, p.UrlSmall, p.UrlMedium, p.UrlLarge, p.Width, p.Height, p.Caption, p.ServiceId, p.Tag,
+                    Servicio = p.Service != null ? p.Service.Name : null,
+                    Categoria = p.Service != null && p.Service.Category != null && p.Service.Category.Active ? p.Service.Category.Name : null,
+                    Activo = p.Service != null && p.Service.Active && p.Service.UserServices.Any(us => us.UserId == p.UserId)
+                })
+                .ToListAsync();
+            var porPersona = filas.ToLookup(f => f.UserId);
+            return equipo.SelectMany(e => porPersona[e.UserId].Select(p => new PublicFotoTrabajoDto
+            {
+                PhotoId = p.PhotoId,
+                UrlSmall = p.UrlSmall,
+                UrlMedium = p.UrlMedium,
+                UrlLarge = p.UrlLarge,
+                Width = p.Width,
+                Height = p.Height,
+                Caption = p.Caption,
+                ServiceId = p.Activo ? p.ServiceId : null,
+                Label = p.Servicio ?? p.Tag,
+                Group = p.Servicio != null ? (p.Categoria ?? p.Tag) : p.Tag != null ? FuentesFotoTrabajo.GrupoDisenos : null,
+                Bookable = reservasAbiertas && p.Activo,
+                Source = FuentesFotoTrabajo.Equipo,
+                UserId = e.UserId,
+                AuthorName = e.Nombre,
+                AuthorPhotoUrl = e.Foto
+            })).ToList();
+        }
+
+        // Fotos del equipo visibles en la web, agrupadas por persona en el orden del equipo (solo lectura para el panel:
+        // «Ver las de mi equipo» en Mi página web › Galería)
+        public async Task<List<GaleriaEquipoPersonaDto>> GaleriaEquipoAsync(Guid businessId)
+        {
+            var b = await _context.Businesses.AsNoTracking().FirstAsync(x => x.BusinessId == businessId);
+            var equipo = await EquipoWebOrdenadoAsync(_context, b);
+            var fotos = await PublicasEquipoAsync(_context, businessId, equipo, true);
+            return equipo.Select(e => new GaleriaEquipoPersonaDto
+            {
+                UserId = e.UserId,
+                Name = e.Nombre,
+                PhotoUrl = e.Foto,
+                Photos = fotos.Where(f => f.UserId == e.UserId).ToList()
+            }).Where(p => p.Photos.Count > 0).ToList();
+        }
+
+        // Quienes salen en la web (activos, atienden y ShowOnWeb), en el orden de Mi página web › Orden del equipo
+        internal static async Task<List<(Guid UserId, string Nombre, string? Foto)>> EquipoWebOrdenadoAsync(AgendaProDbContext context, Business b)
+        {
+            var personas = await PublicService.EquipoWeb(context, b.BusinessId)
+                .OrderBy(u => u.Name)
+                .Select(u => new PersonaOrden { UserId = u.UserId, Name = u.Name, PhotoUrl = u.PhotoUrl, IsOwner = u.UserId == b.OwnerUserId })
+                .ToListAsync();
+            var notas = await PublicService.NotasPorPersonaAsync(context, b.BusinessId);
+            foreach (var p in personas)
+                if (notas.TryGetValue(p.UserId, out var cal)) { p.RatingCount = cal.Count; p.RatingAverage = cal.Average; }
+            return PaginaService.OrdenarEquipo(personas, PaginaService.Leer(b.PageJson))
+                .Select(p => (p.UserId, p.Name, p.PhotoUrl)).ToList();
+        }
+
+        private sealed class PersonaOrden : IPersonaWeb
+        {
+            public Guid UserId { get; set; }
+            public string Name { get; set; } = null!;
+            public string? PhotoUrl { get; set; }
+            public bool IsOwner { get; set; }
+            public double RatingAverage { get; set; }
+            public int RatingCount { get; set; }
         }
 
         // Cuántas fotos visibles tiene cada persona (para la etiqueta «Su trabajo» de la tarjeta del equipo)

@@ -240,9 +240,9 @@ namespace AgendaApp.Services
                 Page = PaginaService.Publica(b.PageJson, await _context.BusinessPhotos.AsNoTracking()
                     .Where(p => p.BusinessId == b.BusinessId).OrderBy(p => p.SortOrder).ThenBy(p => p.CreatedAt)
                     .Select(p => new PaginaFotoDto { PhotoId = p.PhotoId, Url = p.Url }).ToListAsync(),
-                    // Galería de la empresa: solo si su sección está visible (no se descarga lo que no se muestra)
-                    SeccionVisible(b.PageJson, FotosTrabajoService.SeccionGaleria)
-                        ? await FotosTrabajoService.PublicasAsync(_context, b.BusinessId, null, !pausada) : null),
+                    // Fotos de trabajo: la empresa y después el equipo (§9), solo si se ven la galería o los servicios
+                    // (sus miniaturas); no se descarga lo que no se muestra
+                    await FotosPaginaAsync(b, staff, pausada)),
                 // Novedades: solo vigentes y solo si la sección está visible (no se descarga lo que no se muestra)
                 Posts = pausada || !SeccionVisible(b.PageJson, PublicacionesService.SeccionClave) ? new()
                     : await _publicaciones.VigentesAsync(b.BusinessId)
@@ -533,6 +533,20 @@ namespace AgendaApp.Services
                 Reviews = ultimas,
                 WorkPhotos = await FotosTrabajoService.PublicasAsync(_context, b.BusinessId, userId, true)
             };
+        }
+
+        // Galería pública (GALERIAS.md §9): la de la empresa y después «Su trabajo» de quienes salen en la web, en el
+        // orden del equipo. Las del equipo van siempre (las miniaturas de «Servicios» las usan aunque la galería no las
+        // muestre); la web filtra la sección con GalleryIncludeTeam.
+        private async Task<List<PublicFotoTrabajoDto>?> FotosPaginaAsync(Business b, List<PublicStaffDto> equipo, bool pausada)
+        {
+            var galeria = SeccionVisible(b.PageJson, FotosTrabajoService.SeccionGaleria);
+            var servicios = !pausada && SeccionVisible(b.PageJson, "servicios");
+            if (!galeria && !servicios) return null;
+            var fotos = await FotosTrabajoService.PublicasAsync(_context, b.BusinessId, null, !pausada);
+            fotos.AddRange(await FotosTrabajoService.PublicasEquipoAsync(_context, b.BusinessId,
+                equipo.Select(p => (p.UserId, p.Name, p.PhotoUrl)).ToList(), !pausada));
+            return fotos;
         }
 
         private static bool SeccionVisible(string? pageJson, string clave)

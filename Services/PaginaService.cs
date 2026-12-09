@@ -48,6 +48,9 @@ namespace AgendaApp.Services
 
         public static int LugaresCompleta(string? json) => LugaresExperiencia.Limpio(Leer(json).ExperiencePlacements);
 
+        // La galería suma las fotos del equipo (por defecto sí)
+        public static bool IncluyeEquipo(PaginaConfigDto c) => c.GalleryIncludeTeam != false;
+
         // Orden del equipo en la web
         public const string OrdenEquipoDefecto = "default";
         public static readonly string[] OrdenesEquipo = { "default", "rating", "manual" };
@@ -171,7 +174,8 @@ namespace AgendaApp.Services
                 StaffIds = idsEquipo,
                 // Un panel que aún no conoce la galería no manda el nombre: se conserva ("" lo quita)
                 GalleryTitle = dto.GalleryTitle == null ? anterior.GalleryTitle : Limpio(dto.GalleryTitle),
-                GallerySectionAdded = anterior.GallerySectionAdded || dto.GallerySectionAdded
+                GallerySectionAdded = anterior.GallerySectionAdded || dto.GallerySectionAdded,
+                GalleryIncludeTeam = dto.GalleryIncludeTeam ?? anterior.GalleryIncludeTeam
             };
             b.PageJson = JsonSerializer.Serialize(limpio, Json);
             await _context.SaveChangesAsync();
@@ -247,6 +251,7 @@ namespace AgendaApp.Services
                 Faqs = c.Faqs,
                 Sections = c.Sections ?? Secciones.ToList(),
                 GalleryTitle = c.GalleryTitle,
+                GalleryIncludeTeam = IncluyeEquipo(c),
                 Gallery = galeria
             };
         }

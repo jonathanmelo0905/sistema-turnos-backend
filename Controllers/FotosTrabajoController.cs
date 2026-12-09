@@ -86,6 +86,15 @@ namespace AgendaApp.Controllers
             return Responder(await _fotos.SubirAsync(businessId, null, file, dto, ActorEmpresa()));
         }
 
+        // Fotos del equipo que ya salen en la galería (solo lectura, por persona): «Ver las de mi equipo»
+        [HttpGet("businesses/{businessId:guid}/gallery/team")]
+        [Authorize(Policy = PermissionCodes.BusinessEdit)]
+        public async Task<IActionResult> EquipoEnGaleria(Guid businessId)
+        {
+            if (!_tenant.IsOwnBusiness(businessId)) return Forbid();
+            return Ok(await _fotos.GaleriaEquipoAsync(businessId));
+        }
+
         [HttpPut("businesses/{businessId:guid}/gallery/{photoId:guid}")]
         [Authorize(Policy = PermissionCodes.BusinessEdit)]
         public async Task<IActionResult> EditarEmpresa(Guid businessId, Guid photoId, [FromBody] FotoTrabajoEditarDto dto)

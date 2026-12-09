@@ -28,6 +28,15 @@ namespace AgendaApp.Dtos
     }
 
     // Lo que ve el panel de una galería
+    // GET businesses/{id}/gallery/team: fotos del equipo que ya salen en la galería (solo lectura), por persona
+    public class GaleriaEquipoPersonaDto
+    {
+        public Guid UserId { get; set; }
+        public string Name { get; set; } = null!;
+        public string? PhotoUrl { get; set; }
+        public List<PublicFotoTrabajoDto> Photos { get; set; } = new();
+    }
+
     public class GaleriaTrabajoDto
     {
         public List<FotoTrabajoDto> Photos { get; set; } = new();
@@ -102,5 +111,19 @@ namespace AgendaApp.Dtos
         public string? Group { get; set; }
         // Se ofrece «Reservar {servicio}» (y en «Su trabajo», con esa persona)
         public bool Bookable { get; set; }
+        // De dónde sale: "empresa" (galería de la empresa) o "equipo" («Su trabajo» de una persona)
+        public string Source { get; set; } = FuentesFotoTrabajo.Empresa;
+        // Solo en la galería pública, para las del equipo: quién la hizo (crédito «Por {nombre}» y «Reservar con…»)
+        public Guid? UserId { get; set; }
+        public string? AuthorName { get; set; }
+        public string? AuthorPhotoUrl { get; set; }
+    }
+
+    public static class FuentesFotoTrabajo
+    {
+        public const string Empresa = "empresa";
+        public const string Equipo = "equipo";
+        // Grupo de la galería para una foto del equipo con solo etiqueta libre
+        public const string GrupoDisenos = "Diseños";
     }
 }
